@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.46\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.46');
+if (!/^## Version: 0\.2\.47\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.47');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -609,7 +609,7 @@ local function speedLine(label)
     if line[1] == label then return line[2] end
   end
 end
-assert(speedLine("Running") == "100%" and speedLine("Mount") == "60%"
+assert(speedLine("Base movement speed") == "100%" and speedLine("Mount") == "60%"
   and speedLine("Desert Rose") == "7%" and speedLine("Carrot on a Stick") == "3%"
   and speedLine("Mithril Spurs") == "4%" and speedLine("Riding gloves") == "2%"
   and speedLine("Total") == "176%")
@@ -842,7 +842,7 @@ assert(Trink.addonOptionsOpenButton and Trink.addonOptionsOpenButton.text == "Op
 assert(Trink.addonKeybindingsOpenButton and Trink.addonKeybindingsOpenButton.text == "Open Trink settings")
 Trink:OpenBarSettings()
 local settings = Trink.barSettingsWindow
-assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 528
+assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 564
   and settings.template == "BackdropTemplate")
 assert(settings.backdrop and settings.backdropColor[1] == .07
   and settings.backdropBorderColor[1] == .44)
@@ -855,7 +855,7 @@ assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybi
 local controls = settings.controls
 assert(controls and controls.layout.horizontal and controls.layout.vertical
     and controls.layout.separate and controls.frame and controls.size and controls.dragModifier
-    and controls.speed
+    and controls.speed and controls.reports
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
 assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
@@ -887,6 +887,11 @@ controls.badges:SetChecked(false)
 controls.badges.scripts.OnClick(controls.badges)
 assert(settings.draft.showItemBadges == false and Trink.itemBadgesPreviewEnabled == false
   and TrinkDB.showItemBadges == nil)
+assert(controls.reports.checked and settings.draft.showSwapReports
+  and TrinkDB.showSwapReports == nil)
+controls.reports:SetChecked(false)
+controls.reports.scripts.OnClick(controls.reports)
+assert(settings.draft.showSwapReports == false and TrinkDB.showSwapReports == nil)
 controls.minimap:SetChecked(false)
 controls.minimap.scripts.OnClick(controls.minimap)
 assert(TrinkDB.minimapEnabled == false and TrinkMinimapDB.hide
@@ -938,8 +943,12 @@ controls.save.scripts.OnClick(controls.save)
 assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
-    and TrinkDB.showSpeedOnBar == false
+    and TrinkDB.showSpeedOnBar == false and TrinkDB.showSwapReports == false
     and Trink.itemBadgesPreviewEnabled == nil)
+local quietCount = #messages
+Trink:QueueSwapReport("equip", 13, 200)
+assert(not Trink.swapReport and #messages == quietCount,
+  "disabled swap updates must not queue a chat report")
 assert(bindings.Q == "CLICK TrinkSlot1Button:LeftButton" and savedBindingSet == 1
   and bindings.R == "JUMP" and slot1.hotkey.text == "Q")
 Trink.addonKeybindingsPage:Show()
@@ -955,8 +964,12 @@ assert(Trink.barSettingsWindow:IsShown())
 controls.badges:SetChecked(true)
 controls.badges.scripts.OnClick(controls.badges)
 assert(Trink.itemBadgesPreviewEnabled == true and TrinkDB.showItemBadges == false)
+controls.reports:SetChecked(true)
+controls.reports.scripts.OnClick(controls.reports)
+assert(settings.draft.showSwapReports and TrinkDB.showSwapReports == false)
 Trink.barSettingsWindow.controls.cancel.scripts.OnClick(Trink.barSettingsWindow.controls.cancel)
-assert(Trink.itemBadgesPreviewEnabled == nil and TrinkDB.showItemBadges == false)
+assert(Trink.itemBadgesPreviewEnabled == nil and TrinkDB.showItemBadges == false
+  and TrinkDB.showSwapReports == false)
 Trink.addonKeybindingsPage:Hide()
 Trink:OpenBarSettings()
 assert(settings:IsShown() and not settings.controls.save.enabled)
@@ -1008,6 +1021,13 @@ settingsEvents.scripts.OnEvent(settingsEvents, "PLAYER_REGEN_ENABLED")
 assert(settings:IsShown() and settings.draft.barLayout == "horizontal")
 controls.cancel.scripts.OnClick(controls.cancel)
 assert(TrinkDB.barLayout == "vertical" and Trink.bar.height > Trink.bar.width)
+Trink:OpenBarSettings()
+assert(not controls.reports.checked and not controls.save.enabled)
+controls.reports:SetChecked(true)
+controls.reports.scripts.OnClick(controls.reports)
+controls.save.scripts.OnClick(controls.save)
+assert(TrinkDB.showSwapReports == true and not settings:IsShown(),
+  "saving chat updates on must restore the default behavior")
 inventory[13] = 200
 cooldowns[13] = { 0, 0, 1 }
 barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
@@ -1580,15 +1600,43 @@ assert(inventory[13] == 200 and inventory[14] == 999)
 -- A mounted trinket and Desert Rose can occupy the two slots together in a desert.
 assert(Trink:SetRuleSlot(#Trink.db.items, 13))
 zone, mounted = "Tanaris", true
+local messagesBeforeMount = #messages
 frame.script(frame, "UNIT_AURA", "player")
-advance(4)
+advance(0)
+local firstMountSwap = Trink.pending
+assert(firstMountSwap and inventory[firstMountSwap.slot] == firstMountSwap.item)
+frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", firstMountSwap.slot)
+assert(not Trink.pending, "equipment event should confirm the first trinket immediately")
+advance(.2)
+local secondMountSwap = Trink.pending
+assert(secondMountSwap and inventory[secondMountSwap.slot] == secondMountSwap.item)
+frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", secondMountSwap.slot)
+assert(not Trink.pending, "equipment event should confirm the second trinket immediately")
+C_Timer.After(.15, function()
+  Trink:QueueSwapReport("equip", 10, 6001,
+    "|cff1eff00|Hitem:6001:930|h[Riding gloves]|h|r")
+end)
+advance(.7)
 assert(inventory[13] == 700 and inventory[14] == 274648,
   "desert mounted slots: " .. tostring(inventory[13]) .. ", " .. tostring(inventory[14]))
+assert(#messages == messagesBeforeMount + 1
+  and messages[#messages]:find("|Hitem:700|h[item 700]|h|r", 1, true)
+  and messages[#messages]:find("|Hitem:274648|h[item 274648]|h|r", 1, true)
+  and messages[#messages]:find("|Hitem:6001:930|h[Riding gloves]|h|r", 1, true),
+  "mount trinkets and riding gear must report promptly in one clickable line")
+advance(1.5)
+assert(#messages == messagesBeforeMount + 1, "settled mount report must not repeat")
 mounted = false
+local messagesBeforeDismount = #messages
 tick()
 advance(4)
 assert(inventory[13] == 200 and inventory[14] == 999,
   "dismounted desert slots: " .. tostring(inventory[13]) .. ", " .. tostring(inventory[14]))
+assert(#messages == messagesBeforeDismount + 1
+  and messages[#messages]:find("Restored |cffffffff|Hitem:200|h[item 200]|h|r", 1, true)
+  and messages[#messages]:find("|Hitem:999|h[item 999]|h|r", 1, true),
+  "both restored trinkets must share one clickable chat line: count "
+    .. (#messages - messagesBeforeDismount) .. ", last " .. tostring(messages[#messages]))
 zone = "Unknown"
 frame.script(frame, "ZONE_CHANGED_NEW_AREA")
 advance(1)
@@ -1656,7 +1704,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.46" then title = widget end
+  if widget.text == "Trink v0.2.47" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end

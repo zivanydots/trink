@@ -36,6 +36,7 @@ local function SavedSettings()
         barDragModifier = modifier,
         showSpeedOnBar = db.showSpeedOnBar ~= false,
         showItemBadges = db.showItemBadges ~= false,
+        showSwapReports = db.showSwapReports ~= false,
     }
 end
 
@@ -218,7 +219,7 @@ local function SaveDraft()
     window.savingBindings = nil
     if not ok then window.controls.status:SetText(reason); return end
     local fields = { "barSize", "barLayout", "barFrameVisible", "barDragModifier",
-        "showSpeedOnBar", "showItemBadges" }
+        "showSpeedOnBar", "showItemBadges", "showSwapReports" }
     for _, key in ipairs(fields) do
         TrinkDB[key] = window.draft[key]
         if Trink.db and Trink.db ~= TrinkDB then Trink.db[key] = window.draft[key] end
@@ -241,7 +242,7 @@ local function CreateSettingsWindow()
     if window then return window end
     -- Match Buff Rag's compact floating Global Settings frame.
     window = CreateFrame("Frame", "TrinkBarSettings", UIParent, "BackdropTemplate")
-    window:SetSize(492, 528)
+    window:SetSize(492, 564)
     window:SetScale(.9)
     window:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     window:SetClampedToScreen(true)
@@ -342,7 +343,7 @@ local function CreateSettingsWindow()
         tabs[index] = tab
         local page = CreateFrame("Frame", nil, window)
         page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -75)
-        page:SetSize(468, 394)
+        page:SetSize(468, 430)
         pages[index] = page
     end
     window.tabs, window.pages = tabs, pages
@@ -465,6 +466,18 @@ local function CreateSettingsWindow()
     end)
     window.controls.badges = badgesCheck
 
+    local reportCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
+    reportCheck:SetSize(22, 22)
+    reportCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -400)
+    MakeText(barPage, "Show equipment swap updates in chat",
+        "GameFontHighlightSmall", 30, -403, 420)
+    reportCheck:SetScript("OnClick", function(self)
+        if InCombatLockdown() or not window.draft then return end
+        window.draft.showSwapReports = self:GetChecked() == true
+        window:Sync()
+    end)
+    window.controls.reports = reportCheck
+
     MakeText(keyPage, "Trinket keybindings", "GameFontNormal", 0, 0)
     Divider(keyPage, -18, 0, 468)
     MakeText(keyPage, "Click Set, then press a key. You can also use WoW's Key Bindings menu.",
@@ -510,9 +523,9 @@ local function CreateSettingsWindow()
     local status = MakeText(keyPage, "", "GameFontHighlightSmall", 0, -254, 460)
     status:SetTextColor(1, .6, .42)
     window.controls.status = status
-    local cancel = MakeButton(window, "Cancel", 92, 12, -497, function() window:Hide() end)
+    local cancel = MakeButton(window, "Cancel", 92, 12, -533, function() window:Hide() end)
     cancel:SetHeight(22)
-    local save = MakeButton(window, "Save", 92, 388, -497, SaveDraft)
+    local save = MakeButton(window, "Save", 92, 388, -533, SaveDraft)
     save:SetHeight(22)
     window.controls.cancel, window.controls.save = cancel, save
 
@@ -533,6 +546,7 @@ local function CreateSettingsWindow()
         frameCheck:SetChecked(self.draft.barFrameVisible)
         speedCheck:SetChecked(self.draft.showSpeedOnBar)
         badgesCheck:SetChecked(self.draft.showItemBadges)
+        reportCheck:SetChecked(self.draft.showSwapReports)
         frameCheck:SetEnabled(not separate)
         frameLabel:SetAlpha(separate and .5 or 1)
         Trink:RefreshMinimapSetting()

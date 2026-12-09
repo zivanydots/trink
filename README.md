@@ -25,7 +25,7 @@ Bar icons have concise item tooltips without equipped-item comparisons. With Car
 
 ![Trink's two-slot button bar beside the player frame](docs/screenshots/two-slot-button-bar.png)
 
-Arrange the buttons horizontally, vertically, or separately. Set their size, drag modifier, frame, minimap icon, and item badges in Button Bar settings.
+Arrange the buttons horizontally, vertically, or separately. Set their size, drag modifier, frame, minimap icon, item badges, and chat swap updates in Button Bar settings.
 
 ![Trink Button Bar settings with layout and icon options](docs/screenshots/button-bar-settings.png)
 
@@ -33,11 +33,13 @@ Arrange the buttons horizontally, vertically, or separately. Set their size, dra
 
 With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. Trink also marks configured items with a **TR** badge in bags and on the character sheet.
 
+Trink reports confirmed trinket and riding gear changes together in one chat line with clickable item links. You can turn those updates off in Button Bar settings.
+
 Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wow/addons/buffrag) installation is present, supported self-cleanse trinkets can also appear on Buff Rag's self frame; the **BR** badge shows the link's status.
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.46 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.46/Trink-0.2.46-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.47 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.47/Trink-0.2.47-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into the conditional list, configure their rules, and click **Save**.
 
@@ -54,7 +56,7 @@ Trink equips items when its conditions change and equipment changes are possible
 
 ## Compatibility and development
 
-Trink v0.2.46 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
+Trink v0.2.47 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

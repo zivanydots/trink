@@ -7,6 +7,7 @@ local VALID_ENVIRONMENTS = { off = true, water = true, mounted = true, instance 
     zone = true, argentdawn = true, places = true }
 for _, biome in ipairs(Trink.BIOMES) do VALID_ENVIRONMENTS[biome.key] = true end
 local SLOTS = { 13, 14 }
+local REPORT_SLOTS = { 13, 14, 8, 10 }
 local WATER_EXIT_GRACE = 1.2
 local EXTRA_CATEGORIES = { raid = "raid", dungeon = "party",
     battleground = "pvp", zone = "none" }
@@ -61,6 +62,67 @@ end
 
 local function ItemName(id)
     return C_Item.GetItemNameByID(id) or ("item " .. id)
+end
+
+local function ChatItemLink(slot, id, savedLink)
+    local link = savedLink
+    if type(link) ~= "string" then
+        local currentID = GetInventoryItemID("player", slot)
+        if not (issecretvalue and issecretvalue(currentID)) and currentID == id then
+            link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+            if issecretvalue and issecretvalue(link) then link = nil end
+        end
+    end
+    if type(link) == "string" and link:find("|Hitem:", 1, true) then return link end
+    local key = type(link) == "string" and link:match("^(item:[^|]+)")
+    return "|cffffffff|H" .. (key or "item:" .. id) .. "|h[" .. ItemName(id) .. "]|h|r"
+end
+
+function Trink:FlushSwapReport(serial)
+    if serial ~= self.swapReportSerial or not self.swapReport then return end
+    if self.db and self.db.showSwapReports == false then self.swapReport = nil; return end
+    if self.EvaluateRidingGear then self:EvaluateRidingGear() end
+    if self.pending or self.ridingGearPending or self.scheduled then
+        C_Timer.After(.2, function() self:FlushSwapReport(serial) end)
+        return
+    end
+    local equipped, restored = {}, {}
+    for _, slot in ipairs(REPORT_SLOTS) do
+        local change = self.swapReport[slot]
+        if change then
+            local list = change.action == "restore" and restored or equipped
+            list[#list + 1] = ChatItemLink(slot, change.id, change.link)
+        end
+    end
+    self.swapReport = nil
+    local parts = {}
+    if #equipped > 0 then parts[#parts + 1] = "Equipped " .. table.concat(equipped, ", ") end
+    if #restored > 0 then
+        parts[#parts + 1] = (#equipped > 0 and "restored " or "Restored ")
+            .. table.concat(restored, ", ")
+    end
+    if #parts > 0 then Print(table.concat(parts, "; ") .. ".") end
+end
+
+function Trink:QueueSwapReport(action, slot, id, link)
+    if not id or (self.db and self.db.showSwapReports == false) then return end
+    self.swapReport = self.swapReport or {}
+    self.swapReport[slot] = { action = action, id = id, link = link }
+    self.swapReportSerial = (self.swapReportSerial or 0) + 1
+    local serial = self.swapReportSerial
+    C_Timer.After(.2, function() self:FlushSwapReport(serial) end)
+end
+
+function Trink:PendingSwapComplete()
+    local pending = self.pending
+    if not pending then return false end
+    if pending.move then
+        return Equipped(pending.to) == pending.item and not Equipped(pending.from)
+    end
+    if pending.swap then
+        return Equipped(13) == pending.items[13] and Equipped(14) == pending.items[14]
+    end
+    return Equipped(pending.slot) == pending.item
 end
 
 function Trink:ItemAvailable(id)
@@ -642,9 +704,10 @@ function Trink:VerifySwap()
             if pending.rule then
                 if not self.db.managed[pending.to] then self.db.baseline[pending.to] = nil end
                 self.db.managed[pending.to] = pending.item
-                Print("Equipped " .. ItemName(pending.item) .. " for " .. pending.rule.environment .. ".")
+                self:QueueSwapReport("equip", pending.to, pending.item)
             elseif pending.item == self.db.defaults[pending.to] then
                 self.db.baseline[pending.to], self.db.managed[pending.to] = pending.item, pending.item
+                self:QueueSwapReport("restore", pending.to, pending.item)
             end
             if not InCombatLockdown() and BuffRag and BuffRag.db and BuffRag.db.enabled ~= false
                 and type(BuffRag.RequestRefresh) == "function" then
@@ -666,11 +729,13 @@ function Trink:VerifySwap()
                 if rule then
                     if not self.db.managed[slot] then self.db.baseline[slot] = pending.before[slot] end
                     self.db.managed[slot] = item
-                    Print("Equipped " .. ItemName(item) .. " for " .. rule.environment .. ".")
+                    self:QueueSwapReport("equip", slot, item)
                 elseif item == self.db.defaults[slot] then
                     self.db.baseline[slot], self.db.managed[slot] = item, item
+                    self:QueueSwapReport("restore", slot, item)
                 else
                     self.db.baseline[slot], self.db.managed[slot] = nil, nil
+                    self:QueueSwapReport("restore", slot, item)
                 end
             end
             if not InCombatLockdown() and BuffRag and BuffRag.db and BuffRag.db.enabled ~= false
@@ -689,12 +754,12 @@ function Trink:VerifySwap()
         if pending.rule then
             if not self.db.managed[pending.slot] then self.db.baseline[pending.slot] = pending.base end
             self.db.managed[pending.slot] = pending.item
-            Print("Equipped " .. ItemName(pending.item) .. " for " .. pending.rule .. ".")
+            self:QueueSwapReport("equip", pending.slot, pending.item)
         else
             local normal = self.db.defaults[pending.slot]
             self.db.baseline[pending.slot] = normal
             self.db.managed[pending.slot] = normal
-            Print("Restored " .. ItemName(pending.item) .. " in slot " .. (pending.slot - 12) .. ".")
+            self:QueueSwapReport("restore", pending.slot, pending.item)
         end
         if not InCombatLockdown() and BuffRag and BuffRag.db
             and BuffRag.db.enabled ~= false and type(BuffRag.RequestRefresh) == "function"
@@ -708,6 +773,12 @@ function Trink:VerifySwap()
         self.retryAt = GetTime() + 4
         self:Schedule(4)
     end
+end
+
+local function VerifySwapLater(pending)
+    C_Timer.After(.8, function()
+        if Trink.pending == pending then Trink:VerifySwap() end
+    end)
 end
 
 function Trink:TryMoveBetweenSlots(from, to, rule)
@@ -731,7 +802,7 @@ function Trink:TryMoveBetweenSlots(from, to, rule)
     PickupInventoryItem(from)
     PickupInventoryItem(to)
     if GetCursorInfo and GetCursorInfo() then PickupInventoryItem(from) end
-    C_Timer.After(0.8, function() self:VerifySwap() end)
+    VerifySwapLater(self.pending)
     return true
 end
 
@@ -772,7 +843,7 @@ function Trink:TrySwapSlots(rules, desired)
         if PutItemInBackpack then PutItemInBackpack() end
         if GetCursorInfo() then Print("A trinket is still on the cursor; put it back before Trink retries.") end
     end
-    C_Timer.After(0.8, function() self:VerifySwap() end)
+    VerifySwapLater(self.pending)
     return true
 end
 
@@ -786,7 +857,7 @@ function Trink:TryEquip(slot, itemID, rule)
     end
     self.pending = { slot = slot, item = itemID, rule = rule, base = Equipped(slot) }
     C_Item.EquipItemByName(itemID, slot)
-    C_Timer.After(0.8, function() self:VerifySwap() end)
+    VerifySwapLater(self.pending)
 end
 
 function Trink:Evaluate()
@@ -985,7 +1056,13 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ... == "player" then Trink:Schedule(0) end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
         local slot = ...
-        if not Trink.pending and not InCombatLockdown()
+        local confirmed = false
+        if not (issecretvalue and issecretvalue(slot)) and (slot == 13 or slot == 14)
+            and Trink:PendingSwapComplete() then
+            Trink:VerifySwap()
+            confirmed = true
+        end
+        if not confirmed and not Trink.pending and not InCombatLockdown()
             and not (issecretvalue and issecretvalue(slot))
             and (slot == 13 or slot == 14)
             and BuffRag and BuffRag.db and BuffRag.db.enabled ~= false

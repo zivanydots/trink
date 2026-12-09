@@ -27,7 +27,11 @@ function loadModule() {
 
 run(`
 TrinkDB = {}
-Trink = { db = { enabled = true } }
+  Trink = { db = { enabled = true } }
+  gearReports = {}
+  function Trink:QueueSwapReport(action, slot, id, link)
+    gearReports[#gearReports + 1] = { action = action, slot = slot, id = id, link = link }
+  end
 now, timers = 0, {}
 mounted, combat, taxi = false, false, false
 cursor = nil
@@ -209,10 +213,14 @@ assert(state.managed[8].baselineKey == ordinaryBoots.link
   and state.managed[10].baselineKey == ordinaryGloves.link
   and state.pending == nil and cursor == nil,
   "displaced full links must survive in saved variables")
+assert(#gearReports == 2 and gearReports[1].action == "equip"
+  and gearReports[1].slot == 8 and gearReports[1].link == spurredBoots.link
+  and gearReports[2].slot == 10 and gearReports[2].link == ridingGloves.link,
+  "both verified riding gear equips must join the swap report")
 `, 'gear detection and equip');
 
 // Reload only the addon module. TrinkDB, equipment, bags, and time remain as-is.
-run('Trink = { db = { enabled = true } }', 'simulated reload');
+run('Trink = { db = { enabled = true }, QueueSwapReport = Trink.QueueSwapReport }', 'simulated reload');
 loadModule();
 
 run(`
@@ -228,9 +236,21 @@ assert(equipment[8] == ordinaryBoots and equipment[10] == ordinaryGloves
 assert(not TrinkDB.ridingGearState.managed[8]
   and not TrinkDB.ridingGearState.managed[10],
   "restored gear must no longer be managed")
+assert(#gearReports == 4 and gearReports[3].action == "restore"
+  and gearReports[3].slot == 8 and gearReports[3].link == ordinaryBoots.link
+  and gearReports[4].slot == 10 and gearReports[4].link == ordinaryGloves.link,
+  "verified gear restores must join the swap report")
 
 mounted = true
 Trink:EvaluateRidingGear()
+assert(Trink.ridingGearPending and Trink.ridingGearPending.slot == 8)
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_EQUIPMENT_CHANGED", 8)
+assert(Trink.ridingGearPending and Trink.ridingGearPending.slot == 10
+  and #gearReports == 5,
+  "the boot equipment event should confirm and start gloves immediately")
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_EQUIPMENT_CHANGED", 10)
+assert(not Trink.ridingGearPending and #gearReports == 6,
+  "the glove equipment event should confirm without waiting for the fallback timer")
 advance(2)
 assert(equipment[8] == spurredBoots and equipment[10] == ridingGloves)
 equipment[8] = manualBoots

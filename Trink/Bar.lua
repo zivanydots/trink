@@ -146,7 +146,7 @@ local function ShowButtonTooltip(button, index)
             local speed = SpeedDetails()
             if speed then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddDoubleLine("Running", "100%", 1, 1, 1, 1, 1, 1)
+                GameTooltip:AddDoubleLine("Base movement speed", "100%", 1, 1, 1, 1, 1, 1)
                 if speed.mount then
                     GameTooltip:AddDoubleLine("Mount", speed.mount .. "%", 1, 1, 1, 1, 1, 1)
                 end

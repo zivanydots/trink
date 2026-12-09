@@ -179,11 +179,18 @@ function Trink:VerifyRidingGearSwap()
     if not state then return end
     if not RecoverPending(state) then
         self.ridingGearPending = pending
-        C_Timer.After(VERIFY_DELAY, function() Trink:VerifyRidingGearSwap() end)
+        C_Timer.After(VERIFY_DELAY, function()
+            if Trink.ridingGearPending == pending then Trink:VerifyRidingGearSwap() end
+        end)
         return
     end
     local currentKey = LinkParts(CurrentLink(pending.slot))
-    if currentKey ~= pending.targetKey then self.ridingGearRetryAt = GetTime() + RETRY_DELAY end
+    if currentKey == pending.targetKey then
+        local _, id = LinkParts(CurrentLink(pending.slot))
+        self:QueueSwapReport(pending.action, pending.slot, id, CurrentLink(pending.slot))
+    else
+        self.ridingGearRetryAt = GetTime() + RETRY_DELAY
+    end
     self:EvaluateRidingGear()
 end
 
@@ -214,7 +221,9 @@ local function TrySwap(slot, candidate, action, baselineLink)
         C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
         if CursorOccupied() and ClearCursor then ClearCursor() end
     end
-    C_Timer.After(VERIFY_DELAY, function() Trink:VerifyRidingGearSwap() end)
+    C_Timer.After(VERIFY_DELAY, function()
+        if Trink.ridingGearPending == pending then Trink:VerifyRidingGearSwap() end
+    end)
     return true
 end
 
@@ -268,8 +277,15 @@ frame:SetScript("OnEvent", function(_, event, ...)
     else
         if event == "PLAYER_EQUIPMENT_CHANGED" then
             local slot = ...
+            local pending = Trink.ridingGearPending
+            local confirmed = false
+            if pending and slot == pending.slot
+                and LinkParts(CurrentLink(slot)) == pending.targetKey then
+                Trink:VerifyRidingGearSwap()
+                confirmed = true
+            end
             local state = State()
-            if (slot == 8 or slot == 10) and state and not Trink.ridingGearPending
+            if not confirmed and (slot == 8 or slot == 10) and state and not Trink.ridingGearPending
                 and state.activeKey and state.activeKey == ActiveKey() then
                 state.suspended[slot] = state.activeKey
             end
