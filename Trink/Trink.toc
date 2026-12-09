@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: Trink
+## IconTexture: Interface\AddOns\Trink\Media\Icon.tga
+## Notes: Environment-driven trinket swaps for WoW Forever.
+## Version: 0.2.45
+## SavedVariablesPerCharacter: TrinkDB, TrinkMinimapDB
+
+Libs/LibStub.lua
+Libs/CallbackHandler-1.0.lua
+Libs/LibDataBroker-1.1.lua
+Libs/LibDBIcon-1.0.lua
+Environment.lua
+Cleanse.lua
+Core.lua
+MountedGear.lua
+ItemBadges.lua
+Bar.lua
+UI.lua
+Settings.lua
+Minimap.lua

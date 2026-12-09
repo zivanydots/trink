@@ -1,0 +1,61 @@
+# Trink
+
+**The right trinkets for where you are.** Trink is a standalone addon for World of Warcraft: Forever that equips your chosen trinkets as your location and activity change. Keep your usual pair as defaults, then add rules for the places and situations where another trinket is more useful.
+
+![Trink main window showing default trinkets and conditional rules](https://raw.githubusercontent.com/zivanydots/trink/main/docs/screenshots/main-window.png)
+
+*An example loadout with default trinkets, an Argent Dawn rule, biome rules, a mounted rule, and a water rule.*
+
+## Set up the loadout you want
+
+- **Choose your defaults.** Drop a trinket into either default slot. Trink returns to that pair when no conditional rule applies. Defaults are optional; it can also restore the trinkets it displaced.
+- **Add conditional rules.** Choose a biome, outdoor zone, dungeon, raid, battleground, Argent Dawn area, water, or a supported mounted trinket. Add more places to the same rule, or exclude specific places.
+- **Control priority.** Exact battleground selections take precedence while you are in that battleground. For other matches, more specific places take priority; row order resolves ties. Use **Auto** for slot placement or pin a rule to Slot 1 or Slot 2. Dimmed rows remain available as backups.
+- **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
+
+![Rune of the Dawn rule editor showing the dungeon picker and a Dire Maul condition](https://raw.githubusercontent.com/zivanydots/trink/main/docs/screenshots/rule-editor-dungeon-picker.png)
+
+*Example rule configuration: Argent Dawn areas plus Dire Maul. The editor also supports raids, battlegrounds, zones, current-place selection, autocomplete, and exclusions.*
+
+## A bar for the trinkets you are wearing
+
+The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot, or assign keys in WoW's **Key Bindings → Trink** category. Hovering a rule previews the pair Trink would choose without changing the bar's actual button actions.
+
+![Trink's two-slot button bar beside the player frame](https://raw.githubusercontent.com/zivanydots/trink/main/docs/screenshots/two-slot-button-bar.png)
+
+Arrange the buttons horizontally, vertically, or separately. Set their size, drag modifier, frame, minimap icon, and item badges in Button Bar settings.
+
+![Trink Button Bar settings with layout and icon options](https://raw.githubusercontent.com/zivanydots/trink/main/docs/screenshots/button-bar-settings.png)
+
+## Riding gear and optional Buff Rag support
+
+With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. Trink also marks configured items with a **TR** badge in bags and on the character sheet.
+
+Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wow/addons/buffrag) installation is present, supported self-cleanse trinkets can also appear on Buff Rag's self frame; the **BR** badge shows the link's status.
+
+## Install and start
+
+1. Install Trink through CurseForge, or extract the [v0.2.45 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.45/Trink-0.2.45-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+2. Restart the game or type `/reload`.
+3. Type `/trink`, set your defaults, drag trinkets into the conditional list, configure their rules, and click **Save**.
+
+Trink equips items when its conditions change and equipment changes are possible. It does **not** activate on-use trinkets or swap equipment during combat. Keep the trinkets and riding gear you want it to use in your carried bags or equipped slots.
+
+## Commands
+
+| Command | Action |
+| --- | --- |
+| `/trink` | Open or close Trink's settings. |
+| `/trink status` or `/trink where` | Show the detected location, biome, and trinket state. |
+| `/trink on` or `/trink off` | Turn conditional swaps on or off. |
+| `/trink forget` | Leave the current gear equipped and stop managing it until conditions change. |
+
+## Compatibility
+
+Trink v0.2.45 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
+
+See the [detailed addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) for matching, recovery, and settings.
+
+## License
+
+Trink is available under the [MIT license](https://github.com/zivanydots/trink/blob/main/LICENSE). Bundled libraries retain their own notices in `Trink/Libs/`.

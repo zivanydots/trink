@@ -1,0 +1,4 @@
+<Bindings>
+    <Binding name="CLICK TrinkSlot1Button:LeftButton" category="BINDING_HEADER_TRINK" />
+    <Binding name="CLICK TrinkSlot2Button:LeftButton" category="BINDING_HEADER_TRINK" />
+</Bindings>

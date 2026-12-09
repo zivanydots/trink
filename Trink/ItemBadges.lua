@@ -1,0 +1,204 @@
+local addonName, Trink = ...
+
+-- Mark the actual bag and character-sheet items Trink may use. In particular,
+-- riding gear is matched by its enchant, so a plain copy stays unmarked.
+local ICON = "Interface\\AddOns\\Trink\\Media\\BagBadge.tga"
+local SPEED_TRINKETS = { [11122] = true, [274648] = true }
+local EQUIPMENT_BUTTONS = {
+    [8] = "CharacterFeetSlot",
+    [10] = "CharacterHandsSlot",
+    [13] = "CharacterTrinket0Slot",
+    [14] = "CharacterTrinket1Slot",
+}
+local watchedFrames = setmetatable({}, { __mode = "k" })
+local refreshQueued, refreshAfterCombat = false, false
+
+local function Public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function Badge(button, show)
+    if not button then return end
+    local icon = button.trinkItemBadge
+    if not icon and show then
+        icon = button:CreateTexture(nil, "OVERLAY", nil, 7)
+        icon:SetSize(22, 22)
+        icon:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+        icon:SetTexture(ICON)
+        -- The badge texture has a soft alpha edge. Drawing it square keeps
+        -- the TR lettering in its original proportions.
+        button.trinkItemBadge = icon
+    end
+    if icon then icon:SetShown(show == true) end
+end
+
+local function TrackedItems()
+    local ids, ridingBags, ridingEquipped = {}, {}, {}
+    local db = Trink.db or TrinkDB
+    if type(db) ~= "table" then return ids, ridingBags, ridingEquipped end
+    local visible = Trink.itemBadgesPreviewEnabled
+    if visible == nil then visible = db.showItemBadges ~= false end
+    if not visible then return ids, ridingBags, ridingEquipped end
+    local riding = false
+    local function add(id)
+        if type(id) ~= "number" then return end
+        ids[id] = true
+        if SPEED_TRINKETS[id] then riding = true end
+    end
+    if type(db.defaults) == "table" then
+        add(db.defaults[13])
+        add(db.defaults[14])
+    end
+    if type(db.items) == "table" then
+        for _, entry in ipairs(db.items) do
+            if type(entry) == "table" then add(entry.id) end
+        end
+    end
+    -- Riding gear is also used when a speed trinket was equipped manually.
+    if GetInventoryItemID then
+        riding = riding or SPEED_TRINKETS[Public(GetInventoryItemID("player", 13))]
+            or SPEED_TRINKETS[Public(GetInventoryItemID("player", 14))] or false
+    end
+    if riding and Trink.RidingGearCandidates then
+        for _, slot in ipairs({ 8, 10 }) do
+            for _, candidate in ipairs(Trink:RidingGearCandidates(slot)) do
+                if candidate.bag ~= nil then
+                    ridingBags[candidate.bag] = ridingBags[candidate.bag] or {}
+                    ridingBags[candidate.bag][candidate.bagSlot] = true
+                else
+                    ridingEquipped[slot] = true
+                end
+            end
+        end
+    end
+    return ids, ridingBags, ridingEquipped
+end
+
+local function BagAndSlot(button)
+    local bag = button.GetBagID and Public(button:GetBagID())
+    if bag == nil then
+        local parent = button:GetParent()
+        bag = parent and parent.GetID and Public(parent:GetID())
+    end
+    return bag, button.GetID and Public(button:GetID())
+end
+
+local function PaintBagButton(button, ids, ridingBags)
+    if not button or not button.IsShown or not button:IsShown() then
+        Badge(button, false)
+        return
+    end
+    local bag, slot = BagAndSlot(button)
+    if type(bag) ~= "number" or type(slot) ~= "number" then
+        Badge(button, false)
+        return
+    end
+    local id = C_Container and C_Container.GetContainerItemID
+        and Public(C_Container.GetContainerItemID(bag, slot))
+    Badge(button, (id and ids[id]) or (ridingBags[bag] and ridingBags[bag][slot]))
+end
+
+local function PaintFrame(frame, ids, ridingBags)
+    if not frame or not frame.IsShown or not frame:IsShown() then return end
+    local iterator, state, first
+    if frame.EnumerateValidItems then
+        iterator, state, first = frame:EnumerateValidItems()
+    end
+    if type(iterator) == "function" then
+        for _, button in iterator, state, first do
+            PaintBagButton(button, ids, ridingBags)
+        end
+    elseif type(frame.Items) == "table" then
+        for _, button in ipairs(frame.Items) do
+            PaintBagButton(button, ids, ridingBags)
+        end
+    elseif frame.GetName and frame:GetName() then
+        for index = 1, 40 do
+            local button = _G[frame:GetName() .. "Item" .. index]
+            if not button then break end
+            PaintBagButton(button, ids, ridingBags)
+        end
+    end
+end
+
+local function BagFrames()
+    local frames = {}
+    for index = 1, math.max(NUM_CONTAINER_FRAMES or 13, 13) do
+        local frame = _G["ContainerFrame" .. index]
+        if frame then frames[#frames + 1] = frame end
+    end
+    if _G.ContainerFrameCombinedBags then
+        frames[#frames + 1] = _G.ContainerFrameCombinedBags
+    end
+    return frames
+end
+
+local function HookFrames()
+    for _, frame in ipairs(BagFrames()) do
+        if not watchedFrames[frame] then
+            watchedFrames[frame] = true
+            frame:HookScript("OnShow", function() Trink:RefreshItemBadges() end)
+            if hooksecurefunc and type(frame.UpdateItems) == "function" then
+                hooksecurefunc(frame, "UpdateItems", function() Trink:RefreshItemBadges() end)
+            end
+        end
+    end
+end
+
+local function Refresh()
+    refreshQueued = false
+    if InCombatLockdown and InCombatLockdown() then
+        refreshAfterCombat = true
+        return
+    end
+    refreshAfterCombat = false
+    HookFrames()
+    local ids, ridingBags, ridingEquipped = TrackedItems()
+    for _, frame in ipairs(BagFrames()) do
+        PaintFrame(frame, ids, ridingBags)
+    end
+    for slot, name in pairs(EQUIPMENT_BUTTONS) do
+        local button = _G[name]
+        if button then
+            local id = GetInventoryItemID and Public(GetInventoryItemID("player", slot))
+            Badge(button, (id and ids[id]) or ridingEquipped[slot])
+        end
+    end
+end
+
+function Trink:RefreshItemBadges()
+    if refreshQueued then return end
+    refreshQueued = true
+    C_Timer.After(.05, Refresh)
+end
+
+local function HookBagActions()
+    if not hooksecurefunc then return end
+    for _, name in ipairs({ "OpenAllBags", "ToggleAllBags", "OpenBackpack", "ToggleBackpack" }) do
+        if type(_G[name]) == "function" then
+            hooksecurefunc(name, function() Trink:RefreshItemBadges() end)
+        end
+    end
+    if type(ContainerFrame_Update) == "function" then
+        hooksecurefunc("ContainerFrame_Update", function() Trink:RefreshItemBadges() end)
+    end
+    if type(PaperDollItemSlotButton_Update) == "function" then
+        hooksecurefunc("PaperDollItemSlotButton_Update", function() Trink:RefreshItemBadges() end)
+    end
+end
+
+local events = CreateFrame("Frame")
+for _, name in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED",
+    "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED" }) do
+    events:RegisterEvent(name)
+end
+events:SetScript("OnEvent", function(_, event, loaded)
+    if event == "ADDON_LOADED" then
+        if loaded == addonName then HookBagActions() end
+        -- The character sheet and bag frames can be loaded after Trink.
+    elseif event == "PLAYER_REGEN_ENABLED" and not refreshAfterCombat then
+        return
+    end
+    Trink:RefreshItemBadges()
+end)

@@ -1,0 +1,281 @@
+local addonName, Trink = ...
+
+-- These are enchant IDs in the item link, not the IDs of the spur or recipe
+-- items. Scan the actual boots and gloves so an unenhanced copy is never used.
+local GEAR = {
+    [8] = { enchant = 464, location = "INVTYPE_FEET" },
+    [10] = { enchant = 930, location = "INVTYPE_HAND" },
+}
+local GEAR_SLOTS = { 8, 10 }
+local SPEED_TRINKETS = { [11122] = true, [274648] = true }
+local VERIFY_DELAY = .8
+local RETRY_DELAY = 4
+
+local function Public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function LinkParts(link)
+    link = Public(link)
+    if type(link) ~= "string" then return nil end
+    local key = link:match("|H(item:[^|]+)|h") or link:match("^(item:[^|]+)")
+    if not key then return nil end
+    local id, enchant = key:match("^item:(%d+):(%d*)")
+    return key, tonumber(id), tonumber(enchant) or 0
+end
+
+local function CurrentLink(slot)
+    if not GetInventoryItemLink then return nil end
+    return Public(GetInventoryItemLink("player", slot))
+end
+
+local function EquippedLinkUnknown(slot, key)
+    if key then return false end
+    if not GetInventoryItemID then return true end
+    local id = GetInventoryItemID("player", slot)
+    if issecretvalue and issecretvalue(id) then return true end
+    return id ~= nil
+end
+
+local function BagLink(bag, slot)
+    if not (C_Container and C_Container.GetContainerItemLink) then return nil end
+    return Public(C_Container.GetContainerItemLink(bag, slot))
+end
+
+local function BagSlots(bag)
+    if not (C_Container and C_Container.GetContainerNumSlots) then return 0 end
+    return Public(C_Container.GetContainerNumSlots(bag)) or 0
+end
+
+local function State()
+    if type(TrinkDB) ~= "table" then return nil end
+    local state = type(TrinkDB.ridingGearState) == "table" and TrinkDB.ridingGearState or {}
+    state.managed = type(state.managed) == "table" and state.managed or {}
+    state.suspended = type(state.suspended) == "table" and state.suspended or {}
+    TrinkDB.ridingGearState = state
+    return state
+end
+
+local function Candidate(slot, link, bag, bagSlot)
+    local gear = GEAR[slot]
+    local key, id, enchant = LinkParts(link)
+    if not gear or not id or enchant ~= gear.enchant then return nil end
+    if not (C_Item and C_Item.GetItemInfoInstant) then return nil end
+    local _, _, _, location = C_Item.GetItemInfoInstant(id)
+    if Public(location) ~= gear.location then return nil end
+    if bag ~= nil and C_Item.IsEquippableItem
+        and Public(C_Item.IsEquippableItem(link)) == false then return nil end
+    local name = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
+        or link:match("%[([^%]]+)%]") or ("Item #" .. id)
+    return {
+        slot = slot, link = link, key = key, id = id, name = name,
+        icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id)) or nil,
+        equipped = bag == nil, bag = bag, bagSlot = bagSlot,
+    }
+end
+
+function Trink:RidingGearCandidates(slot)
+    local found = {}
+    if not GEAR[slot] then return found end
+    local equipped = Candidate(slot, CurrentLink(slot))
+    if equipped then found[#found + 1] = equipped end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for bagSlot = 1, BagSlots(bag) do
+            local item = Candidate(slot, BagLink(bag, bagSlot), bag, bagSlot)
+            if item then found[#found + 1] = item end
+        end
+    end
+    return found
+end
+
+function Trink:RidingGearStatus()
+    local count, details = 0, {}
+    for _, slot in ipairs(GEAR_SLOTS) do
+        local candidates = self:RidingGearCandidates(slot)
+        details[slot] = candidates[1]
+        if details[slot] then count = count + 1 end
+    end
+    return count == 2 and "all" or count == 1 and "some" or "none", count, 2, details
+end
+
+local function FindBagKey(key)
+    if not key then return nil end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for bagSlot = 1, BagSlots(bag) do
+            local link = BagLink(bag, bagSlot)
+            if LinkParts(link) == key then
+                return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+            end
+        end
+    end
+end
+
+local function OnTaxi()
+    if not UnitOnTaxi then return false end
+    local taxi = UnitOnTaxi("player")
+    if issecretvalue and issecretvalue(taxi) then return true end
+    return taxi == true
+end
+
+local function ActiveKey()
+    if not Trink.db or not IsMounted or not GetInventoryItemID then return nil, true end
+    local mounted = IsMounted()
+    if issecretvalue and issecretvalue(mounted) then return nil, true end
+    if Trink.db.enabled == false then return nil end
+    if mounted ~= true then return nil end
+    local first = GetInventoryItemID("player", 13)
+    local second = GetInventoryItemID("player", 14)
+    if issecretvalue and (issecretvalue(first) or issecretvalue(second)) then return nil, true end
+    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    return tostring(first or "") .. ":" .. tostring(second or "")
+end
+
+local function CursorOccupied()
+    if not GetCursorInfo then return true end
+    local kind = GetCursorInfo()
+    if issecretvalue and issecretvalue(kind) then return true end
+    return kind ~= nil
+end
+
+local function CanSwap()
+    if InCombatLockdown() or OnTaxi() or Trink.pending or Trink.ridingGearPending then return false end
+    if CursorOccupied() or not (C_Container and C_Container.PickupContainerItem)
+        or not EquipCursorItem or not GetInventoryItemLink then return false end
+    if (UnitCastingInfo and UnitCastingInfo("player"))
+        or (UnitChannelInfo and UnitChannelInfo("player")) then return false end
+    return true
+end
+
+local function RecoverPending(state)
+    local pending = state.pending
+    if type(pending) ~= "table" then return true end
+    if not GetInventoryItemLink then return false end
+    local currentLink = CurrentLink(pending.slot)
+    local currentKey = LinkParts(currentLink)
+    -- Equipment can be briefly present before its hyperlink is populated on
+    -- login. Keep the saved baseline until that item can be identified.
+    if EquippedLinkUnknown(pending.slot, currentKey) then return false end
+    if currentKey == pending.targetKey then
+        if pending.action == "equip" then
+            state.managed[pending.slot] = {
+                targetKey = pending.targetKey,
+                baselineLink = pending.baselineLink,
+                baselineKey = pending.baselineKey,
+            }
+        elseif pending.action == "restore" then
+            state.managed[pending.slot] = nil
+        end
+    end
+    state.pending = nil
+    return true
+end
+
+function Trink:VerifyRidingGearSwap()
+    local pending = self.ridingGearPending
+    if not pending then return end
+    self.ridingGearPending = nil
+    local state = State()
+    if not state then return end
+    if not RecoverPending(state) then
+        self.ridingGearPending = pending
+        C_Timer.After(VERIFY_DELAY, function() Trink:VerifyRidingGearSwap() end)
+        return
+    end
+    local currentKey = LinkParts(CurrentLink(pending.slot))
+    if currentKey ~= pending.targetKey then self.ridingGearRetryAt = GetTime() + RETRY_DELAY end
+    self:EvaluateRidingGear()
+end
+
+local function TrySwap(slot, candidate, action, baselineLink)
+    if not CanSwap() or not candidate or candidate.bag == nil then return false end
+    if LinkParts(BagLink(candidate.bag, candidate.bagSlot)) ~= candidate.key then return false end
+    local info = C_Container.GetContainerItemInfo
+        and C_Container.GetContainerItemInfo(candidate.bag, candidate.bagSlot)
+    info = Public(info)
+    if type(info) == "table" and Public(info.isLocked) == true then return false end
+    local state = State()
+    if not state then return false end
+    local pending = {
+        action = action, slot = slot, targetKey = candidate.key,
+        baselineLink = baselineLink, baselineKey = LinkParts(baselineLink),
+    }
+    Trink.ridingGearPending = pending
+    state.pending = pending
+    C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
+    local kind, itemID = GetCursorInfo()
+    if Public(kind) ~= "item" or (candidate.id and Public(itemID) ~= candidate.id) then
+        if CursorOccupied() and ClearCursor then ClearCursor() end
+        Trink.ridingGearPending, state.pending = nil, nil
+        return false
+    end
+    EquipCursorItem(slot)
+    if CursorOccupied() then
+        C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
+        if CursorOccupied() and ClearCursor then ClearCursor() end
+    end
+    C_Timer.After(VERIFY_DELAY, function() Trink:VerifyRidingGearSwap() end)
+    return true
+end
+
+function Trink:EvaluateRidingGear()
+    local state = State()
+    if not state or self.ridingGearPending or self.pending or self.scheduled
+        or InCombatLockdown() or OnTaxi() then return end
+    if self.ridingGearRetryAt and GetTime() < self.ridingGearRetryAt then return end
+    if not RecoverPending(state) then return end
+    local activeKey, unknown = ActiveKey()
+    if unknown then return end
+    if state.activeKey ~= activeKey then
+        state.activeKey = activeKey
+        state.suspended = {}
+    end
+    for _, slot in ipairs(GEAR_SLOTS) do
+        local currentLink = CurrentLink(slot)
+        local currentKey = LinkParts(currentLink)
+        local managed = state.managed[slot]
+        if managed and EquippedLinkUnknown(slot, currentKey) then return end
+        if managed and currentKey ~= managed.targetKey then
+            -- A player or another addon changed this slot. Do not undo it.
+            state.managed[slot] = nil
+            managed = nil
+            if activeKey then state.suspended[slot] = activeKey end
+        end
+        if activeKey then
+            if not managed and state.suspended[slot] ~= activeKey and currentKey then
+                local chosen = self:RidingGearCandidates(slot)[1]
+                if chosen and not chosen.equipped and TrySwap(slot, chosen, "equip", currentLink) then return end
+            end
+        elseif managed then
+            local original = FindBagKey(managed.baselineKey)
+            if original and TrySwap(slot, original, "restore") then return end
+        end
+    end
+end
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:SetScript("OnEvent", function(_, event, ...)
+    if event == "ADDON_LOADED" then
+        if ... ~= addonName then return end
+        State()
+        frame:UnregisterEvent("ADDON_LOADED")
+        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED",
+            "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "UNIT_AURA" }) do
+            frame:RegisterEvent(name)
+        end
+        C_Timer.NewTicker(1, function() Trink:EvaluateRidingGear() end)
+    else
+        if event == "PLAYER_EQUIPMENT_CHANGED" then
+            local slot = ...
+            local state = State()
+            if (slot == 8 or slot == 10) and state and not Trink.ridingGearPending
+                and state.activeKey and state.activeKey == ActiveKey() then
+                state.suspended[slot] = state.activeKey
+            end
+        elseif event == "UNIT_AURA" and ... ~= "player" then
+            return
+        end
+        Trink:EvaluateRidingGear()
+    end
+end)

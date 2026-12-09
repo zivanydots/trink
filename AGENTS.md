@@ -1,0 +1,10 @@
+# Trink release conventions
+
+- `Trink/` is the addon source. `release/` and `screenshot/` are local builds and must not be committed.
+- The first public GitHub version is `v0.2.45`.
+- Add a fourth number for local test builds, for example `0.2.45.1`. Keep these local.
+- Increase the three-part version for the next GitHub or CurseForge release, for example `v0.2.46`. Update `Trink/Trink.toc`, the UI fallback version, version checks, documentation, and the installable ZIP together.
+- Run the four `tools/*.test.cjs` suites on the source and staged addon before publishing. Verify the installed copy after installation.
+- The release ZIP contains only files loaded by WoW, the MIT license, and required bundled-library notices. First-party Lua comments are stripped by `tools/package-release.cjs`.
+- Keep `Trink/Bindings.xml` at the addon root and out of `Trink/Trink.toc`. Listing it in the TOC caused `Unrecognized XML: Binding` warnings in earlier Buff Rag releases.
+- The CurseForge project is not yet created. Keep its API credentials in GitHub secrets; never put credentials in the repository or tool output.
