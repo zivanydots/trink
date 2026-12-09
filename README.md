@@ -21,6 +21,8 @@
 
 The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot, or assign keys in WoW's **Key Bindings → Trink** category. Hovering a rule previews the pair Trink would choose without changing the bar's actual button actions.
 
+Bar icons have concise item tooltips without equipped-item comparisons. With Carrot on a Stick or The Desert Rose equipped, the tooltip explains active speed bonuses and an optional percentage on the icon shows your measured speed. It animates as speed changes, fades after you stop, and stays hidden on flight paths and abnormal transport readings.
+
 ![Trink's two-slot button bar beside the player frame](docs/screenshots/two-slot-button-bar.png)
 
 Arrange the buttons horizontally, vertically, or separately. Set their size, drag modifier, frame, minimap icon, and item badges in Button Bar settings.
@@ -35,7 +37,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Download the [v0.2.45 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.45/Trink-0.2.45-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.46 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.46/Trink-0.2.46-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into the conditional list, configure their rules, and click **Save**.
 
@@ -52,7 +54,7 @@ Trink equips items when its conditions change and equipment changes are possible
 
 ## Compatibility and development
 
-Trink v0.2.45 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
+Trink v0.2.46 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

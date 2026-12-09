@@ -425,7 +425,7 @@ local function MakeDefaultPreview(parent, slot)
     end)
     preview:SetScript("OnLeave", function(self)
         ClearHoverPreview()
-        if GameTooltip.owner == self then GameTooltip:Hide() end
+        if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
     end)
     preview:SetScript("OnReceiveDrag", function() SetDefaultFromCursor(slot) end)
     preview:SetScript("OnMouseUp", function(_, button)
@@ -2103,7 +2103,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.45"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.46"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -2159,6 +2159,7 @@ function Trink:CreatePanel()
         Trink.db.windowPosition = { point = point, relativePoint = relativePoint, x = x, y = y }
     end)
     panel:SetScript("OnHide", function(self)
+        GameTooltip:Hide()
         if ruleEditor then ruleEditor:Hide() end
         self:StopMovingOrSizing()
         if self.StopResizing then self:StopResizing() end

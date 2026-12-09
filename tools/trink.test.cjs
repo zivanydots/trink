@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.45\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.45');
+if (!/^## Version: 0\.2\.46\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.46');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -43,10 +43,13 @@ lualib.luaL_openlibs(state);
 run(state, `
 Trink = {}
 local now, timers, tickers = 0, {}, {}
+tickerIntervals = {}
 zone, subzone, instanceName, instanceType, instanceID = "Elwynn Forest", "", "", "none", nil
 water, submerged, mounted, combat, taxi = false, false, false, false, false
 ctrlHeld, shiftHeld, altHeld = false, false, false
 inventory = { [13] = 200, [14] = 100 }
+inventoryLinks = {}
+speedCurrent, speedMaximum = 7, 7
 cooldowns = { [13] = { 0, 0, 1 }, [14] = { 0, 0, 1 } }
 bag = { 270226, 274648, 19141, 300 }
 messages = {}
@@ -77,9 +80,15 @@ DEFAULT_CHAT_FRAME = { AddMessage = function(_, message) messages[#messages + 1]
 SlashCmdList = {}
 GameTooltip = {
   SetOwner = function(self, owner) self.owner = owner end,
-  SetText = function(self, value) self.text, self.lines = value, "" end,
+  GetOwner = function(self) return self.owner end,
+  IsShown = function(self) return self.shown == true end,
+  ClearLines = function(self) self.lines, self.doubleLines = "", {} end,
+  SetText = function(self, value) self.text, self.lines, self.doubleLines, self.link = value, "", {}, nil end,
   SetHyperlink = function(self, link) self.link, self.lines = link, "" end,
   AddLine = function(self, line) self.lines = (self.lines or "") .. " | " .. line end,
+  AddDoubleLine = function(self, left, right)
+    self.doubleLines[#self.doubleLines + 1] = { left, right }
+  end,
   Show = function(self) self.shown = true end,
   Hide = function(self) self.shown = false end,
 }
@@ -106,7 +115,9 @@ function GetZoneText() return zone end
 function GetSubZoneText() return subzone end
 function GetInstanceInfo() return instanceName, instanceType, 0, "", 5, 0, false, instanceID end
 function GetInventoryItemID(_, slot) return inventory[slot] end
+function GetInventoryItemLink(_, slot) return inventoryLinks[slot] end
 function GetInventoryItemTexture(_, slot) return inventory[slot] and "icon-" .. inventory[slot] end
+function GetUnitSpeed() return speedCurrent, speedMaximum end
 function GetInventoryItemCooldown(_, slot)
   local value = cooldowns[slot] or { 0, 0, 0 }
   return value[1], value[2], value[3]
@@ -161,8 +172,9 @@ C_Item = {
 }
 C_Timer = {
   After = function(delay, callback) timers[#timers + 1] = { time = now + delay, callback = callback } end,
-  NewTicker = function(_, callback)
+  NewTicker = function(interval, callback)
     tickers[#tickers + 1] = callback
+    tickerIntervals[#tickerIntervals + 1] = interval
     tick = function() for _, ticker in ipairs(tickers) do ticker() end end
   end,
 }
@@ -217,6 +229,7 @@ function Widget:Hide()
   if self.scripts.OnHide then self.scripts.OnHide(self) end
 end
 function Widget:IsShown() return self.shown end
+function Widget:IsMouseOver() return self.mouseOver ~= false end
 function Widget:SetShown(value) if value then self:Show() else self:Hide() end end
 function Widget:SetText(value) self.text = value end
 function Widget:GetText() return self.text or "" end
@@ -469,6 +482,8 @@ C_TooltipInfo.GetItemByID = originalTooltipInfo
 
 frame.script(frame, "ADDON_LOADED", "Trink")
 assert(#Trink.db.items == 0)
+assert(tickerIntervals[1] == .25 and tickerIntervals[2] == 1,
+  "speed display must sample four times per second without changing rule checks")
 local barEvents
 for _, widget in ipairs(widgets) do
   if widget ~= frame and rawget(widget, "events") and widget.events.ADDON_LOADED then
@@ -544,6 +559,178 @@ assert(Trink.bar.movingStarts == starts + 1)
 Trink.bar.scripts.OnDragStop(Trink.bar)
 assert((rawget(Trink.bar, "movingStops") or 0) >= 1)
 assert(Trink.db.barPosition.point == "BOTTOM" and Trink.db.barPosition.y == 180)
+-- The two speed trinkets share the measured speed; the tooltip only shows
+-- the equipped item's useful details and currently contributing gear.
+local originalAfter = C_Timer.After
+local badgeTimers = {}
+C_Timer.After = function(delay, callback)
+  badgeTimers[#badgeTimers + 1] = { delay = delay, callback = callback }
+end
+local function takeBadgeTimer(delay)
+  for index, timer in ipairs(badgeTimers) do
+    if timer.delay == delay then
+      table.remove(badgeTimers, index)
+      return timer.callback
+    end
+  end
+  error("Missing speed timer: " .. delay)
+end
+local function finishSpeedCount()
+  local count = 0
+  while true do
+    local index
+    for i, timer in ipairs(badgeTimers) do
+    if timer.delay == .05 then index = i; break end
+    end
+    if not index then break end
+    local callback = table.remove(badgeTimers, index).callback
+    callback()
+    count = count + 1
+    assert(count <= 30, "speed count scheduled too many updates")
+  end
+  return count
+end
+inventory[13], inventory[14] = 274648, 11122
+inventoryLinks[8], inventoryLinks[10] = "item:501:464:0", "item:502:930:0"
+zone, subzone, mounted = "Tanaris", "Gadgetzan", true
+speedCurrent, speedMaximum = 12.32, 12.32
+barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
+assert(slot1.speedBadge.text == "0%" and slot2.speedBadge.text == "0%")
+local firstCount = finishSpeedCount()
+assert(firstCount == 8, "large speed change should count over 0.4 seconds: " .. firstCount)
+assert(slot1.speedBadge.text == "176%" and slot2.speedBadge.text == "176%"
+  and slot1.speedFrame.shown and slot2.speedFrame.shown)
+slot1.scripts.OnEnter(slot1)
+assert(GameTooltip.link == nil and GameTooltip.text == "item 274648"
+  and GameTooltip.lines:find("Use: Test effect 274648", 1, true)
+  and not GameTooltip.lines:find("Item Level", 1, true))
+local function speedLine(label)
+  for _, line in ipairs(GameTooltip.doubleLines) do
+    if line[1] == label then return line[2] end
+  end
+end
+assert(speedLine("Running") == "100%" and speedLine("Mount") == "60%"
+  and speedLine("Desert Rose") == "7%" and speedLine("Carrot on a Stick") == "3%"
+  and speedLine("Mithril Spurs") == "4%" and speedLine("Riding gloves") == "2%"
+  and speedLine("Total") == "176%")
+slot1.scripts.OnLeave(slot1)
+slot2.scripts.OnEnter(slot2)
+assert(GameTooltip.text == "item 11122" and speedLine("Total") == "176%")
+slot2.scripts.OnLeave(slot2)
+speedCurrent = 2.5
+tick()
+assert(finishSpeedCount() == 8)
+assert(slot1.speedBadge.text == "36%" and slot2.speedBadge.text == "36%")
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Total") == "176%" and speedLine("Current speed") == nil)
+slot1.scripts.OnLeave(slot1)
+speedCurrent = 0
+Trink:UpdateBarSpeed()
+assert(finishSpeedCount() == 8)
+assert(slot1.speedBadge.text == "0%" and slot2.speedBadge.text == "0%"
+  and slot1.speedFrame.shown and slot2.speedFrame.shown)
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Current speed") == nil and speedLine("Total") == "176%",
+  "a stopped player should see only the icon's live speed")
+slot1.scripts.OnLeave(slot1)
+takeBadgeTimer(5)(); takeBadgeTimer(5)()
+assert(slot1.speedFade.playing and slot2.speedFade.playing)
+takeBadgeTimer(1)(); takeBadgeTimer(1)()
+assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown)
+speedCurrent = 12.32
+Trink:UpdateBarSpeed()
+assert(finishSpeedCount() == 8)
+assert(slot1.speedFrame.shown and slot2.speedFrame.shown
+  and slot1.speedBadge.text == "176%" and slot2.speedBadge.text == "176%")
+speedCurrent = 0
+Trink:UpdateBarSpeed()
+finishSpeedCount()
+local staleFade = takeBadgeTimer(5)
+speedCurrent = 12.32
+Trink:UpdateBarSpeed()
+finishSpeedCount()
+staleFade()
+assert(slot1.speedFrame.shown and slot1.speedBadge.text == "176%"
+  and not slot1.speedFade.playing, "movement must cancel the pending zero fade")
+inventoryLinks[8] = nil
+speedCurrent, speedMaximum = 12.04, 12.04
+Trink:UpdateBarSpeed()
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Mithril Spurs") == nil and speedLine("Total") == "172%"
+  and speedLine("Riding gloves") == "2%")
+slot1.scripts.OnLeave(slot1)
+zone, subzone = "Elwynn Forest", ""
+speedCurrent, speedMaximum = 11.55, 11.55
+Trink:UpdateBarSpeed()
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Desert Rose") == nil and speedLine("Carrot on a Stick") == "3%"
+  and speedLine("Total") == "165%")
+slot1.scripts.OnLeave(slot1)
+inventory[14] = 100
+zone, subzone = "Tanaris", "Gadgetzan"
+speedCurrent, speedMaximum = 11.83, 11.83
+Trink:UpdateBarSpeed()
+assert(slot1.speedBadge.text == "169%" and slot1.speedFrame.shown
+  and not slot2.speedFrame.shown)
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Carrot on a Stick") == nil and speedLine("Desert Rose") == "7%"
+  and speedLine("Total") == "169%")
+slot1.scripts.OnLeave(slot1)
+Trink:ApplyBarSettings({ showSpeedOnBar = false })
+assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown)
+Trink:ApplyBarSettings(TrinkDB)
+assert(finishSpeedCount() == 8)
+assert(slot1.speedFrame.shown and slot1.speedBadge.text == "169%")
+-- Taxi and transport movement must not be presented as mount-item speed.
+taxi = true
+speedCurrent, speedMaximum = 30.17, 7
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown)
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Total") == nil and speedLine("Other effects") == nil)
+slot1.scripts.OnLeave(slot1)
+taxi = false
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown, "transport speed above ground maximum must be ignored")
+zone = "Deeprun Tram"
+speedCurrent, speedMaximum = 11.83, 11.83
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown, "the tram must suppress mounted speed")
+zone = "Tanaris"
+Trink:UpdateBarSpeed()
+assert(finishSpeedCount() == 8)
+slot1.scripts.OnEnter(slot1)
+slot1.mouseOver = false
+Trink:UpdateBarSpeed()
+assert(not GameTooltip.shown, "a bar tooltip must close when its owner loses the pointer")
+slot1.mouseOver = true
+slot1.scripts.OnEnter(slot1)
+slot2.scripts.OnLeave(slot2)
+assert(GameTooltip.shown, "leaving a different button must not hide this tooltip")
+slot1.scripts.OnLeave(slot1)
+mounted = false
+speedCurrent, speedMaximum = 7, 7
+Trink:UpdateBarSpeed()
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Mount") == nil and speedLine("Desert Rose") == nil
+  and speedLine("Carrot on a Stick") == nil and speedLine("Total") == "100%")
+slot1.scripts.OnLeave(slot1)
+speedCurrent = 2.8
+Trink:UpdateBarSpeed()
+finishSpeedCount()
+assert(slot1.speedBadge.text == "40%", "walking speed should still be measured")
+slot1.scripts.OnEnter(slot1)
+assert(speedLine("Current speed") == nil and speedLine("Total") == "100%")
+slot1.scripts.OnLeave(slot1)
+zone = "Deeprun Tram"
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown, "manual speed trinkets must stay quiet on the tram")
+inventory[13], inventory[14] = 202, 100
+inventoryLinks[8], inventoryLinks[10] = nil, nil
+zone, subzone = "Elwynn Forest", ""
+barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
+assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown)
+C_Timer.After = originalAfter
 -- Layout previews preserve secure slot actions and do not silently save settings.
 assert(Trink:ApplyBarSettings({ barSize = 52, barLayout = "vertical", barFrameVisible = false }))
 assert(slot1.width == 52 and slot2.width == 52 and Trink.bar.height > Trink.bar.width)
@@ -655,7 +842,7 @@ assert(Trink.addonOptionsOpenButton and Trink.addonOptionsOpenButton.text == "Op
 assert(Trink.addonKeybindingsOpenButton and Trink.addonKeybindingsOpenButton.text == "Open Trink settings")
 Trink:OpenBarSettings()
 local settings = Trink.barSettingsWindow
-assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 496
+assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 528
   and settings.template == "BackdropTemplate")
 assert(settings.backdrop and settings.backdropColor[1] == .07
   and settings.backdropBorderColor[1] == .44)
@@ -668,6 +855,7 @@ assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybi
 local controls = settings.controls
 assert(controls and controls.layout.horizontal and controls.layout.vertical
     and controls.layout.separate and controls.frame and controls.size and controls.dragModifier
+    and controls.speed
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
 assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
@@ -688,6 +876,11 @@ assert(controls.size.slider and controls.size.slider.template == "OptionsSliderT
     error("Missing drag modifier option: " .. label)
   end
 assert(controls.minimap and controls.minimap.checked)
+assert(controls.speed.checked and settings.draft.showSpeedOnBar
+  and TrinkDB.showSpeedOnBar == nil)
+controls.speed:SetChecked(false)
+controls.speed.scripts.OnClick(controls.speed)
+assert(settings.draft.showSpeedOnBar == false and TrinkDB.showSpeedOnBar == nil)
 assert(controls.badges and controls.badges.checked and settings.draft.showItemBadges
   and TrinkDB.showItemBadges == nil)
 controls.badges:SetChecked(false)
@@ -745,6 +938,7 @@ controls.save.scripts.OnClick(controls.save)
 assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
+    and TrinkDB.showSpeedOnBar == false
     and Trink.itemBadgesPreviewEnabled == nil)
 assert(bindings.Q == "CLICK TrinkSlot1Button:LeftButton" and savedBindingSet == 1
   and bindings.R == "JUMP" and slot1.hotkey.text == "Q")
@@ -1462,7 +1656,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.45" then title = widget end
+  if widget.text == "Trink v0.2.46" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -1577,7 +1771,14 @@ assert(GameTooltip.shown and GameTooltip.owner == filledDefault
   and GameTooltip.lines:find("Left click to open and close character sheet and bags", 1, true)
   and not filledDefault.hoverGlow.shown and slot1.previewArt.shown,
   "an uncarried default panel should explain its actions and preview the pair")
+local priorEquipped = inventory[13]
+inventory[13] = 11122
+Trink:UpdateBarSpeed()
+assert(GameTooltip.text == "Slot 1 default" and GameTooltip.owner == filledDefault,
+  "speed refresh must not replace the default slot tooltip with the equipped trinket")
+inventory[13] = priorEquipped
 filledDefault.scripts.OnLeave(filledDefault)
+assert(not GameTooltip.shown, "leaving a default slot must dismiss its tooltip")
 
 bag[#bag + 1], bag[#bag + 2] = missingID, missingDefaultID
 frame.script(frame, "BAG_UPDATE_DELAYED")
@@ -2521,8 +2722,11 @@ Trink.savePrompt.save.scripts.OnClick(Trink.savePrompt.save)
 assert(not TrinkOptions:IsShown() and Trink.db == TrinkDB and TrinkDB.defaults[13] == 503)
 Trink.addonOptionsOpenButton.scripts.OnClick(Trink.addonOptionsOpenButton)
 assert(TrinkOptions:IsShown())
+filledDefault.scripts.OnEnter(filledDefault)
+assert(GameTooltip.shown and GameTooltip.owner == filledDefault)
 Trink:RequestPanelClose()
-assert(not TrinkOptions:IsShown())
+assert(not TrinkOptions:IsShown() and not GameTooltip.shown,
+  "closing Trink must dismiss a default slot tooltip")
 -- The broker launcher works independently of the main and button settings windows.
 local launcher = Trink.launcherBroker
 launcher.OnClick(Trink.minimapButton, "LeftButton")

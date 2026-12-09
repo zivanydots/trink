@@ -4,7 +4,13 @@ const { releaseBytes } = require('./release-source.cjs');
 
 const project = path.resolve(__dirname, '..');
 const source = path.join(project, 'Trink');
-const target = path.join(project, 'release', 'Trink');
+const localVersion = process.argv[2];
+if (localVersion && !/^\d+\.\d+\.\d+\.\d+$/.test(localVersion)) {
+  throw new Error('Local builds require a four-part version');
+}
+const target = localVersion
+  ? path.join(project, 'release', `local-${localVersion}`, 'Trink')
+  : path.join(project, 'release', 'Trink');
 if (fs.existsSync(target)) throw new Error(`Release folder already exists: ${target}`);
 
 const toc = fs.readFileSync(path.join(source, 'Trink.toc'), 'utf8');

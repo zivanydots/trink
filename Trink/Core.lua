@@ -943,6 +943,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
             "UNIT_AURA" }) do
             frame:RegisterEvent(name)
         end
+        C_Timer.NewTicker(.25, function()
+            if Trink.UpdateBarSpeed then Trink:UpdateBarSpeed() end
+        end)
         C_Timer.NewTicker(1, function()
             if Trink.db and not InCombatLockdown() then
                 local buffRagState

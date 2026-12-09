@@ -6,6 +6,9 @@ local SLOTS = { 13, 14 }
 local EMPTY_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DEFAULT_SIZE = 40
 local DRAG_STRIP = 8
+local SPEED_TRINKETS = { [11122] = true, [274648] = true }
+local RIDING_ENCHANTS = { [8] = 464, [10] = 930 }
+local SPEED_STEPS, SPEED_STEP_TIME = 8, .05
 
 BINDING_HEADER_TRINK = "Trink"
 _G["BINDING_NAME_CLICK TrinkSlot1Button:LeftButton"] = "Use Trink slot 1"
@@ -34,6 +37,250 @@ local function NormalizedSettings(settings)
     local modifier = settings.barDragModifier
     if modifier ~= "shift" and modifier ~= "alt" then modifier = "ctrl" end
     return size, layout, settings.barFrameVisible ~= false, modifier
+end
+
+local function Public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function SpeedPercent(speed, allowStopped)
+    speed = Public(speed)
+    if type(speed) ~= "number" or speed < 0 or (speed == 0 and not allowStopped) then
+        return nil
+    end
+    return math.floor(speed / 7 * 100 + .5)
+end
+
+local function HasRidingEnchant(slot)
+    if not GetInventoryItemLink then return false end
+    local link = Public(GetInventoryItemLink("player", slot))
+    if type(link) ~= "string" then return false end
+    local enchant = link:match("item:%d+:(%d+)")
+    return tonumber(enchant) == RIDING_ENCHANTS[slot]
+end
+
+local function EquippedSpeedTrinkets()
+    if not GetInventoryItemID then return nil end
+    local first = Public(GetInventoryItemID("player", 13))
+    local second = Public(GetInventoryItemID("player", 14))
+    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    return first, second
+end
+
+local function SpeedDetails(first, second)
+    if not first and not second then first, second = EquippedSpeedTrinkets() end
+    if not first and not second then return nil end
+    if not GetUnitSpeed then return nil end
+    if Public(UnitOnTaxi and UnitOnTaxi("player")) == true
+        or Public(UnitInVehicle and UnitInVehicle("player")) == true then return nil end
+    local mounted = Public(IsMounted and IsMounted()) == true
+    local zone = Public(GetZoneText and GetZoneText()) or ""
+    local subzone = Public(GetSubZoneText and GetSubZoneText()) or ""
+    local instance = ""
+    if GetInstanceInfo then instance = Public(GetInstanceInfo()) or "" end
+    if zone == "Deeprun Tram" or subzone == "Deeprun Tram"
+        or instance == "Deeprun Tram" then return nil end
+    local current, maximum = GetUnitSpeed("player")
+    local full = SpeedPercent(maximum) or SpeedPercent(current)
+    if not full then return nil end
+    local currentPercent = SpeedPercent(current, true)
+    -- Flight paths and moving transports can report travel speed as the
+    -- player's current speed while maximum ground speed stays unchanged.
+    if currentPercent and currentPercent > full + 20 then return nil end
+    local bonuses = {}
+    local known = 0
+    local biome = mounted and (first == 274648 or second == 274648)
+        and Trink.Environment and Trink:Environment(zone, subzone, instance)
+    if mounted and (first == 274648 or second == 274648) and biome and biome.desert then
+        bonuses[#bonuses + 1] = { "Desert Rose", 7 }
+        known = known + 7
+    end
+    if mounted and (first == 11122 or second == 11122) then
+        bonuses[#bonuses + 1] = { "Carrot on a Stick", 3 }
+        known = known + 3
+    end
+    if mounted and HasRidingEnchant(8) then
+        bonuses[#bonuses + 1] = { "Mithril Spurs", 4 }
+        known = known + 4
+    end
+    if mounted and HasRidingEnchant(10) then
+        bonuses[#bonuses + 1] = { "Riding gloves", 2 }
+        known = known + 2
+    end
+    local remaining = full - 100 - known
+    local mount = mounted and (math.abs(remaining - 60) <= math.abs(remaining - 100) and 60 or 100)
+    local other = remaining - (mount or 0)
+    return { full = full, mount = mount, bonuses = bonuses,
+        other = other, displayed = currentPercent or full }
+end
+
+local function AddBarItemDetails(id)
+    local name = C_Item and C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
+    GameTooltip:SetText(name or ("Item #" .. id), 1, .82, 0)
+    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id)
+    if not data or not data.lines then return end
+    for index = 2, #data.lines do
+        local line = data.lines[index]
+        local value = type(line.leftText) == "string" and line.leftText or nil
+        if value and value:match("%S")
+            and not value:match("^Item Level") and not value:match("^Binds ")
+            and not value:match("^Unique") and not value:match("^Requires Level")
+            and not value:match("^Sell Price") and value ~= "Trinket" then
+            local color = line.leftColor
+            GameTooltip:AddLine(value, color and color.r or .9,
+                color and color.g or .9, color and color.b or .9, true)
+        end
+    end
+end
+
+local function ShowButtonTooltip(button, index)
+    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    GameTooltip:ClearLines()
+    local id = Public(GetInventoryItemID and GetInventoryItemID("player", button.slot))
+    if not id then
+        GameTooltip:SetText("Trink slot " .. index .. " is empty")
+    else
+        AddBarItemDetails(id)
+        if SPEED_TRINKETS[id] then
+            local speed = SpeedDetails()
+            if speed then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddDoubleLine("Running", "100%", 1, 1, 1, 1, 1, 1)
+                if speed.mount then
+                    GameTooltip:AddDoubleLine("Mount", speed.mount .. "%", 1, 1, 1, 1, 1, 1)
+                end
+                for _, bonus in ipairs(speed.bonuses) do
+                    GameTooltip:AddDoubleLine(bonus[1], bonus[2] .. "%", 1, 1, 1, 1, 1, 1)
+                end
+                if speed.other ~= 0 then
+                    GameTooltip:AddDoubleLine("Other effects", (speed.other > 0 and "+" or "")
+                        .. speed.other .. "%", 1, 1, 1, 1, 1, 1)
+                end
+                GameTooltip:AddDoubleLine("Total", speed.full .. "%", 1, .82, 0, 1, .82, 0)
+            end
+        end
+    end
+    GameTooltip:Show()
+end
+
+local speedShown, speedTarget, speedToken = nil, nil, 0
+local badgeFirst, badgeSecond
+
+local function BarTooltipOwner(owner)
+    if not owner then return false end
+    if owner == bar then return true end
+    for _, slot in ipairs(SLOTS) do
+        local button = buttons[slot]
+        if owner == button or owner == holders[slot]
+            or button and owner == button.dragCover then return true end
+    end
+    return false
+end
+
+local function HideOwnedTooltip(owner)
+    if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == owner then
+        GameTooltip:Hide()
+    end
+end
+
+local function HideStaleBarTooltip()
+    if not (GameTooltip and GameTooltip.GetOwner and GameTooltip.IsShown
+        and GameTooltip:IsShown()) then return end
+    local owner = GameTooltip:GetOwner()
+    if BarTooltipOwner(owner) and owner.IsMouseOver
+        and Public(owner:IsMouseOver()) == false then GameTooltip:Hide() end
+end
+
+local function PaintSpeed(value, restart, counting)
+    for _, slot in ipairs(SLOTS) do
+        local button = buttons[slot]
+        local show = value ~= nil and SPEED_TRINKETS[slot == 13 and badgeFirst or badgeSecond]
+        local text = show and value .. "%" or ""
+        if text ~= button.speedBadge:GetText() or restart then
+            button.speedFadeToken = (button.speedFadeToken or 0) + 1
+            local token = button.speedFadeToken
+            button.speedFade:Stop()
+            button.speedFrame:SetAlpha(1)
+            button.speedBadge:SetText(text)
+            button.speedFrame:SetShown(show == true)
+            if text == "0%" and not counting then
+                C_Timer.After(5, function()
+                    if button.speedFadeToken ~= token then return end
+                    button.speedFade:Play()
+                    C_Timer.After(1, function()
+                        if button.speedFadeToken == token then button.speedFrame:Hide() end
+                    end)
+                end)
+            end
+        end
+    end
+end
+
+local function CountToSpeed(value)
+    speedToken = speedToken + 1
+    local token = speedToken
+    if value == nil then
+        speedShown = nil
+        PaintSpeed(nil)
+        return
+    end
+    local from = speedShown or 0
+    if math.abs(value - from) < 10 then
+        speedShown = value
+        PaintSpeed(value, true)
+        return
+    end
+    speedShown = from
+    PaintSpeed(from, true, true)
+    local function step(index)
+        if speedToken ~= token then return end
+        speedShown = math.floor(from + (value - from) * index / SPEED_STEPS + .5)
+        PaintSpeed(speedShown, false, index < SPEED_STEPS)
+        if index < SPEED_STEPS then C_Timer.After(SPEED_STEP_TIME, function() step(index + 1) end) end
+    end
+    C_Timer.After(SPEED_STEP_TIME, function() step(1) end)
+end
+
+function Trink:UpdateBarSpeed()
+    if not bar then return end
+    HideStaleBarTooltip()
+    local settings = activeSettings or StoredSettings()
+    local enabled = settings.showSpeedOnBar ~= false
+    local first, second = EquippedSpeedTrinkets()
+    local speed = enabled and (first or second) and SpeedDetails(first, second) or nil
+    badgeFirst, badgeSecond = first, second
+    local target = speed and speed.displayed or nil
+    if target ~= speedTarget then
+        speedTarget = target
+        CountToSpeed(target)
+    else
+        PaintSpeed(speedShown, false, target ~= 0)
+    end
+    if GameTooltip and GameTooltip.GetOwner and GameTooltip.IsShown
+        and GameTooltip:IsShown() then
+        local owner = GameTooltip:GetOwner()
+        if (owner == buttons[13] or owner == buttons[14])
+            and SPEED_TRINKETS[Public(GetInventoryItemID("player", owner.slot))] then
+            local tooltipSpeed = speed or SpeedDetails(first, second)
+            local parts = { first or 0, second or 0 }
+            if tooltipSpeed then
+                parts[#parts + 1] = tooltipSpeed.full
+                parts[#parts + 1] = tooltipSpeed.mount or 0
+                parts[#parts + 1] = tooltipSpeed.other
+                for _, bonus in ipairs(tooltipSpeed.bonuses) do
+                    parts[#parts + 1] = bonus[1]
+                end
+            else
+                parts[#parts + 1] = "travel"
+            end
+            local signature = table.concat(parts, ":")
+            if owner.speedTooltipSignature ~= signature then
+                owner.speedTooltipSignature = signature
+                ShowButtonTooltip(owner, owner.slot - 12)
+            end
+        end
+    end
 end
 
 local function DragModifierHeld()
@@ -78,6 +325,7 @@ local function UpdateIcons()
         button.icon:SetTexture(GetInventoryItemTexture("player", slot) or EMPTY_ICON)
         button.icon:SetDesaturated(button.itemID == nil)
     end
+    Trink:UpdateBarSpeed()
 end
 
 local function UpdateCooldowns()
@@ -248,6 +496,9 @@ function Trink:ApplyBarSettings(settings)
         button.hotkey:SetWidth(size - 4)
         button.hotkey:SetJustifyH("RIGHT")
         button.hotkey:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size <= 28 and 8 or 10, "OUTLINE")
+        button.speedFrame:SetSize(math.max(size - 4, 20), 12)
+        button.speedBadge:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
+            size <= 28 and 7 or 9, "OUTLINE")
         if button.previewLabel then
             button.previewLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
                 size <= 28 and 6 or size <= 36 and 7 or 8, "OUTLINE")
@@ -262,6 +513,7 @@ function Trink:ApplyBarSettings(settings)
     end
     bar:SetShown(not separate)
     UpdateDragCovers()
+    self:UpdateBarSpeed()
     return true
 end
 
@@ -302,7 +554,8 @@ local function CreateBar()
             .8, .8, .8, true)
         GameTooltip:Show()
     end)
-    bar:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    bar:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+    bar:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
 
     for index, slot in ipairs(SLOTS) do
         local holder = CreateFrame("Frame", "TrinkSlot" .. index .. "Holder", UIParent)
@@ -335,7 +588,8 @@ local function CreateBar()
                 (activeLayout == "separate" and "this button." or "the bar."), .8, .8, .8, true)
             GameTooltip:Show()
         end)
-        holder:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        holder:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+        holder:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
         local button = CreateFrame("Button", "TrinkSlot" .. index .. "Button", holder,
             "SecureActionButtonTemplate")
         button:SetSize(DEFAULT_SIZE, DEFAULT_SIZE)
@@ -375,22 +629,32 @@ local function CreateBar()
         hotkey:SetPoint("TOPRIGHT", button, "TOPRIGHT", -2, -2)
         hotkey:SetTextColor(1, .95, .75)
         button.hotkey = hotkey
+        local speedFrame = CreateFrame("Frame", nil, holder)
+        speedFrame:SetSize(DEFAULT_SIZE - 4, 12)
+        speedFrame:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+        speedFrame:SetFrameLevel(overlay:GetFrameLevel() + 1)
+        speedFrame:EnableMouse(false)
+        local speedBadge = speedFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        speedBadge:SetAllPoints(speedFrame)
+        speedBadge:SetJustifyH("RIGHT")
+        speedBadge:SetTextColor(1, .95, .45)
+        speedBadge:SetText("")
+        speedFrame:Hide()
+        local speedFade = speedFrame:CreateAnimationGroup()
+        local fadeOut = speedFade:CreateAnimation("Alpha")
+        fadeOut:SetFromAlpha(1)
+        fadeOut:SetToAlpha(0)
+        fadeOut:SetDuration(1)
+        button.speedFrame = speedFrame
+        button.speedBadge = speedBadge
+        button.speedFade = speedFade
+        button.slot = slot
 
         button:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            if self.itemID then
-                GameTooltip:SetHyperlink("item:" .. self.itemID)
-            else
-                GameTooltip:SetText("Trink slot " .. index .. " is empty")
-            end
-            GameTooltip:AddLine("Uses equipped trinket slot " .. index .. ".", .8, .8, .8)
-            if not InCombatLockdown() then
-                GameTooltip:AddLine("Hold " .. DragModifierLabel() .. " and drag to move.",
-                    .8, .8, .8)
-            end
-            GameTooltip:Show()
+            ShowButtonTooltip(self, index)
         end)
-        button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        button:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+        button:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
         -- A physical modifier-click hits this transparent cover rather than
         -- the secure action button. Keyboard CLICK bindings still target the
         -- secure button directly, including bindings with the same modifier.
@@ -427,7 +691,8 @@ local function CreateBar()
                 (activeLayout == "separate" and "this button." or "both buttons."), .8, .8, .8, true)
             GameTooltip:Show()
         end)
-        dragCover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        dragCover:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+        dragCover:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
         button.dragCover = dragCover
 
         local preview = CreateFrame("Frame", nil, holder, "SecureHandlerStateTemplate")
@@ -548,4 +813,6 @@ events:SetScript("OnEvent", function(_, event, ...)
     if event == "MODIFIER_STATE_CHANGED" or event == "PLAYER_REGEN_DISABLED"
         or event == "PLAYER_REGEN_ENABLED" then UpdateDragCovers() end
     if event ~= "UPDATE_BINDINGS" and event ~= "MODIFIER_STATE_CHANGED" then UpdateCooldowns() end
+    if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
+        or event == "PLAYER_REGEN_ENABLED" then Trink:UpdateBarSpeed() end
 end)

@@ -34,6 +34,7 @@ local function SavedSettings()
         barLayout = layout,
         barFrameVisible = db.barFrameVisible ~= false,
         barDragModifier = modifier,
+        showSpeedOnBar = db.showSpeedOnBar ~= false,
         showItemBadges = db.showItemBadges ~= false,
     }
 end
@@ -216,7 +217,8 @@ local function SaveDraft()
     local ok, reason = SaveBindingsDraft()
     window.savingBindings = nil
     if not ok then window.controls.status:SetText(reason); return end
-    local fields = { "barSize", "barLayout", "barFrameVisible", "barDragModifier", "showItemBadges" }
+    local fields = { "barSize", "barLayout", "barFrameVisible", "barDragModifier",
+        "showSpeedOnBar", "showItemBadges" }
     for _, key in ipairs(fields) do
         TrinkDB[key] = window.draft[key]
         if Trink.db and Trink.db ~= TrinkDB then Trink.db[key] = window.draft[key] end
@@ -239,7 +241,7 @@ local function CreateSettingsWindow()
     if window then return window end
     -- Match Buff Rag's compact floating Global Settings frame.
     window = CreateFrame("Frame", "TrinkBarSettings", UIParent, "BackdropTemplate")
-    window:SetSize(492, 496)
+    window:SetSize(492, 528)
     window:SetScale(.9)
     window:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     window:SetClampedToScreen(true)
@@ -340,7 +342,7 @@ local function CreateSettingsWindow()
         tabs[index] = tab
         local page = CreateFrame("Frame", nil, window)
         page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -75)
-        page:SetSize(468, 362)
+        page:SetSize(468, 394)
         pages[index] = page
     end
     window.tabs, window.pages = tabs, pages
@@ -420,10 +422,23 @@ local function CreateSettingsWindow()
         end
     end)
     window.controls.dragModifier = modifierMenu
+    local speedCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
+    speedCheck:SetSize(22, 22)
+    speedCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -304)
+    MakeText(barPage, "Show speed % on mounted trinket buttons",
+        "GameFontHighlightSmall", 30, -307, 420)
+    speedCheck:SetScript("OnClick", function(self)
+        if InCombatLockdown() or not window.draft then return end
+        window.draft.showSpeedOnBar = self:GetChecked() == true
+        Preview()
+        window:Sync()
+    end)
+    window.controls.speed = speedCheck
+
     local minimapCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     minimapCheck:SetSize(22, 22)
-    minimapCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -304)
-    MakeText(barPage, "Show minimap icon", "GameFontHighlightSmall", 30, -307, 420)
+    minimapCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -336)
+    MakeText(barPage, "Show minimap icon", "GameFontHighlightSmall", 30, -339, 420)
     minimapCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() then
             Trink:RefreshMinimapSetting()
@@ -438,9 +453,9 @@ local function CreateSettingsWindow()
 
     local badgesCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     badgesCheck:SetSize(22, 22)
-    badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -336)
+    badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -368)
     MakeText(barPage, "Show TR badges on bag and equipped items",
-        "GameFontHighlightSmall", 30, -339, 420)
+        "GameFontHighlightSmall", 30, -371, 420)
     badgesCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
         window.draft.showItemBadges = self:GetChecked() == true
@@ -495,9 +510,9 @@ local function CreateSettingsWindow()
     local status = MakeText(keyPage, "", "GameFontHighlightSmall", 0, -254, 460)
     status:SetTextColor(1, .6, .42)
     window.controls.status = status
-    local cancel = MakeButton(window, "Cancel", 92, 12, -465, function() window:Hide() end)
+    local cancel = MakeButton(window, "Cancel", 92, 12, -497, function() window:Hide() end)
     cancel:SetHeight(22)
-    local save = MakeButton(window, "Save", 92, 388, -465, SaveDraft)
+    local save = MakeButton(window, "Save", 92, 388, -497, SaveDraft)
     save:SetHeight(22)
     window.controls.cancel, window.controls.save = cancel, save
 
@@ -516,6 +531,7 @@ local function CreateSettingsWindow()
         layoutHint:SetText("Hold " .. modifierLabel .. " and drag a trinket icon to move "
             .. (separate and "that icon" or "the bar") .. " outside combat.")
         frameCheck:SetChecked(self.draft.barFrameVisible)
+        speedCheck:SetChecked(self.draft.showSpeedOnBar)
         badgesCheck:SetChecked(self.draft.showItemBadges)
         frameCheck:SetEnabled(not separate)
         frameLabel:SetAlpha(separate and .5 or 1)

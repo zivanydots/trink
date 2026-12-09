@@ -2,7 +2,7 @@
 ## Title: Trink
 ## IconTexture: Interface\AddOns\Trink\Media\Icon.tga
 ## Notes: Environment-driven trinket swaps for WoW Forever.
-## Version: 0.2.45
+## Version: 0.2.46
 ## SavedVariablesPerCharacter: TrinkDB, TrinkMinimapDB
 
 Libs/LibStub.lua
