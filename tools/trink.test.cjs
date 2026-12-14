@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.47\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.47');
+if (!/^## Version: 0\.2\.48\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.48');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -45,7 +45,7 @@ Trink = {}
 local now, timers, tickers = 0, {}, {}
 tickerIntervals = {}
 zone, subzone, instanceName, instanceType, instanceID = "Elwynn Forest", "", "", "none", nil
-water, submerged, mounted, combat, taxi = false, false, false, false, false
+water, submerged, mounted, combat, taxi, deadOrGhost = false, false, false, false, false, false
 ctrlHeld, shiftHeld, altHeld = false, false, false
 inventory = { [13] = 200, [14] = 100 }
 inventoryLinks = {}
@@ -135,6 +135,7 @@ function RegisterStateDriver(widget, state, rule)
 end
 function IsMounted() return mounted end
 function UnitOnTaxi() return taxi end
+function UnitIsDeadOrGhost(unit) assert(unit == "player"); return deadOrGhost end
 function GetCursorInfo() return cursorKind, cursorID end
 function GetCursorPosition() return cursorX or 900, cursorY or 600 end
 function IsMouseButtonDown() return true end
@@ -842,7 +843,7 @@ assert(Trink.addonOptionsOpenButton and Trink.addonOptionsOpenButton.text == "Op
 assert(Trink.addonKeybindingsOpenButton and Trink.addonKeybindingsOpenButton.text == "Open Trink settings")
 Trink:OpenBarSettings()
 local settings = Trink.barSettingsWindow
-assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 564
+assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 480
   and settings.template == "BackdropTemplate")
 assert(settings.backdrop and settings.backdropColor[1] == .07
   and settings.backdropBorderColor[1] == .44)
@@ -853,15 +854,28 @@ assert(settings.tabs and #settings.tabs == 2 and settings.pages and #settings.pa
 assert(settings.pages[1].shown and not settings.pages[2].shown)
 assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybindings")
 local controls = settings.controls
-assert(controls and controls.layout.horizontal and controls.layout.vertical
-    and controls.layout.separate and controls.frame and controls.size and controls.dragModifier
+assert(controls and controls.layout and controls.layout.template == "WowStyle1DropdownTemplate"
+    and controls.frame and controls.size and controls.dragModifier
     and controls.speed and controls.reports
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
 assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
 assert(controls.size.slider and controls.size.slider.template == "OptionsSliderTemplate"
   and controls.size.slider.minValue == 24 and controls.size.slider.maxValue == 64
-  and controls.size.slider.valueStep == 1)
+  and controls.size.slider.valueStep == 1
+  and controls.size.slider.anchorX == 260 and controls.size.slider.anchorY == -93
+  and controls.layout.anchorX == 4 and controls.layout.anchorY == -87)
+assert(controls.speed.anchorX == 0 and controls.minimap.anchorX == 236
+  and controls.speed.anchorY == controls.minimap.anchorY
+  and controls.badges.anchorX == 0 and controls.reports.anchorX == 236
+  and controls.badges.anchorY == controls.reports.anchorY)
+function chooseLayout(label)
+  controls.layout:GenerateMenu()
+  for _, radio in ipairs(controls.layout.radios) do
+    if radio.label == label then radio.select(); return end
+  end
+  error("Missing layout option: " .. label)
+end
   assert(controls.dragModifier.template == "WowStyle1DropdownTemplate"
     and controls.dragModifier.defaultText == "Ctrl"
     and settings.draft.barDragModifier == "ctrl" and TrinkDB.barDragModifier == nil)
@@ -901,7 +915,7 @@ controls.minimap.scripts.OnClick(controls.minimap)
 assert(TrinkDB.minimapEnabled and not TrinkMinimapDB.hide
   and Trink.minimapButton:IsShown() and controls.minimap.checked)
 assert(controls.save.enabled)
-controls.layout.vertical.scripts.OnClick(controls.layout.vertical)
+chooseLayout("Vertical")
 assert(Trink.bar.height > Trink.bar.width and TrinkDB.barLayout == nil)
 controls.frame:SetChecked(false)
 controls.frame.scripts.OnClick(controls.frame)
@@ -974,7 +988,7 @@ Trink.addonKeybindingsPage:Hide()
 Trink:OpenBarSettings()
 assert(settings:IsShown() and not settings.controls.save.enabled)
 settings:SelectPage(1)
-controls.layout.separate.scripts.OnClick(controls.layout.separate)
+chooseLayout("Separate")
 assert(not Trink.bar.shown and TrinkDB.barLayout == "vertical")
 assert(not controls.frame.enabled and slot1.border.shown and slot2.border.shown)
   chooseDragModifier("Alt")
@@ -1011,7 +1025,7 @@ for _, widget in ipairs(widgets) do
 end
 assert(settingsEvents)
 Trink:OpenBarSettings()
-controls.layout.horizontal.scripts.OnClick(controls.layout.horizontal)
+chooseLayout("Horizontal")
 assert(settings.draft.barLayout == "horizontal")
 combat = true
 settingsEvents.scripts.OnEvent(settingsEvents, "PLAYER_REGEN_DISABLED")
@@ -1601,7 +1615,21 @@ assert(inventory[13] == 200 and inventory[14] == 999)
 assert(Trink:SetRuleSlot(#Trink.db.items, 13))
 zone, mounted = "Tanaris", true
 local messagesBeforeMount = #messages
+deadOrGhost = true
+frame.script(frame, "PLAYER_DEAD")
 frame.script(frame, "UNIT_AURA", "player")
+advance(1)
+assert(inventory[13] == 200 and inventory[14] == 999 and not Trink.pending
+  and not Trink.scheduled, "dead characters must not begin trinket swaps")
+Trink:TryEquip(13, 700, "mounted")
+assert(inventory[13] == 200 and not Trink.pending,
+  "direct equip attempts must also stop while dead")
+frame.script(frame, "PLAYER_ALIVE")
+advance(.2)
+assert(inventory[13] == 200 and inventory[14] == 999,
+  "PLAYER_ALIVE must not equip while the character is still a ghost")
+deadOrGhost = false
+frame.script(frame, "PLAYER_UNGHOST")
 advance(0)
 local firstMountSwap = Trink.pending
 assert(firstMountSwap and inventory[firstMountSwap.slot] == firstMountSwap.item)
@@ -1704,7 +1732,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.47" then title = widget end
+  if widget.text == "Trink v0.2.48" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -1792,9 +1820,9 @@ for _, widget in ipairs(widgets) do
   if widget.index == 3 and widget.item and widget.item.scripts.OnEnter then promotedBackup = widget end
 end
 assert(missingRow and promotedBackup and not missingRow.available
-  and Trink.db.items[1].enabled and not missingRow.enabled.checked
-  and not missingRow.enabled:IsEnabled() and missingRow.item.alpha < 1,
-  "an uncarried enabled rule must appear temporarily disabled")
+  and Trink.db.items[1].enabled and missingRow.enabled.checked
+  and missingRow.enabled:IsEnabled() and missingRow.item.alpha < 1,
+  "an uncarried enabled rule must retain its saved choice while appearing inactive")
 assert(not promotedBackup.backup and promotedBackup.item.alpha == 1,
   "a carried backup must take over when the higher row is missing")
 local beforeAvailabilityZone = zone
@@ -1879,7 +1907,7 @@ for _, widget in ipairs(widgets) do
     assert(widget.text ~= "Slot 1 (default)" and widget.text ~= "Slot 2 (default)")
   end
 end
-assert(#dividers == 2 and dividers[1].anchorY == -129 and dividers[2].anchorY == -315)
+assert(#dividers == 2 and dividers[1].anchorY == -129 and dividers[2].anchorY == -325)
 assert(dividers[1].height == 1 and dividers[1].width == 730 and dividers[2].width == 730)
 for _, widget in ipairs(widgets) do
   assert(widget.text ~= "Set your default trinkets to equip when no conditions are met."
@@ -1894,10 +1922,15 @@ TrinkOptions.overrideHeadingHit.scripts.OnLeave(TrinkOptions.overrideHeadingHit)
 assert(not GameTooltip.shown and not TrinkOptions.planPreview)
 assert(TrinkOptions.overrideDivider == dividers[2] and TrinkOptions.overrideBlocker)
 assert(TrinkOptions.autoToggle.checked and TrinkOptions.autoToggle.stateLabel.text == "ON")
-assert(TrinkOptions.autoToggle.point == "CENTER"
+assert(TrinkOptions.autoToggle.point == "RIGHT"
   and TrinkOptions.autoToggle.relative == TrinkOptions.overrideDivider
   and TrinkOptions.autoToggle.relativePoint == "RIGHT"
-  and TrinkOptions.autoToggle.anchorX == 0 and TrinkOptions.autoToggle.anchorY == 0)
+  and TrinkOptions.autoToggle.anchorX == 42 and TrinkOptions.autoToggle.anchorY == 5)
+assert(TrinkOptions.overrideTabs.enabled.anchorX == 270
+  and TrinkOptions.overrideTabs.disabled.anchorX == 386
+  and TrinkOptions.overrideTabs.enabled.anchorY - TrinkOptions.overrideTabs.enabled.height
+    - TrinkOptions.overrideDivider.anchorY == 10,
+  "override tabs need space above the divider and alignment beside the heading")
 assert(TrinkOptions.autoToggle.fill and TrinkOptions.autoToggle.thumb)
 assert(not rawget(TrinkOptions, "autoLabel") and not TrinkOptions.overrideBlocker.shown)
 assert(whereControl.anchorX == 24 and whereControl.anchorY == 20)
@@ -1910,6 +1943,11 @@ TrinkOptions.autoToggle.scripts.OnClick(TrinkOptions.autoToggle)
 assert(not Trink.db.enabled and TrinkDB.enabled == priorAuto and Trink:OptionsDirty()
   and TrinkOptions.saveButton.enabled and TrinkOptions.autoToggle.stateLabel.text == "OFF")
 assert(TrinkOptions.overrideBlocker.shown and listScroll.alpha < 1)
+TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
+assert(not TrinkOptions.overrideBlocker.shown and listScroll.alpha == 1,
+  "bank controls must stay editable when conditional swaps are off")
+TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
+assert(TrinkOptions.overrideBlocker.shown)
 assert(filledDefault:IsEnabled() and otherDefault:IsEnabled()
   and (rawget(filledDefault, "alpha") == nil or filledDefault.alpha == 1))
 TrinkOptions.autoToggle:SetChecked(true)
@@ -1922,7 +1960,7 @@ assert(dropHint.shown and dropHint.height >= 30)
 local existingItems = Trink.db.items
 Trink.db.items = {}
 Trink:RefreshPanel()
-assert(dropHint.shown and dropHint.width == 753 and dropHint.height == 297 and dropHint.anchorY == 0,
+assert(dropHint.shown and dropHint.width == 753 and dropHint.height == 287 and dropHint.anchorY == 0,
   "drop hint: " .. tostring(dropHint.shown) .. ", " .. tostring(dropHint.width)
     .. ", " .. tostring(dropHint.height) .. ", " .. tostring(dropHint.anchorY))
 Trink.db.items = existingItems
@@ -2264,14 +2302,18 @@ assert(not roseRow.hoverGlow.shown and not carrotRow.hoverGlow.shown
   "leaving the row must restore the real bar")
 carrot.environment, carrot.mountedOnly, carrot.enabled = "desert", true, false
 Trink:RefreshPanel()
+TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
+for _, widget in ipairs(widgets) do
+  if widget.item and Trink.db.items[widget.index] == carrot and widget:IsShown() then carrotRow = widget end
+end
 carrotRow.item.scripts.OnEnter(carrotRow.item)
-assert(carrotRow.hoverGlow.shown and roseRow.hoverGlow.shown
-  and not GameTooltip.shown,
-  "a disabled backup may be previewed without opening its tooltip")
+assert(not carrotRow.hoverGlow.shown and not GameTooltip.shown,
+  "disabled items should not preview an equipped pair")
 carrotRow.iconHit.scripts.OnEnter(carrotRow.iconHit)
 assert(GameTooltip.link == "item:11122" and GameTooltip.shown,
   "a disabled row's icon should still show its item details")
 carrotRow.iconHit.scripts.OnLeave(carrotRow.iconHit)
+TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
 carrotRow.item.scripts.OnLeave(carrotRow.item)
 Trink.db.items[beforeHoverCount + 1] = nil
 for index = #bag, 1, -1 do if bag[index] == 11122 then table.remove(bag, index); break end end
@@ -2388,9 +2430,34 @@ assert(not GameTooltip.shown)
 enabledCheck:SetChecked(false)
 enabledCheck.scripts.OnClick(enabledCheck)
 assert(not Trink.db.items[#Trink.db.items].enabled)
-enabledCheck:SetChecked(true)
-enabledCheck.scripts.OnClick(enabledCheck)
+assert(TrinkOptions.overrideTabs.enabled.background.color[1] == .22
+  and TrinkOptions.overrideTabs.enabled.selected.color[1] == .42
+  and TrinkOptions.overrideTabs.enabled.selected.shown
+  and not TrinkOptions.overrideTabs.disabled.selected.shown,
+  "the override tabs must use Buff Rag's flat selected-tab style")
+TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
+assert(TrinkOptions.overrideTabs.disabled.selected.shown)
+local disabledRow
+for _, widget in ipairs(widgets) do
+  if widget.index == #Trink.db.items and widget:IsShown() then disabledRow = widget end
+end
+assert(disabledRow and disabledRow.bankLocation.text == "Missing"
+  and disabledRow.condition.text == "Select a rule type"
+  and disabledRow.kind.text == "Choose type"
+  and disabledRow.autoBank.shown and disabledRow.autoBank.checked,
+  "disabled rows must retain their rule and show bank location and auto-store")
+disabledRow.enabled:SetChecked(true)
+disabledRow.enabled.scripts.OnClick(disabledRow.enabled)
+assert(not Trink.db.items[#Trink.db.items].enabled)
+bag[#bag + 1] = 501
+Trink:RefreshPanel()
+assert(disabledRow.bankLocation.text == "In bags"
+  and disabledRow.condition.text == "Select a rule type")
+disabledRow.enabled:SetChecked(true)
+disabledRow.enabled.scripts.OnClick(disabledRow.enabled)
 assert(Trink.db.items[#Trink.db.items].enabled)
+TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
+assert(not disabledRow.autoBank.shown and not disabledRow.bankStore.shown)
 
 -- A row keeps one Rule button and a plain condition; the editor owns location input.
 lastRow.kind.scripts.OnClick(lastRow.kind)
@@ -2674,7 +2741,14 @@ assert(not ruleEditor.shown and TrinkOptions.shown,
 cursorX, cursorY = 135, 805.5 -- inside the scroll viewport near its first row
 itemHover.scripts.OnDragStart(itemHover)
 itemHover.scripts.OnDragStop(itemHover)
-assert(Trink.db.items[1].id == 501)
+local firstEnabled
+for _, entry in ipairs(Trink.db.items) do
+  if entry.enabled then firstEnabled = entry; break end
+end
+assert(firstEnabled and firstEnabled.id == 501)
+for index, entry in ipairs(Trink.db.items) do
+  if entry.id == 501 then Trink:MoveRule(index, 1); break end
+end
 assert(lastRow.number.text == tostring(#Trink.db.items) .. ".")
 Trink.db.items[1].environment = "forest"
 bag[#bag + 1] = 501
@@ -2822,6 +2896,315 @@ local savedMounted = Trink:NormalizeItems({
 })[1]
 assert(savedMounted.environment == "forest" and savedMounted.mountedOnly,
   "existing mounted combinations must survive normalization")
+local savedBankChoices = Trink:NormalizeItems({
+  { id = 777, environment = "off", enabled = false, autoStoreInBank = false },
+  { id = 778, environment = "off", enabled = false },
+})
+assert(savedBankChoices[1].autoStoreInBank == false
+  and savedBankChoices[2].autoStoreInBank == true,
+  "per-item bank choices must persist and older rows must default on")
+
+function testStorage()
+if not TrinkOptions:IsShown() then Trink:TogglePanel() end
+assert(not TrinkOptions.bankAutoToggle and TrinkDB.autoStoreDisabled == nil,
+  "the global bank option must be removed")
+-- A listed trinket dropped onto a default replaces that row with a disabled
+-- former default. The two places must never claim the same item.
+Trink.db.defaults = { [13] = 270226, [14] = 100 }
+Trink.db.items = { { id = 501, slot = 14, slotMode = "auto",
+  environment = "forest", enabled = true } }
+TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
+Trink:RefreshPanel()
+listScroll.GetLeft = function() return 1100 end
+otherDefault.GetLeft = function() return 600 end
+cursorX, cursorY = 135, 765
+transferRow = nil
+for _, widget in ipairs(widgets) do
+  if widget.index == 1 and widget:IsShown() and widget.item then transferRow = widget end
+end
+assert(transferRow)
+assert(transferRow.scripts.OnDragStart and transferRow.argentDawn.scripts.OnDragStart,
+  "blank row and condition summary must both support dragging")
+transferRow.scripts.OnDragStart(transferRow)
+assert(filledDefault.dropOutline.shown and not otherDefault.dropOutline.shown,
+  "dragging over Slot 1 must outline the entire default panel")
+cursorX = 585
+transferRow.item.scripts.OnUpdate(transferRow.item, 0)
+assert(not filledDefault.dropOutline.shown and otherDefault.dropOutline.shown,
+  "the outline must follow the cursor to Slot 2")
+cursorX = 1050
+transferRow.item.scripts.OnUpdate(transferRow.item, 0)
+assert(not filledDefault.dropOutline.shown and not otherDefault.dropOutline.shown,
+  "both default outlines must clear away from the slots")
+cursorX = 135
+transferRow.scripts.OnDragStop(transferRow)
+assert(not filledDefault.dropOutline.shown and not otherDefault.dropOutline.shown,
+  "default outlines must clear after dropping")
+assert(Trink.db.defaults[13] == 501 and #Trink.db.items == 1
+  and Trink.db.items[1].id == 270226 and not Trink.db.items[1].enabled
+  and Trink.db.items[1].environment == "off",
+  "dragging a rule onto a default must exchange locations safely")
+assert(Trink:SetDefault(14, 501) and Trink.db.defaults[13] == 100
+  and Trink.db.defaults[14] == 501, "defaults must not duplicate each other")
+assert(Trink:AddItem(100) and Trink.db.defaults[13] == nil)
+assert(not Trink:AddItem(100), "a trinket must have only one list row")
+
+-- Bank operations are explicit and only available for a disabled, carried row.
+bankItems, bankShown, activeBankType = {}, false, 0
+bankCapacity, bagCapacity = 0, #bag + 1
+Enum = { BankType = { Character = 0 } }
+BankFrame = { IsShown = function() return bankShown end,
+  GetActiveBankType = function() return activeBankType end }
+C_Bank = { FetchPurchasedBankTabIDs = function(bankType)
+  assert(bankType == 0)
+  return { 6 }
+end }
+C_Container.GetContainerNumSlots = function(bagID)
+  return bagID == 0 and #bag or bagID == 6 and bankCapacity or 0
+end
+C_Container.GetContainerItemID = function(bagID, slot)
+  return bagID == 0 and bag[slot] or bagID == 6 and bankItems[slot] or nil
+end
+C_Container.GetContainerNumFreeSlots = function(bagID)
+  return bagID == 0 and math.max(0, bagCapacity - #bag)
+    or bagID == 6 and math.max(0, bankCapacity - #bankItems) or 0, 0
+end
+C_Item.GetItemCount = function(id, includeBank)
+  local count = 0
+  for _, value in ipairs(bag) do if value == id then count = count + 1 end end
+  for _, value in pairs(inventory) do if value == id then count = count + 1 end end
+  if includeBank then
+    for _, value in ipairs(bankItems) do if value == id then count = count + 1 end end
+  end
+  return count
+end
+C_Container.UseContainerItem = function(bagID, slot, _, bankType)
+  assert(bankShown and bankType == 0)
+  if bagID == 0 then bankItems[#bankItems + 1] = table.remove(bag, slot)
+  elseif bagID == 6 then bag[#bag + 1] = table.remove(bankItems, slot)
+  else error("Unexpected bank bag") end
+end
+Trink.db.items = { { id = 777, slot = 14, slotMode = "auto",
+  environment = "off", enabled = false } }
+bag[#bag + 1] = 777
+assert(Trink:ItemLocation(777) == "In bags")
+assert(not Trink:StoreDisabledItem(1))
+bankShown = true
+local stored, storeReason = Trink:StoreDisabledItem(1)
+assert(not stored and storeReason == "Your character bank is full."
+  and Trink:ItemLocation(777) == "In bags",
+  "a full bank must prevent the deposit call")
+bankCapacity = 1
+assert(Trink:StoreDisabledItem(1) and Trink:ItemLocation(777) == "In bank")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(not Trink.bankTransfer and not Trink.db.items[1].enabled)
+bankShown = false
+assert(not Trink:CanEnableItem(777))
+bankShown = true
+assert(Trink:CanEnableItem(777))
+bagCapacity = #bag
+local recovered, recoverReason = Trink:RecoverDisabledItem(1)
+assert(not recovered and recoverReason == "Your bags are full." and #bankItems == 1
+  and not Trink.db.items[1].enabled, "full bags must prevent withdrawal")
+bagCapacity = #bag + 1
+TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
+Trink:RefreshPanel()
+local bankRow = TrinkOptions.rows[1]
+assert(bankRow)
+assert(bankRow.autoBank.checked and bankRow.bankLocation.text == "In bank")
+Trink.db.items[1].environment = "forest"
+Trink:RefreshPanel()
+assert(bankRow.kind.text == "Biome" and bankRow.condition.text == "Forest & Grassland"
+  and bankRow.bankLocation.text == "In bank",
+  "disabled items must retain their rule button and biome summary")
+Trink.db.items[1].environment = "off"
+Trink:RefreshPanel()
+bankRow.autoBank:SetChecked(false)
+bankRow.autoBank.scripts.OnClick(bankRow.autoBank)
+assert(Trink.db.items[1].autoStoreInBank == false and not bankRow.autoBank.checked)
+bankRow.autoBank:SetChecked(true)
+bankRow.autoBank.scripts.OnClick(bankRow.autoBank)
+assert(Trink.db.items[1].autoStoreInBank == true,
+  "each disabled item must control its own auto-store preference")
+bankRow.enabled:SetChecked(true)
+bankRow.enabled.scripts.OnClick(bankRow.enabled)
+assert(not Trink.db.items[1].enabled and Trink.bankTransfer
+  and Trink:ItemLocation(777) == "In bags" and not bankRow.enabled:IsEnabled(),
+  "re-enabling a banked trinket must wait for bag confirmation: "
+    .. tostring(Trink.db.items[1].enabled) .. ", " .. tostring(Trink.bankTransfer ~= nil)
+    .. ", " .. Trink:ItemLocation(777) .. ", " .. tostring(bankRow.enabled:IsEnabled()))
+Trink:RequestPanelClose()
+assert(TrinkOptions:IsShown() and Trink.bankTransfer,
+  "closing must wait for a pending bank transfer")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(Trink.db.items[1].enabled and not Trink.bankTransfer
+  and #bankItems == 0 and Trink:ItemLocation(777) == "In bags",
+  "bank withdrawal must enable the row only after the bag update")
+Trink.db.items[1].enabled = false
+C_Container.UseContainerItem(0, #bag, nil, 0, false)
+assert(Trink:ItemLocation(777) == "In bank")
+activeBankType = 2
+assert(not Trink:RecoverDisabledItem(1) and not Trink.bankTransfer,
+  "an account-bank view must not trigger a character-bank withdrawal")
+activeBankType = 0
+local workingTransfer = C_Container.UseContainerItem
+C_Container.UseContainerItem = function() error("blocked") end
+assert(not Trink:RecoverDisabledItem(1) and not Trink.bankTransfer
+  and not Trink.db.items[1].enabled, "a blocked client transfer must leave the row disabled")
+C_Container.UseContainerItem = function() end
+assert(Trink:RecoverDisabledItem(1) and Trink.bankTransfer)
+advance(3.1)
+assert(not Trink.bankTransfer and not Trink.db.items[1].enabled
+  and Trink:ItemLocation(777) == "In bank",
+  "an unconfirmed transfer must time out without enabling the row")
+C_Container.UseContainerItem = workingTransfer
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
+Trink:RefreshPanel()
+local queuedRow = TrinkOptions.rows[1]
+queuedRow.enabled:SetChecked(true)
+queuedRow.enabled.scripts.OnClick(queuedRow.enabled)
+assert(Trink.db.items[1].enabled and Trink.db.items[1].recoverOnBankOpen
+  and Trink:ItemLocation(777) == "In bank",
+  "enabling a banked trinket away from the bank must queue pickup")
+assert(Trink:SaveOptions() and TrinkDB.items[1].recoverOnBankOpen,
+  "queued pickup must survive saving")
+bagCapacity = #bag
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(not Trink.bankTransfer and Trink.db.items[1].recoverOnBankOpen
+  and Trink:ItemLocation(777) == "In bank",
+  "full bags must leave a queued pickup safely in the bank")
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+bagCapacity = #bag + 1
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "recover"
+  and Trink:ItemLocation(777) == "In bags",
+  "the next bank opening must retrieve a queued trinket")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(not Trink.bankTransfer and Trink.db.items[1].enabled
+  and not Trink.db.items[1].recoverOnBankOpen
+  and not TrinkDB.items[1].recoverOnBankOpen,
+  "confirmed pickup must clear the saved queue flag")
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+bankItems, bankCapacity = {}, 2
+Trink.db.defaults = {}
+Trink.db.items = {
+  { id = 778, slot = 14, slotMode = "auto", environment = "off", enabled = false },
+  { id = 779, slot = 14, slotMode = "auto", environment = "off", enabled = false },
+}
+bag[#bag + 1], bag[#bag + 2] = 778, 779
+assert(Trink:SaveOptions() and TrinkDB.items[1].autoStoreInBank ~= false
+  and TrinkDB.items[2].autoStoreInBank ~= false,
+  "new disabled items must default to auto-store")
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "store"
+  and #bankItems == 1 and #Trink.autoBankQueue == 1,
+  "opening the bank must start one disabled-item deposit at a time")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "store"
+  and #bankItems == 2 and #Trink.autoBankQueue == 0,
+  "the second deposit must wait for confirmation of the first")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(not Trink.bankTransfer and not Trink.autoBankQueue
+  and not Trink.db.items[1].enabled and not Trink.db.items[2].enabled,
+  "auto-store must leave deposited rows disabled")
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+bag[#bag + 1] = 780
+Trink.db.items[3] = { id = 780, slot = 14, slotMode = "auto", environment = "off", enabled = false }
+assert(Trink:SaveOptions())
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(not Trink.bankTransfer and not Trink.autoBankQueue
+  and #bankItems == 2 and Trink:ItemLocation(780) == "In bags",
+  "a full bank must stop auto-store without moving the item")
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+bankCapacity = 4
+bag[#bag + 1], bag[#bag + 2] = 781, 782
+Trink.db.defaults = { [13] = 782 }
+Trink.db.items = {
+  { id = 781, slot = 14, slotMode = "auto", environment = "off", enabled = false },
+  { id = 781, slot = 14, slotMode = "auto", environment = "water", enabled = true },
+  { id = 782, slot = 14, slotMode = "auto", environment = "off", enabled = false },
+}
+assert(Trink:SaveOptions())
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(not Trink.bankTransfer and #bankItems == 2
+  and Trink:ItemLocation(781) == "In bags",
+  "auto-store must preserve trinkets used by an enabled rule or default")
+bag[#bag + 1] = 783
+Trink.db.items[4] = { id = 783, slot = 14, slotMode = "auto",
+  environment = "off", enabled = false, autoStoreInBank = false }
+assert(Trink:SaveOptions() and TrinkDB.items[4].autoStoreInBank == false)
+assert(not Trink.bankTransfer and #bankItems == 2 and Trink:ItemLocation(783) == "In bags",
+  "an opted-out disabled item must remain in bags with bank space available")
+Trink.db.items[4].autoStoreInBank = true
+assert(Trink:SaveOptions() and TrinkDB.items[4].autoStoreInBank == true)
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "store"
+  and Trink:ItemLocation(783) == "In bank",
+  "saving an opted-in item with the bank open must store that item")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(not Trink.bankTransfer and #bankItems == 3)
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+bankItems, bankCapacity = { 801 }, 2
+bag[#bag + 1] = 802
+bagCapacity = #bag
+Trink.db.defaults = {}
+Trink.db.items = {
+  { id = 801, slot = 14, slotMode = "auto", environment = "water",
+    enabled = true, recoverOnBankOpen = true },
+  { id = 802, slot = 14, slotMode = "auto", environment = "off", enabled = false },
+}
+assert(Trink:SaveOptions())
+activeBankType = 2
+bankShown = true
+frame.script(frame, "BANKFRAME_OPENED")
+advance(.21)
+assert(not Trink.bankTransfer and #bankItems == 1,
+  "automatic transfers must wait for the character-bank view")
+activeBankType = 0
+frame.script(frame, "BANK_TABS_CHANGED", 0)
+advance(.11)
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "store"
+  and #bankItems == 2,
+  "when bags are full, a disabled deposit must make room for queued pickup")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(Trink.bankTransfer and Trink.bankTransfer.autoBank == "recover"
+  and Trink:ItemLocation(801) == "In bags",
+  "queued pickup must follow the confirmed deposit")
+frame.script(frame, "BAG_UPDATE_DELAYED")
+assert(not Trink.bankTransfer and not Trink.db.items[1].recoverOnBankOpen
+  and not TrinkDB.items[1].recoverOnBankOpen,
+  "mixed bank transfers must finish and clear the pickup flag")
+bankShown = false
+frame.script(frame, "BANKFRAME_CLOSED")
+assert(Trink:ItemLocation(789) == "Missing" and not Trink:CanEnableItem(789))
+TrinkDB = { defaults = { [13] = 501, [14] = 501 }, items = {
+  { id = 501, environment = "forest" },
+  { id = 777, environment = "off" },
+  { id = 777, environment = "water" },
+} }
+frame.script(frame, "ADDON_LOADED", "Trink")
+assert(TrinkDB.defaults[13] == nil and TrinkDB.defaults[14] == nil
+  and #TrinkDB.items == 3 and TrinkDB.items[1].id == 501
+  and TrinkDB.items[2].id == 777 and TrinkDB.items[3].id == 777,
+  "loading must clear conflicting defaults without deleting saved rules")
+end
+testStorage()
 `, 'Trink environment and equipment scenarios');
 lua.lua_close(state);
 console.log(`Trink: ${files.length} Lua 5.1 files parsed; solid bar previews, conditional default pairing, exact-size icon pulses, tooltips, scrolling, Auto slots, riding gear, BG priority, settings, keybindings, cooldown, save and swaps passed.`);

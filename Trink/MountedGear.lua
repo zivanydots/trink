@@ -139,7 +139,8 @@ local function CursorOccupied()
 end
 
 local function CanSwap()
-    if InCombatLockdown() or OnTaxi() or Trink.pending or Trink.ridingGearPending then return false end
+    if InCombatLockdown() or OnTaxi() or Trink:PlayerUnavailable()
+        or Trink.pending or Trink.ridingGearPending then return false end
     if CursorOccupied() or not (C_Container and C_Container.PickupContainerItem)
         or not EquipCursorItem or not GetInventoryItemLink then return false end
     if (UnitCastingInfo and UnitCastingInfo("player"))
@@ -230,7 +231,7 @@ end
 function Trink:EvaluateRidingGear()
     local state = State()
     if not state or self.ridingGearPending or self.pending or self.scheduled
-        or InCombatLockdown() or OnTaxi() then return end
+        or InCombatLockdown() or OnTaxi() or self:PlayerUnavailable() then return end
     if self.ridingGearRetryAt and GetTime() < self.ridingGearRetryAt then return end
     if not RecoverPending(state) then return end
     local activeKey, unknown = ActiveKey()
@@ -269,8 +270,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ... ~= addonName then return end
         State()
         frame:UnregisterEvent("ADDON_LOADED")
-        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_EQUIPMENT_CHANGED",
-            "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "UNIT_AURA" }) do
+        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
+            "PLAYER_UNGHOST", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED",
+            "PLAYER_REGEN_ENABLED", "UNIT_AURA" }) do
             frame:RegisterEvent(name)
         end
         C_Timer.NewTicker(1, function() Trink:EvaluateRidingGear() end)

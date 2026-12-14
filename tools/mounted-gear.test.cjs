@@ -28,6 +28,8 @@ function loadModule() {
 run(`
 TrinkDB = {}
   Trink = { db = { enabled = true } }
+  deadOrGhost = false
+  function Trink:PlayerUnavailable() return deadOrGhost end
   gearReports = {}
   function Trink:QueueSwapReport(action, slot, id, link)
     gearReports[#gearReports + 1] = { action = action, slot = slot, id = id, link = link }
@@ -197,7 +199,12 @@ Trink:EvaluateRidingGear()
 assert(#swaps == 0, "riding gear must wait until mounted")
 
 mounted = true
+deadOrGhost = true
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_DEAD")
 Trink:EvaluateRidingGear()
+assert(#swaps == 0, "riding gear must not equip while dead")
+deadOrGhost = false
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_ALIVE")
 assert(#swaps == 1 and swaps[1].slot == 8 and swaps[1].source == 2
   and swaps[1].link == spurredBoots.link and equipment[8] == spurredBoots
   and bags[1] == plainCopy and bags[2] == ordinaryBoots,
@@ -220,7 +227,7 @@ assert(#gearReports == 2 and gearReports[1].action == "equip"
 `, 'gear detection and equip');
 
 // Reload only the addon module. TrinkDB, equipment, bags, and time remain as-is.
-run('Trink = { db = { enabled = true }, QueueSwapReport = Trink.QueueSwapReport }', 'simulated reload');
+run('Trink = { db = { enabled = true }, QueueSwapReport = Trink.QueueSwapReport, PlayerUnavailable = Trink.PlayerUnavailable }', 'simulated reload');
 loadModule();
 
 run(`
@@ -228,7 +235,13 @@ assert(TrinkDB.ridingGearState.managed[8]
   and TrinkDB.ridingGearState.managed[10],
   "managed gear state must persist across reload")
 mounted = false
-Trink:EvaluateRidingGear()
+deadOrGhost = true
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_DEAD")
+advance(2)
+assert(equipment[8] == spurredBoots and equipment[10] == ridingGloves,
+  "riding gear must not restore while dead")
+deadOrGhost = false
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_UNGHOST")
 advance(2)
 assert(equipment[8] == ordinaryBoots and equipment[10] == ordinaryGloves
   and bags[2] == spurredBoots and bags[3] == ridingGloves,

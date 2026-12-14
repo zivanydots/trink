@@ -12,6 +12,8 @@
 - **Add conditional rules.** Choose a biome, outdoor zone, dungeon, raid, battleground, Argent Dawn area, water, or a supported mounted trinket. Add more places to the same rule, or exclude specific places.
 - **Control priority.** Exact battleground selections take precedence while you are in that battleground. For other matches, more specific places take priority; row order resolves ties. Use **Auto** for slot placement or pin a rule to Slot 1 or Slot 2. Dimmed rows remain available as backups.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
+- **Manage spare trinkets.** Drag a rule onto a default slot to move the previous default to **Disabled**. The **Location** column shows where each disabled trinket is.
+- **Free up bag space.** Opening your character bank deposits disabled trinkets from your bags by default. Clear **Auto-store** and click **Save** for any you want to carry. Enable a banked trinket and save to pick it up on your next bank visit.
 
 ![Rune of the Dawn rule editor showing the dungeon picker and a Dire Maul condition](docs/screenshots/rule-editor-dungeon-picker.png)
 
@@ -25,7 +27,7 @@ Bar icons have concise item tooltips without equipped-item comparisons. With Car
 
 ![Trink's two-slot button bar beside the player frame](docs/screenshots/two-slot-button-bar.png)
 
-Arrange the buttons horizontally, vertically, or separately. Set their size, drag modifier, frame, minimap icon, item badges, and chat swap updates in Button Bar settings.
+Arrange the buttons horizontally, vertically, or separately. Button Bar settings put the layout dropdown beside the icon size slider and include options for dragging, the frame, minimap icon, item badges, and chat updates.
 
 ![Trink Button Bar settings with layout and icon options](docs/screenshots/button-bar-settings.png)
 
@@ -39,11 +41,11 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.47 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.47/Trink-0.2.47-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.48 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.48/Trink-0.2.48-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into the conditional list, configure their rules, and click **Save**.
 
-Trink equips items when its conditions change and equipment changes are possible. It does **not** activate on-use trinkets or swap equipment during combat. Keep the trinkets and riding gear you want it to use in your carried bags or equipped slots.
+Trink pauses equipment swaps during combat and while you are dead or a ghost. Keep active trinkets and riding gear in your bags or equipped. You control when to activate on-use effects.
 
 ## Commands
 
@@ -56,7 +58,7 @@ Trink equips items when its conditions change and equipment changes are possible
 
 ## Compatibility and development
 
-Trink v0.2.47 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
+Trink v0.2.48 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. The addon needs no external library installation; its required minimap libraries are included.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

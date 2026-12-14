@@ -50,6 +50,12 @@ local function OnTaxi()
     return flying == true
 end
 
+function Trink:PlayerUnavailable()
+    local dead = UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")
+    if issecretvalue and issecretvalue(dead) then return true end
+    return dead and true or false
+end
+
 local function InBags(itemID)
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then return false end
     for bag = 0, NUM_BAG_SLOTS or 4 do
@@ -130,6 +136,300 @@ function Trink:ItemAvailable(id)
         (Equipped(13) == id or Equipped(14) == id or InBags(id)) or false
 end
 
+function Trink:BankOpen()
+    return (BankFrame and BankFrame.IsShown and BankFrame:IsShown()) or self.bankOpen == true
+end
+
+local function CharacterBankType()
+    return Enum and Enum.BankType and Enum.BankType.Character or 0
+end
+
+local function CharacterBankTabs()
+    if not (C_Bank and C_Bank.FetchPurchasedBankTabIDs) then return nil end
+    local tabs = C_Bank.FetchPurchasedBankTabIDs(CharacterBankType())
+    return type(tabs) == "table" and tabs or nil
+end
+
+local function BagCount(id)
+    local count = 0
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then return 0 end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            if C_Container.GetContainerItemID(bag, slot) == id then count = count + 1 end
+        end
+    end
+    return count
+end
+
+local function BankItemSlot(id)
+    local tabs = CharacterBankTabs()
+    if not tabs or not C_Container or not C_Container.GetContainerNumSlots
+        or not C_Container.GetContainerItemID then return nil end
+    for _, bag in ipairs(tabs) do
+        if type(bag) == "number" then
+            for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+                if C_Container.GetContainerItemID(bag, slot) == id then return bag, slot end
+            end
+        end
+    end
+    return nil
+end
+
+local function FreeGeneralSlot(bags)
+    if not (C_Container and C_Container.GetContainerNumFreeSlots) then return nil end
+    local known = false
+    for _, bag in ipairs(bags) do
+        local free, family = C_Container.GetContainerNumFreeSlots(bag)
+        if type(free) == "number" then
+            known = true
+            if free > 0 and (family == nil or family == 0) then return true end
+        end
+    end
+    if known then return false end
+    return nil
+end
+
+local function CarriedBagSpace()
+    local bags = {}
+    for bag = 0, NUM_BAG_SLOTS or 4 do bags[#bags + 1] = bag end
+    return FreeGeneralSlot(bags)
+end
+
+local function CharacterBankReady(self)
+    if not self:BankOpen() then return false, "Open your bank first." end
+    if BankFrame and BankFrame.GetActiveBankType
+        and BankFrame:GetActiveBankType() ~= CharacterBankType() then
+        return false, "Switch to your character bank first."
+    end
+    if not (C_Container and C_Container.UseContainerItem
+        and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID
+        and C_Container.GetContainerNumFreeSlots) then
+        return false, "Bank transfer is unavailable on this client."
+    end
+    local tabs = CharacterBankTabs()
+    if not tabs or #tabs == 0 then return false, "Character bank tabs are unavailable." end
+    return true, tabs
+end
+
+function Trink:ItemLocation(id)
+    if Equipped(13) == id or Equipped(14) == id then return "Equipped" end
+    if InBags(id) then return "In bags" end
+    if type(id) == "number" and C_Item and C_Item.GetItemCount then
+        local count = C_Item.GetItemCount(id, true)
+        if type(count) == "number" and count > 0 then return "In bank" end
+    end
+    if self:BankOpen() and BankItemSlot(id) then return "In bank" end
+    return "Missing"
+end
+
+function Trink:CanEnableItem(id)
+    local location = self:ItemLocation(id)
+    return location == "Equipped" or location == "In bags"
+        or (location == "In bank" and self:BankOpen())
+end
+
+function Trink:StoreDisabledItem(index)
+    if InCombatLockdown() then return false, "Use the bank outside combat." end
+    if GetCursorInfo and GetCursorInfo() then return false, "Clear the cursor before storing a trinket." end
+    if self.bankTransfer then return false, "Wait for the current bank transfer." end
+    local entry = self.db.items[index]
+    if not entry or entry.enabled then return false, "Disable this trinket first." end
+    local ready, tabs = CharacterBankReady(self)
+    if not ready then return false, tabs end
+    local bankSpace = FreeGeneralSlot(tabs)
+    if bankSpace == nil then return false, "Bank space is unavailable. Reopen your bank." end
+    if not bankSpace then return false, "Your character bank is full." end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            if C_Container.GetContainerItemID(bag, slot) == entry.id then
+                self:StartBankTransfer("store", index, entry)
+                local ok = pcall(C_Container.UseContainerItem, bag, slot, nil,
+                    CharacterBankType(), false)
+                if not ok then
+                    self.bankTransfer = nil
+                    return false, "The bank blocked that transfer. Try again."
+                end
+                if self.RefreshPanel then self:RefreshPanel() end
+                return true, "Bank transfer requested."
+            end
+        end
+    end
+    return false, "Move this trinket from equipment to your bags first."
+end
+
+local function ClearQueuedRecovery(index, entry)
+    entry.recoverOnBankOpen = nil
+    local saved = TrinkDB and TrinkDB.items and TrinkDB.items[index]
+    if saved and saved.id == entry.id then saved.recoverOnBankOpen = nil end
+end
+
+function Trink:ContinueBankQueue()
+    local queue = self.autoBankQueue
+    if not queue or self.bankTransfer or not self:BankOpen() then return end
+    while #queue > 0 do
+        local ready, tabs = CharacterBankReady(self)
+        if not ready then
+            self.autoBankQueue = nil
+            self.bankQueueChecked = false
+            return
+        end
+        local bagSpace, bankSpace = CarriedBagSpace(), FreeGeneralSlot(tabs)
+        local preferred = bagSpace == false and bankSpace ~= false and "store"
+            or bankSpace == false and bagSpace ~= false and "recover" or nil
+        local position = 1
+        if preferred then
+            for candidate, action in ipairs(queue) do
+                if action.direction == preferred then position = candidate; break end
+            end
+        end
+        local action = table.remove(queue, position)
+        local index
+        for candidate, entry in ipairs(self.db.items) do
+            if entry == action.entry then index = candidate; break end
+        end
+        local entry = index and self.db.items[index]
+        local location = entry and self:ItemLocation(entry.id)
+        local needed = entry and action.direction == "store"
+            and entry.enabled == false and location == "In bags"
+            and self.db.defaults[13] ~= entry.id and self.db.defaults[14] ~= entry.id
+        if needed and action.direction == "store" then
+            for otherIndex, other in ipairs(self.db.items) do
+                if otherIndex ~= index and other.id == entry.id and other.enabled then
+                    needed = false
+                    break
+                end
+            end
+        end
+        if action.direction == "recover" and entry and entry.enabled
+            and entry.recoverOnBankOpen then
+            if location == "In bags" or location == "Equipped" then
+                ClearQueuedRecovery(action.savedIndex, entry)
+                needed = false
+            else
+                needed = location == "In bank"
+            end
+        end
+        if needed then
+            local ok, reason
+            if action.direction == "store" then ok, reason = self:StoreDisabledItem(index)
+            else ok, reason = self:RecoverDisabledItem(index, true) end
+            if ok then
+                self.bankTransfer.autoBank = action.direction
+                return
+            end
+            self.autoBankError = self.autoBankError or reason
+        end
+    end
+    self.autoBankQueue = nil
+    if self.BankFeedback then
+        if self.autoBankError then self:BankFeedback(self.autoBankError)
+        elseif self.autoBankStored and self.autoBankStored > 0 then
+            self:BankFeedback("Stored " .. self.autoBankStored .. " disabled trinket"
+                .. (self.autoBankStored == 1 and "" or "s") .. " in your bank.")
+        end
+    end
+end
+
+function Trink:StartBankQueue(force)
+    if not self.db or not self:BankOpen() or InCombatLockdown()
+        or (self.bankQueueChecked and not force) then return end
+    if self.editingOptions and self:OptionsDirty() then return end
+    local ready = CharacterBankReady(self)
+    if not ready then return end
+    self.bankQueueChecked = true
+    local stores, recovers, seen = {}, {}, {}
+    for index, entry in ipairs(self.db.items) do
+        if entry.autoStoreInBank ~= false and entry.enabled == false
+            and type(entry.id) == "number" and not seen[entry.id]
+            and self:ItemLocation(entry.id) == "In bags" then
+            stores[#stores + 1] = { direction = "store", entry = entry }
+            seen[entry.id] = true
+        end
+        if entry.enabled and entry.recoverOnBankOpen then
+            recovers[#recovers + 1] = { direction = "recover", entry = entry,
+                savedIndex = index }
+        end
+    end
+    local queue = {}
+    for _, action in ipairs(recovers) do queue[#queue + 1] = action end
+    for _, action in ipairs(stores) do queue[#queue + 1] = action end
+    if #queue == 0 then return end
+    self.autoBankQueue = queue
+    self.autoBankStored = 0
+    self.autoBankError = nil
+    self:ContinueBankQueue()
+end
+
+function Trink:RecoverDisabledItem(index, queued)
+    if InCombatLockdown() then return false, "Use the bank outside combat." end
+    if GetCursorInfo and GetCursorInfo() then return false, "Clear the cursor before retrieving a trinket." end
+    if self.bankTransfer then return false, "Wait for the current bank transfer." end
+    local entry = self.db.items[index]
+    if not entry or (entry.enabled and not (queued and entry.recoverOnBankOpen)) then
+        return false, "Choose a banked trinket." end
+    local ready, reason = CharacterBankReady(self)
+    if not ready then return false, reason end
+    local bag, slot = BankItemSlot(entry.id)
+    if not bag then return false, "Trinket not found in your character bank." end
+    local bagSpace = CarriedBagSpace()
+    if bagSpace == nil then return false, "Bag space is unavailable. Reopen your bags." end
+    if not bagSpace then return false, "Your bags are full." end
+    self:StartBankTransfer("recover", index, entry)
+    local ok = pcall(C_Container.UseContainerItem, bag, slot, nil,
+        CharacterBankType(), false)
+    if not ok then
+        self.bankTransfer = nil
+        return false, "The bank blocked that transfer. Try again."
+    end
+    if self.RefreshPanel then self:RefreshPanel() end
+    return true, "Moving trinket into your bags..."
+end
+
+function Trink:StartBankTransfer(direction, index, entry)
+    local transfer = { direction = direction, index = index, entry = entry,
+        db = self.db, id = entry.id, before = BagCount(entry.id) }
+    self.bankTransfer = transfer
+    C_Timer.After(3, function()
+        if self.bankTransfer ~= transfer then return end
+        self:CheckBankTransfer()
+        if self.bankTransfer == transfer then
+            self.bankTransfer = nil
+            if transfer.autoBank then self.autoBankQueue = nil end
+            if self.BankFeedback then self:BankFeedback("Bank transfer did not complete. Check your bank and bags.") end
+            if self.RefreshPanel then self:RefreshPanel() end
+        end
+    end)
+end
+
+function Trink:CheckBankTransfer()
+    local transfer = self.bankTransfer
+    if not transfer then return end
+    local count = BagCount(transfer.id)
+    if transfer.direction == "store" and count >= transfer.before then return end
+    if transfer.direction == "recover" and count <= transfer.before then return end
+    self.bankTransfer = nil
+    if transfer.direction == "recover" then
+        local present = false
+        if self.db == transfer.db then
+            for _, entry in ipairs(self.db.items) do
+                if entry == transfer.entry then present = true; break end
+            end
+        end
+        if present then
+            transfer.entry.enabled = true
+            ClearQueuedRecovery(transfer.index, transfer.entry)
+            self:BalanceRuleSlots()
+            self:Schedule(0)
+            if self.BankFeedback then self:BankFeedback(transfer.autoBank
+                and "Queued trinket moved into bags." or "Trinket moved into bags and enabled.") end
+        end
+    elseif transfer.autoBank then
+        self.autoBankStored = (self.autoBankStored or 0) + 1
+    elseif self.BankFeedback then self:BankFeedback("Trinket stored in bank.") end
+    if self.RefreshPanel then self:RefreshPanel() end
+    if self.autoBankQueue then self:ContinueBankQueue() end
+end
+
 function Trink:IsTrinket(id)
     id = tonumber(id)
     if not id or id <= 0 or id > 2147483647 or id ~= math.floor(id) then return false end
@@ -168,6 +468,8 @@ function Trink:NormalizeItems(items, migrateCommission)
                 slotMode = entry.slotMode == "auto" and "auto" or "fixed",
                 environment = VALID_ENVIRONMENTS[environment] and environment or "off",
                 enabled = entry.enabled ~= false,
+                autoStoreInBank = entry.autoStoreInBank ~= false,
+                recoverOnBankOpen = entry.recoverOnBankOpen == true or nil,
                 mountedOnly = entry.mountedOnly == true or
                     (entry.mountedOnly == nil and id == 274648 and entry.environment == "desert"),
                 instanceName = type(entry.instanceName) == "string" and entry.instanceName:sub(1, 80) or nil,
@@ -324,10 +626,18 @@ end
 function Trink:AddItem(id)
     if InCombatLockdown() then return false, "Edit the list outside combat." end
     if not self:IsTrinket(id) then return false, "Drop a trinket from your bags." end
+    id = tonumber(id)
+    for _, entry in ipairs(self.db.items) do
+        if entry.id == id then return false, "That trinket is already in the list." end
+    end
     if #self.db.items >= 30 then return false, "The list is full (30 rules)." end
+    for _, slot in ipairs(SLOTS) do
+        if self.db.defaults[slot] == id then self.db.defaults[slot] = nil end
+    end
     self.db.items[#self.db.items + 1] = {
         id = tonumber(id), slot = 14, slotMode = "auto",
         environment = SUGGESTED[tonumber(id)] or "off", enabled = true,
+        autoStoreInBank = true,
         mountedOnly = tonumber(id) == 274648,
     }
     self:BalanceRuleSlots()
@@ -355,7 +665,30 @@ function Trink:SetDefault(slot, id)
     if InCombatLockdown() then return false, "Edit defaults outside combat." end
     if slot ~= 13 and slot ~= 14 then return false, "Choose trinket slot 1 or 2." end
     if id ~= nil and not self:IsTrinket(id) then return false, "Drop a trinket here." end
-    self.db.defaults[slot] = id and tonumber(id) or nil
+    id = id and tonumber(id) or nil
+    if id == self.db.defaults[slot] then return true end
+    local old = self.db.defaults[slot]
+    local other = slot == 13 and 14 or 13
+    if id and self.db.defaults[other] == id then
+        self.db.defaults[other] = old
+    else
+        for index, entry in ipairs(self.db.items) do
+            if entry.id == id then
+                table.remove(self.db.items, index)
+                if old then
+                    table.insert(self.db.items, index, {
+                        id = old, slot = 14, slotMode = "auto",
+                        environment = "off", enabled = false,
+                        autoStoreInBank = true,
+                        mountedOnly = false,
+                    })
+                end
+                break
+            end
+        end
+    end
+    self.db.defaults[slot] = id
+    self:BalanceRuleSlots()
     if self.RefreshPanel then self:RefreshPanel() end
     self:Schedule(0)
     return true
@@ -673,6 +1006,7 @@ local function SupportedSignature(db)
 end
 
 function Trink:Schedule(delay)
+    if self:PlayerUnavailable() then return end
     if not InCombatLockdown() then
         local signature = SupportedSignature(self.db)
         if signature ~= self.lastSupportedSignature then
@@ -782,7 +1116,7 @@ local function VerifySwapLater(pending)
 end
 
 function Trink:TryMoveBetweenSlots(from, to, rule)
-    if self.pending or InCombatLockdown() or OnTaxi() then return false end
+    if self.pending or InCombatLockdown() or OnTaxi() or self:PlayerUnavailable() then return false end
     if not PickupInventoryItem then
         if not self.warnedNoSlotMove then
             self.warnedNoSlotMove = true
@@ -807,7 +1141,7 @@ function Trink:TryMoveBetweenSlots(from, to, rule)
 end
 
 function Trink:TrySwapSlots(rules, desired)
-    if self.pending or InCombatLockdown() or OnTaxi() then return false end
+    if self.pending or InCombatLockdown() or OnTaxi() or self:PlayerUnavailable() then return false end
     if not PickupInventoryItem then
         if not self.warnedNoSlotMove then
             self.warnedNoSlotMove = true
@@ -848,7 +1182,8 @@ function Trink:TrySwapSlots(rules, desired)
 end
 
 function Trink:TryEquip(slot, itemID, rule)
-    if self.pending or not InBags(itemID) or InCombatLockdown() or OnTaxi() then return end
+    if self.pending or not InBags(itemID) or InCombatLockdown() or OnTaxi()
+        or self:PlayerUnavailable() then return end
     if GetCursorInfo and GetCursorInfo() then self:Schedule(1); return end
     if (UnitCastingInfo and UnitCastingInfo("player"))
         or (UnitChannelInfo and UnitChannelInfo("player")) then
@@ -861,7 +1196,7 @@ function Trink:TryEquip(slot, itemID, rule)
 end
 
 function Trink:Evaluate()
-    if not self.db or self.pending or InCombatLockdown() then return end
+    if not self.db or self.pending or InCombatLockdown() or self:PlayerUnavailable() then return end
     local taxi = OnTaxi()
     self.lastTaxi = taxi
     if taxi then return end
@@ -998,19 +1333,30 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if ... ~= addonName then return end
         TrinkDB = type(TrinkDB) == "table" and TrinkDB or {}
         if TrinkDB.enabled == nil then TrinkDB.enabled = true end
+        TrinkDB.autoStoreDisabled = nil
+        TrinkDB.defaults = type(TrinkDB.defaults) == "table" and TrinkDB.defaults or {}
         TrinkDB.items = Trink:NormalizeItems(TrinkDB.items,
             TrinkDB.argentDawnAreasMigrated ~= true)
         TrinkDB.argentDawnAreasMigrated = true
-        TrinkDB.defaults = type(TrinkDB.defaults) == "table" and TrinkDB.defaults or {}
+        if TrinkDB.defaults[13] and TrinkDB.defaults[13] == TrinkDB.defaults[14] then
+            TrinkDB.defaults[14] = nil
+        end
+        for _, entry in ipairs(TrinkDB.items) do
+            if TrinkDB.defaults[13] == entry.id then TrinkDB.defaults[13] = nil end
+            if TrinkDB.defaults[14] == entry.id then TrinkDB.defaults[14] = nil end
+        end
         TrinkDB.baseline = type(TrinkDB.baseline) == "table" and TrinkDB.baseline or {}
         TrinkDB.managed = type(TrinkDB.managed) == "table" and TrinkDB.managed or {}
         TrinkDB.suspend = type(TrinkDB.suspend) == "table" and TrinkDB.suspend or {}
         Trink.db = TrinkDB
         Trink:BalanceRuleSlots()
         frame:UnregisterEvent("ADDON_LOADED")
-        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED",
+        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
+            "PLAYER_UNGHOST", "ZONE_CHANGED",
             "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
             "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED",
+            "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BANK_TABS_CHANGED",
+            "PLAYERBANKSLOTS_CHANGED",
             "UNIT_AURA" }) do
             frame:RegisterEvent(name)
         end
@@ -1046,6 +1392,27 @@ frame:SetScript("OnEvent", function(_, event, ...)
         Trink:Schedule(1)
     elseif event == "PLAYER_ENTERING_WORLD" then
         Trink:Schedule(1)
+    elseif event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
+        Trink.bankOpen = event == "BANKFRAME_OPENED"
+        Trink.bankSession = (Trink.bankSession or 0) + 1
+        if event == "BANKFRAME_OPENED" then
+            Trink.bankQueueChecked = false
+            local session = Trink.bankSession
+            C_Timer.After(.2, function()
+                if Trink.bankOpen and Trink.bankSession == session then Trink:StartBankQueue() end
+            end)
+        else
+            Trink.autoBankQueue = nil
+            Trink.bankQueueChecked = false
+        end
+        if Trink.RefreshPanel then Trink:RefreshPanel() end
+    elseif event == "BANK_TABS_CHANGED" then
+        local session = Trink.bankSession
+        C_Timer.After(.1, function()
+            if Trink.bankOpen and Trink.bankSession == session then Trink:StartBankQueue() end
+        end)
+    elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
+        Trink:Schedule(0)
     elseif event == "PLAYER_REGEN_DISABLED" then
         if Trink.HidePanelForCombat then Trink:HidePanelForCombat() end
     elseif event == "PLAYER_REGEN_ENABLED" then
@@ -1072,6 +1439,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if Trink.RefreshPanel then Trink:RefreshPanel() end
         Trink:Schedule()
     else
+        if event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED" then
+            Trink:CheckBankTransfer()
+        end
         if Trink.RefreshPanel then Trink:RefreshPanel() end
         Trink:Schedule()
     end

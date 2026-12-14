@@ -242,7 +242,7 @@ local function CreateSettingsWindow()
     if window then return window end
     -- Match Buff Rag's compact floating Global Settings frame.
     window = CreateFrame("Frame", "TrinkBarSettings", UIParent, "BackdropTemplate")
-    window:SetSize(492, 564)
+    window:SetSize(492, 480)
     window:SetScale(.9)
     window:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     window:SetClampedToScreen(true)
@@ -343,7 +343,7 @@ local function CreateSettingsWindow()
         tabs[index] = tab
         local page = CreateFrame("Frame", nil, window)
         page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -75)
-        page:SetSize(468, 430)
+        page:SetSize(468, 350)
         pages[index] = page
     end
     window.tabs, window.pages = tabs, pages
@@ -355,24 +355,32 @@ local function CreateSettingsWindow()
     MakeText(barPage, "Choose how the equipped trinkets appear on your screen.",
         "GameFontHighlightSmall", 0, -30, 460)
     MakeText(barPage, "Layout", "GameFontNormal", 0, -68)
-    for index, choice in ipairs(LAYOUTS) do
-        local key = choice.key
-        window.controls.layout[key] = MakeButton(barPage, choice.label, 145,
-            (index - 1) * 158, -87, function()
-                if InCombatLockdown() or not window.draft then return end
-                window.draft.barLayout = key
-                Preview()
-                window:Sync()
-            end)
-    end
+    local layoutMenu = CreateFrame("DropdownButton", "TrinkBarLayout", barPage,
+        "WowStyle1DropdownTemplate")
+    layoutMenu:SetSize(204, 24)
+    layoutMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -87)
+    layoutMenu:SetupMenu(function(_, root)
+        for _, choice in ipairs(LAYOUTS) do
+            local value = choice.key
+            root:CreateRadio(choice.label,
+                function() return window.draft and window.draft.barLayout == value end,
+                function()
+                    if InCombatLockdown() or not window.draft then return end
+                    window.draft.barLayout = value
+                    Preview()
+                    window:Sync()
+                end)
+        end
+    end)
+    window.controls.layout = layoutMenu
     local layoutHint = MakeText(barPage, "Hold Ctrl and drag a trinket icon to move the bar outside combat.",
-        "GameFontHighlightSmall", 0, -122, 460)
+        "GameFontHighlightSmall", 0, -157, 460)
     window.controls.layoutHint = layoutHint
     local frameCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     frameCheck:SetSize(22, 22)
-    frameCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -156)
+    frameCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -124)
     local frameLabel = MakeText(barPage, "Show Trink frame around icons",
-        "GameFontHighlightSmall", 30, -159, 420)
+        "GameFontHighlightSmall", 30, -127, 420)
     frameCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
         window.draft.barFrameVisible = self:GetChecked() == true
@@ -384,8 +392,8 @@ local function CreateSettingsWindow()
 
     local sliderName = "TrinkIconSizeSlider"
     local slider = CreateFrame("Slider", sliderName, barPage, "OptionsSliderTemplate")
-    slider:SetPoint("TOPLEFT", barPage, "TOPLEFT", 20, -204)
-    slider:SetWidth(420)
+    slider:SetPoint("TOPLEFT", barPage, "TOPLEFT", 260, -93)
+    slider:SetWidth(185)
     slider:SetMinMaxValues(24, 64)
     slider:SetValueStep(1)
     slider:SetObeyStepOnDrag(true)
@@ -393,7 +401,7 @@ local function CreateSettingsWindow()
     if sliderLow then sliderLow:SetText("24") end
     if sliderHigh then sliderHigh:SetText("64") end
     local sliderText = _G[sliderName .. "Text"]
-    if not sliderText then sliderText = MakeText(barPage, "", "GameFontNormal", 0, -176, 460) end
+    if not sliderText then sliderText = MakeText(barPage, "", "GameFontNormal", 250, -68, 210) end
     slider:SetScript("OnValueChanged", function(_, value)
         if window.syncing or InCombatLockdown() or not window.draft then return end
         value = math.max(24, math.min(64, math.floor(value + .5)))
@@ -404,11 +412,11 @@ local function CreateSettingsWindow()
     end)
     window.controls.size = { slider = slider, label = sliderText,
         low = sliderLow, high = sliderHigh }
-    MakeText(barPage, "Drag modifier", "GameFontNormal", 0, -244)
+    MakeText(barPage, "Drag modifier", "GameFontNormal", 0, -190)
     local modifierMenu = CreateFrame("DropdownButton", "TrinkDragModifier", barPage,
         "WowStyle1DropdownTemplate")
     modifierMenu:SetSize(204, 24)
-    modifierMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -263)
+    modifierMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -209)
     modifierMenu:SetupMenu(function(_, root)
         for _, choice in ipairs(DRAG_MODIFIERS) do
             local value = choice.key
@@ -425,9 +433,9 @@ local function CreateSettingsWindow()
     window.controls.dragModifier = modifierMenu
     local speedCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     speedCheck:SetSize(22, 22)
-    speedCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -304)
+    speedCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -265)
     MakeText(barPage, "Show speed % on mounted trinket buttons",
-        "GameFontHighlightSmall", 30, -307, 420)
+        "GameFontHighlightSmall", 30, -268, 190)
     speedCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
         window.draft.showSpeedOnBar = self:GetChecked() == true
@@ -438,8 +446,8 @@ local function CreateSettingsWindow()
 
     local minimapCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     minimapCheck:SetSize(22, 22)
-    minimapCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -336)
-    MakeText(barPage, "Show minimap icon", "GameFontHighlightSmall", 30, -339, 420)
+    minimapCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 236, -265)
+    MakeText(barPage, "Show minimap icon", "GameFontHighlightSmall", 266, -268, 190)
     minimapCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() then
             Trink:RefreshMinimapSetting()
@@ -454,9 +462,9 @@ local function CreateSettingsWindow()
 
     local badgesCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     badgesCheck:SetSize(22, 22)
-    badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -368)
+    badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -310)
     MakeText(barPage, "Show TR badges on bag and equipped items",
-        "GameFontHighlightSmall", 30, -371, 420)
+        "GameFontHighlightSmall", 30, -313, 190)
     badgesCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
         window.draft.showItemBadges = self:GetChecked() == true
@@ -468,9 +476,9 @@ local function CreateSettingsWindow()
 
     local reportCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     reportCheck:SetSize(22, 22)
-    reportCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -400)
+    reportCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 236, -310)
     MakeText(barPage, "Show equipment swap updates in chat",
-        "GameFontHighlightSmall", 30, -403, 420)
+        "GameFontHighlightSmall", 266, -313, 190)
     reportCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
         window.draft.showSwapReports = self:GetChecked() == true
@@ -523,19 +531,21 @@ local function CreateSettingsWindow()
     local status = MakeText(keyPage, "", "GameFontHighlightSmall", 0, -254, 460)
     status:SetTextColor(1, .6, .42)
     window.controls.status = status
-    local cancel = MakeButton(window, "Cancel", 92, 12, -533, function() window:Hide() end)
+    local cancel = MakeButton(window, "Cancel", 92, 12, -443, function() window:Hide() end)
     cancel:SetHeight(22)
-    local save = MakeButton(window, "Save", 92, 388, -533, SaveDraft)
+    local save = MakeButton(window, "Save", 92, 388, -443, SaveDraft)
     save:SetHeight(22)
     window.controls.cancel, window.controls.save = cancel, save
 
     function window:Sync()
         if not self.draft then return end
         self.syncing = true
+        local layoutLabel = "Horizontal"
         for _, choice in ipairs(LAYOUTS) do
-            local selected = self.draft.barLayout == choice.key
-            self.controls.layout[choice.key]:SetText((selected and "* " or "") .. choice.label)
+            if choice.key == self.draft.barLayout then layoutLabel = choice.label; break end
         end
+        layoutMenu:SetDefaultText(layoutLabel)
+        if layoutMenu.GenerateMenu then layoutMenu:GenerateMenu() end
         local separate = self.draft.barLayout == "separate"
         local modifierLabel = "Ctrl"
         for _, choice in ipairs(DRAG_MODIFIERS) do
