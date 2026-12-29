@@ -24,14 +24,20 @@ $toc = Get-Content -LiteralPath (Join-Path $stage 'Trink.toc')
 if ($toc -notcontains "## Version: $Version" -or $toc -notcontains '## Interface: 16001') {
     throw 'Staged TOC version or interface does not match the release.'
 }
+if ((Get-FileHash -LiteralPath (Join-Path $stage 'Trink.toc')).Hash -ne
+    (Get-FileHash -LiteralPath (Join-Path $project 'Trink\Trink.toc')).Hash) {
+    throw 'The staged TOC differs from the source manifest.'
+}
+node (Join-Path $PSScriptRoot 'check-release.cjs')
+if ($LASTEXITCODE -ne 0) { throw 'Staged files failed the release content checks.' }
 
 Add-Type -AssemblyName System.IO.Compression
 $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
     $files = @(Get-ChildItem -LiteralPath $stage -File -Recurse)
     $entries = @($archive.Entries | Where-Object { $_.Name -ne '' })
-    if ($files.Count -ne 20 -or $entries.Count -ne $files.Count) {
-        throw 'The release ZIP must contain exactly the 20 staged addon files.'
+    if ($entries.Count -ne $files.Count) {
+        throw "The release ZIP must contain exactly the $($files.Count) verified staged files."
     }
     foreach ($file in $files) {
         $relative = $file.FullName.Substring($stage.Length).TrimStart('\').Replace('\', '/')

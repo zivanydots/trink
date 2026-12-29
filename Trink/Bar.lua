@@ -3,6 +3,7 @@ local addonName, Trink = ...
 -- These actions never depend on the current item. Secure buttons can keep using
 -- the equipment slots in combat while their artwork is refreshed afterward.
 local SLOTS = { 13, 14 }
+local DISPLAY_SLOTS = { 13, 14, 16 }
 local EMPTY_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DEFAULT_SIZE = 40
 local DRAG_STRIP = 8
@@ -20,6 +21,7 @@ local holders = {}
 local activeLayout = "horizontal"
 local activeDragModifier = "ctrl"
 local activeSettings
+local barExtension, extendBefore = 0, false
 local reanchorAfterCombat = false
 local previewActive = false
 local previewNeedsClear = false
@@ -44,12 +46,8 @@ local function Public(value)
     return value
 end
 
-local function SpeedPercent(speed, allowStopped)
-    speed = Public(speed)
-    if type(speed) ~= "number" or speed < 0 or (speed == 0 and not allowStopped) then
-        return nil
-    end
-    return math.floor(speed / 7 * 100 + .5)
+local function ShowsSpeed(id)
+    return SPEED_TRINKETS[id] or Trink.MOVEMENT_TRINKETS[id] ~= nil
 end
 
 local function HasRidingEnchant(slot)
@@ -64,30 +62,16 @@ local function EquippedSpeedTrinkets()
     if not GetInventoryItemID then return nil end
     local first = Public(GetInventoryItemID("player", 13))
     local second = Public(GetInventoryItemID("player", 14))
-    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    if not (ShowsSpeed(first) or ShowsSpeed(second)) then return nil end
     return first, second
 end
 
 local function SpeedDetails(first, second)
     if not first and not second then first, second = EquippedSpeedTrinkets() end
     if not first and not second then return nil end
-    if not GetUnitSpeed then return nil end
-    if Public(UnitOnTaxi and UnitOnTaxi("player")) == true
-        or Public(UnitInVehicle and UnitInVehicle("player")) == true then return nil end
-    local mounted = Public(IsMounted and IsMounted()) == true
-    local zone = Public(GetZoneText and GetZoneText()) or ""
-    local subzone = Public(GetSubZoneText and GetSubZoneText()) or ""
-    local instance = ""
-    if GetInstanceInfo then instance = Public(GetInstanceInfo()) or "" end
-    if zone == "Deeprun Tram" or subzone == "Deeprun Tram"
-        or instance == "Deeprun Tram" then return nil end
-    local current, maximum = GetUnitSpeed("player")
-    local full = SpeedPercent(maximum) or SpeedPercent(current)
+    local _, full, zone, subzone, instance = Trink:TravelSpeed()
     if not full then return nil end
-    local currentPercent = SpeedPercent(current, true)
-    -- Flight paths and moving transports can report travel speed as the
-    -- player's current speed while maximum ground speed stays unchanged.
-    if currentPercent and currentPercent > full + 20 then return nil end
+    local mounted = Public(IsMounted and IsMounted()) == true
     local bonuses = {}
     local known = 0
     local biome = mounted and (first == 274648 or second == 274648)
@@ -111,8 +95,7 @@ local function SpeedDetails(first, second)
     local remaining = full - 100 - known
     local mount = mounted and (math.abs(remaining - 60) <= math.abs(remaining - 100) and 60 or 100)
     local other = remaining - (mount or 0)
-    return { full = full, mount = mount, bonuses = bonuses,
-        other = other, displayed = currentPercent or full }
+    return { full = full, mount = mount, bonuses = bonuses, other = other }
 end
 
 local function AddBarItemDetails(id)
@@ -161,6 +144,11 @@ local function ShowButtonTooltip(button, index)
             end
         end
     end
+    if Trink:OnUsePick(button.slot) then
+        GameTooltip:AddLine("Equipped until used. Right-click to change or cancel.", 1, .82, 0, true)
+    else
+        GameTooltip:AddLine("Right-click to equip a trinket until used.", .8, .8, .8, true)
+    end
     GameTooltip:Show()
 end
 
@@ -170,7 +158,7 @@ local badgeFirst, badgeSecond
 local function BarTooltipOwner(owner)
     if not owner then return false end
     if owner == bar then return true end
-    for _, slot in ipairs(SLOTS) do
+    for _, slot in ipairs(DISPLAY_SLOTS) do
         local button = buttons[slot]
         if owner == button or owner == holders[slot]
             or button and owner == button.dragCover then return true end
@@ -195,7 +183,8 @@ end
 local function PaintSpeed(value, restart, counting)
     for _, slot in ipairs(SLOTS) do
         local button = buttons[slot]
-        local show = value ~= nil and SPEED_TRINKETS[slot == 13 and badgeFirst or badgeSecond]
+        local show = value ~= nil and ((slot == 13 and ShowsSpeed(badgeFirst))
+            or (slot == 14 and ShowsSpeed(badgeSecond)))
         local text = show and value .. "%" or ""
         if text ~= button.speedBadge:GetText() or restart then
             button.speedFadeToken = (button.speedFadeToken or 0) + 1
@@ -242,15 +231,14 @@ local function CountToSpeed(value)
     C_Timer.After(SPEED_STEP_TIME, function() step(1) end)
 end
 
-function Trink:UpdateBarSpeed()
+function Trink:UpdateBarSpeed(sample)
     if not bar then return end
     HideStaleBarTooltip()
     local settings = activeSettings or StoredSettings()
     local enabled = settings.showSpeedOnBar ~= false
     local first, second = EquippedSpeedTrinkets()
-    local speed = enabled and (first or second) and SpeedDetails(first, second) or nil
+    local target = enabled and (first or second) and (sample or Trink:TravelSpeed()) or nil
     badgeFirst, badgeSecond = first, second
-    local target = speed and speed.displayed or nil
     if target ~= speedTarget then
         speedTarget = target
         CountToSpeed(target)
@@ -262,7 +250,7 @@ function Trink:UpdateBarSpeed()
         local owner = GameTooltip:GetOwner()
         if (owner == buttons[13] or owner == buttons[14])
             and SPEED_TRINKETS[Public(GetInventoryItemID("player", owner.slot))] then
-            local tooltipSpeed = speed or SpeedDetails(first, second)
+            local tooltipSpeed = SpeedDetails(first, second)
             local parts = { first or 0, second or 0 }
             if tooltipSpeed then
                 parts[#parts + 1] = tooltipSpeed.full
@@ -307,6 +295,13 @@ local function UpdateDragCovers()
 end
 
 local function StopActiveDrag()
+    local fishing = buttons[16]
+    if fishing and holders[16].dragging then
+        fishing.dragging = nil
+        holders[16].dragging = nil
+        holders[16]:StopMovingOrSizing()
+        reanchorAfterCombat = true
+    end
     for _, slot in ipairs(SLOTS) do
         local cover = buttons[slot] and buttons[slot].dragCover
         if cover and cover.dragging then
@@ -391,10 +386,19 @@ end
 
 Trink.HideBarPreview = Trink.ClearBarPreview
 
-local function SaveLayoutPosition(key, slot, frame)
-    if not Trink.db or InCombatLockdown() then return end
-    local point, _, relativePoint, x, y = frame:GetPoint(1)
-    local position = { point = point, relativePoint = relativePoint, x = x, y = y }
+-- Keep the saved anchor relative to the original two trinkets. The frame can
+-- grow in either direction while a pole is equipped without shifting them.
+local function BarOffset(point)
+    local before = extendBefore and 1 or 0
+    if activeLayout == "vertical" then
+        local fraction = point:find("TOP") and 0 or point:find("BOTTOM") and 1 or .5
+        return 0, (before - fraction) * barExtension
+    end
+    local fraction = point:find("LEFT") and 0 or point:find("RIGHT") and 1 or .5
+    return (fraction - before) * barExtension, 0
+end
+
+local function StorePosition(key, slot, position)
     local saved = type(TrinkDB) == "table" and TrinkDB or Trink.db
     if slot then
         saved.barButtonPositions = type(saved.barButtonPositions) == "table" and saved.barButtonPositions or {}
@@ -410,6 +414,32 @@ local function SaveLayoutPosition(key, slot, frame)
     end
 end
 
+function Trink:SaveFishingPosition(position)
+    StorePosition("barButtonPositions", 16, position)
+    TrinkDB.fishingPlacement, self.db.fishingPlacement = "custom", "custom"
+end
+
+local function SaveLayoutPosition(key, slot, frame)
+    if not Trink.db or InCombatLockdown() then return end
+    local point, _, relativePoint, x, y = frame:GetPoint(1)
+    if frame == bar then
+        local dx, dy = BarOffset(point)
+        x, y = x - dx, y - dy
+    end
+    local position = { point = point, relativePoint = relativePoint, x = x, y = y }
+    if slot ~= 16 then StorePosition(key, slot, position); return end
+    local window = Trink.barSettingsWindow
+    if window and window.draft then
+        window.draft.fishingPlacement = "custom"
+        window.draft.fishingPosition = position
+        window:Sync()
+        Trink:ApplyBarSettings(window.draft)
+    else
+        Trink:SaveFishingPosition(position)
+        Trink:ApplyBarSettings(StoredSettings())
+    end
+end
+
 local function SavePosition()
     SaveLayoutPosition("barPosition", nil, bar)
 end
@@ -419,10 +449,12 @@ local function RestoreBarPosition()
     bar:ClearAllPoints()
     if type(position) == "table" and type(position.x) == "number"
         and type(position.y) == "number" and type(position.point) == "string" then
+        local dx, dy = BarOffset(position.point)
         bar:SetPoint(position.point, UIParent, position.relativePoint or position.point,
-            position.x, position.y)
+            position.x + dx, position.y + dy)
     else
-        bar:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 180)
+        local dx, dy = BarOffset("BOTTOM")
+        bar:SetPoint("BOTTOM", UIParent, "BOTTOM", dx, 180 + dy)
     end
 end
 
@@ -439,6 +471,7 @@ end
 
 function Trink:ApplyBarSettings(settings)
     if not bar or InCombatLockdown() then return false end
+    settings = settings or StoredSettings()
     activeSettings = settings
     local size, layout, frameVisible, modifier = NormalizedSettings(settings)
     local separate = layout == "separate"
@@ -450,29 +483,47 @@ function Trink:ApplyBarSettings(settings)
     end
     activeLayout = layout
     activeDragModifier = modifier
+    local saved = StoredSettings()
+    local placement = settings.fishingPlacement or saved.fishingPlacement or "after"
+    local custom = placement == "custom"
     local framed = frameVisible and not separate
+    local step = size + (layout == "vertical" and not framed and 12 or 4)
+    barExtension = not separate and not custom and holders[16]:IsShown() and step or 0
+    extendBefore = placement == "before" and barExtension > 0
     if layout == "vertical" then
-        bar:SetSize(size + (framed and 8 or 0), size * 2 + (framed and 26 or 24))
+        bar:SetSize(size + (framed and 8 or 0), size * 2 + (framed and 26 or 24) + barExtension)
     else
-        bar:SetSize(size * 2 + (framed and 12 or 4), size + (framed and 22 or 12))
+        bar:SetSize(size * 2 + (framed and 12 or 4) + barExtension, size + (framed and 22 or 12))
     end
     RestoreBarPosition()
     bar:SetBackdropColor(.055, .055, .055, framed and .94 or 0)
     bar:SetBackdropBorderColor(.57, .44, .1, framed and 1 or 0)
     bar.title:SetShown(framed)
 
-    local saved = StoredSettings()
     local positions = type(saved.barButtonPositions) == "table" and saved.barButtonPositions or {}
-    for index, slot in ipairs(SLOTS) do
+    for index, slot in ipairs(DISPLAY_SLOTS) do
         local holder = holders[slot]
         local button = buttons[slot]
         holder:SetSize(size, size + DRAG_STRIP)
         button:SetSize(size, size)
         -- In grouped layouts only the bar is clamped. Clamping each holder
         -- separately lets a temporary smaller screen pull the icons apart.
-        holder:SetClampedToScreen(separate)
+        holder:SetClampedToScreen(separate or (slot == 16 and custom))
         holder:ClearAllPoints()
-        if separate then
+        if slot == 16 and (custom or separate) then
+            local position = custom and (settings.fishingPosition or positions[16])
+            if type(position) == "table" and type(position.point) == "string"
+                and type(position.x) == "number" and type(position.y) == "number" then
+                holder:SetPoint(position.point, UIParent, position.relativePoint or position.point,
+                    position.x, position.y)
+            elseif placement == "before" then
+                holder:SetPoint("TOPRIGHT", holders[13], "TOPLEFT", -4, 0)
+            elseif layout == "vertical" then
+                holder:SetPoint("TOPLEFT", holders[14], "BOTTOMLEFT", 0, -4)
+            else
+                holder:SetPoint("TOPLEFT", holders[14], "TOPRIGHT", 4, 0)
+            end
+        elseif separate then
             local position = positions[slot] or initialPositions[slot]
                 or InitialSeparatePosition(holder, slot, size)
             if type(position) == "table" and type(position.point) == "string"
@@ -484,21 +535,25 @@ function Trink:ApplyBarSettings(settings)
                 holder:SetPoint("BOTTOM", UIParent, "BOTTOM", index == 1 and -offset or offset, 180)
             end
         else
-            local x = framed and 4 or (layout == "vertical" and 0 or (index - 1) * (size + 4))
-            local y = framed and (layout == "vertical" and -10 - (index - 1) * (size + 4) or -10)
-                or (layout == "vertical" and -(index - 1) * (size + 12) or 0)
-            if framed and layout == "horizontal" then x = 4 + (index - 1) * (size + 4) end
+            local offset = (index - 1) * step
+            if placement == "before" then
+                offset = slot == 16 and (barExtension - step) or offset + barExtension
+            end
+            local x, y = framed and 4 or 0, framed and -10 or 0
+            if layout == "vertical" then y = y - offset else x = x + offset end
             holder:SetPoint("TOPLEFT", bar, "TOPLEFT", x, y)
         end
         -- The slot outline belongs to the button. The setting only controls
-        -- the shared Trink backing around the pair of icons.
+        -- the shared Trink backing around the icons.
         button.border:Show()
-        button.hotkey:SetWidth(size - 4)
-        button.hotkey:SetJustifyH("RIGHT")
-        button.hotkey:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size <= 28 and 8 or 10, "OUTLINE")
-        button.speedFrame:SetSize(math.max(size - 4, 20), 12)
-        button.speedBadge:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
-            size <= 28 and 7 or 9, "OUTLINE")
+        if button.hotkey then
+            button.hotkey:SetWidth(size - 4)
+            button.hotkey:SetJustifyH("RIGHT")
+            button.hotkey:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", size <= 28 and 8 or 10, "OUTLINE")
+            button.speedFrame:SetSize(math.max(size - 4, 20), 12)
+            button.speedBadge:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
+                size <= 28 and 7 or 9, "OUTLINE")
+        end
         if button.previewLabel then
             button.previewLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
                 size <= 28 and 6 or size <= 36 and 7 or 8, "OUTLINE")
@@ -517,6 +572,135 @@ function Trink:ApplyBarSettings(settings)
     return true
 end
 
+function Trink:UpdateFishingFlash()
+    local button = buttons[16]
+    if not button then return end
+    local hostile = holders[16]:IsShown() and TrinkDB.fishingFlash ~= false
+        and UnitCanAttack and Public(UnitCanAttack("player", "target"))
+        and not (UnitIsDead and Public(UnitIsDead("target")))
+    if hostile and not button.flashing then
+        button.flashing = true
+        button.glow:Show()
+        button.pulse:Play()
+    elseif not hostile and button.flashing then
+        button.flashing = nil
+        button.pulse:Stop()
+        button.glow:Hide()
+    end
+end
+
+function Trink:UpdateFishingReminder()
+    local holder, button = holders[16], buttons[16]
+    if not holder then return end
+    local show = self.fishingPole ~= nil and TrinkDB.fishingEnabled ~= false
+    if show then
+        button.icon:SetTexture(Public(GetInventoryItemTexture("player", 16)) or self.fishingPole.icon or EMPTY_ICON)
+    else
+        if self.fishingPicker then self.fishingPicker:Hide() end
+        if self.fishingWarning then self.fishingWarning:Hide() end
+        HideOwnedTooltip(button)
+    end
+    if holder:IsShown() ~= show then
+        holder:SetShown(show)
+        -- Only the unprotected reminder may change visibility during lockdown.
+        if InCombatLockdown() then reanchorAfterCombat = true
+        else self:ApplyBarSettings(activeSettings or StoredSettings()) end
+    end
+    self:UpdateFishingFlash()
+end
+
+local function CreateFishingButton(holder)
+    local button = CreateFrame("Button", "TrinkFishingButton", holder)
+    button:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -DRAG_STRIP)
+    button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    button.border = button:CreateTexture(nil, "BACKGROUND")
+    button.border:SetAllPoints(button)
+    button.border:SetColorTexture(.48, .38, .13, 1)
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetTexCoord(.055, .945, .055, .945)
+    button.icon:SetVertexColor(.76, .76, .76)
+    button.glow = button:CreateTexture(nil, "BORDER")
+    button.glow:SetAllPoints(button)
+    button.glow:SetColorTexture(1, .04, .02, 1)
+    button.glow:Hide()
+    button.pulse = button.glow:CreateAnimationGroup()
+    local fade = button.pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(.18)
+    fade:SetToAlpha(1)
+    fade:SetDuration(.48)
+    fade:SetSmoothing("IN_OUT")
+    button.pulse:SetLooping("BOUNCE")
+    button:SetScript("OnEnter", function(self) Trink:ShowFishingTooltip(self, DragModifierLabel()) end)
+    button:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+    button:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
+    button:RegisterForDrag("LeftButton")
+    button:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() or not DragModifierHeld() then return end
+        self.dragging = true
+        holder:GetScript("OnDragStart")(holder)
+    end)
+    button:SetScript("OnDragStop", function(self)
+        if not self.dragging then return end
+        self.dragging = nil
+        holder:GetScript("OnDragStop")(holder)
+    end)
+    button:SetScript("OnClick", function(self, mouse)
+        if self.dragging or DragModifierHeld() then return end
+        HideOwnedTooltip(self)
+        if mouse == "RightButton" then
+            Trink:ToggleFishingPicker(self)
+        elseif mouse == "LeftButton" then
+            Trink:RestoreFishingWeapons(Trink:FishingLoadout())
+        end
+    end)
+    holder:Hide()
+    Trink.fishingButton = button
+    return button
+end
+
+local function CreateHolder(index, slot)
+    local holder = CreateFrame("Frame", slot == 16 and "TrinkFishingHolder" or "TrinkSlot" .. index .. "Holder", UIParent)
+    holder:SetSize(DEFAULT_SIZE, DEFAULT_SIZE + DRAG_STRIP)
+    holder:SetPoint("TOPLEFT", bar, "TOPLEFT", 4 + (index - 1) * 44, -10)
+    holder:SetFrameStrata("MEDIUM")
+    holder:SetFrameLevel(bar:GetFrameLevel() + 2)
+    holder:SetMovable(true)
+    holder:SetClampedToScreen(true)
+    holder:RegisterForDrag("LeftButton")
+    holder:EnableMouse(true)
+    holder:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() then return end
+        if slot == 16 then
+            self.dragging = true
+            self:SetClampedToScreen(true)
+            self:StartMoving()
+        elseif activeLayout == "separate" then self:StartMoving()
+        else bar:StartMoving() end
+    end)
+    holder:SetScript("OnDragStop", function(self)
+        if slot == 16 and not self.dragging then return end
+        self.dragging = nil
+        if slot == 16 or activeLayout == "separate" then
+            self:StopMovingOrSizing()
+            SaveLayoutPosition("barButtonPositions", slot, self)
+        else
+            bar:StopMovingOrSizing()
+            SavePosition()
+        end
+    end)
+    holder:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(slot == 16 and "Fishing pole" or "Trink slot " .. index)
+        GameTooltip:AddLine("Hold " .. DragModifierLabel() .. " and drag this icon to move " ..
+            ((slot == 16 or activeLayout == "separate") and "this button." or "the bar."), .8, .8, .8, true)
+        GameTooltip:Show()
+    end)
+    holder:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
+    holder:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
+    holders[slot] = holder
+    return holder
+end
+
 local function CreateBar()
     if bar then return end
     bar = CreateFrame("Frame", "TrinkButtonBar", UIParent, "BackdropTemplate")
@@ -533,6 +717,10 @@ local function CreateBar()
     bar:SetBackdropColor(.055, .055, .055, .94)
     bar:SetBackdropBorderColor(.57, .44, .1, 1)
     local settings = StoredSettings()
+    if not settings.fishingPlacement and type(settings.barButtonPositions) == "table"
+        and settings.barButtonPositions[16] then
+        settings.fishingPlacement = "custom"
+    end
     RestoreBarPosition()
 
     local title = bar:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -558,38 +746,7 @@ local function CreateBar()
     bar:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
 
     for index, slot in ipairs(SLOTS) do
-        local holder = CreateFrame("Frame", "TrinkSlot" .. index .. "Holder", UIParent)
-        holder:SetSize(DEFAULT_SIZE, DEFAULT_SIZE + DRAG_STRIP)
-        holder:SetPoint("TOPLEFT", bar, "TOPLEFT", 4 + (index - 1) * 44, -10)
-        holder:SetFrameStrata("MEDIUM")
-        holder:SetFrameLevel(bar:GetFrameLevel() + 2)
-        holder:SetMovable(true)
-        holder:SetClampedToScreen(true)
-        holder:RegisterForDrag("LeftButton")
-        holder:EnableMouse(true)
-        holder:SetScript("OnDragStart", function(self)
-            if InCombatLockdown() then return end
-            if activeLayout == "separate" then self:StartMoving()
-            else bar:StartMoving() end
-        end)
-        holder:SetScript("OnDragStop", function(self)
-            if activeLayout == "separate" then
-                self:StopMovingOrSizing()
-                SaveLayoutPosition("barButtonPositions", slot, self)
-            else
-                bar:StopMovingOrSizing()
-                SavePosition()
-            end
-        end)
-        holder:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Trink slot " .. index)
-            GameTooltip:AddLine("Hold " .. DragModifierLabel() .. " and drag this icon to move " ..
-                (activeLayout == "separate" and "this button." or "the bar."), .8, .8, .8, true)
-            GameTooltip:Show()
-        end)
-        holder:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
-        holder:SetScript("OnHide", function(self) HideOwnedTooltip(self) end)
+        local holder = CreateHolder(index, slot)
         local button = CreateFrame("Button", "TrinkSlot" .. index .. "Button", holder,
             "SecureActionButtonTemplate")
         button:SetSize(DEFAULT_SIZE, DEFAULT_SIZE)
@@ -649,6 +806,13 @@ local function CreateBar()
         button.speedBadge = speedBadge
         button.speedFade = speedFade
         button.slot = slot
+        -- Leave the secure left-click action and its keybinding untouched.
+        button:HookScript("PreClick", function(self, mouse)
+            if mouse == "LeftButton" then Trink:OnUsePressed(self.slot) end
+        end)
+        button:HookScript("PostClick", function(self, mouse)
+            if mouse == "RightButton" then Trink:OpenOnUseMenu(self) end
+        end)
 
         button:SetScript("OnEnter", function(self)
             ShowButtonTooltip(self, index)
@@ -765,13 +929,14 @@ local function CreateBar()
         end
 
         buttons[slot] = button
-        holders[slot] = holder
     end
 
+    buttons[16] = CreateFishingButton(CreateHolder(3, 16))
     Trink.bar = bar
     Trink.barButtons = buttons
     Trink.barHolders = holders
     Trink:ApplyBarSettings(settings)
+    Trink:UpdateFishingReminder()
     UpdateIcons()
     UpdateCooldowns()
     Trink:UpdateBarBindings()
@@ -798,6 +963,10 @@ events:SetScript("OnEvent", function(_, event, ...)
         UpdateIcons()
     end
     if event == "UPDATE_BINDINGS" then Trink:UpdateBarBindings() end
+    if event == "BAG_UPDATE_COOLDOWN" or event == "SPELL_UPDATE_COOLDOWN"
+        or event == "ACTIONBAR_UPDATE_COOLDOWN" or event == "PLAYER_REGEN_ENABLED" then
+        Trink:CheckOnUseCooldowns()
+    end
     if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
         if InCombatLockdown() then reanchorAfterCombat = true
         else Trink:ApplyBarSettings(activeSettings or StoredSettings()) end

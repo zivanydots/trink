@@ -7,6 +7,8 @@ local TYPE_CHOICES = {
     { value = "argentdawn", label = "Argent Dawn" },
     { value = "places", label = "Specific places" },
     { value = "water", label = "Water" },
+    { value = "cleanse", label = "Cleanse" },
+    { value = "movement", label = "Movement" },
     { value = "mounted", label = "Mounted" },
     { value = "off", label = "No rule" },
 }
@@ -817,8 +819,8 @@ local function RuleType(entry)
     if BIOME_LABELS[entry.environment] then return "biome" end
     if entry.environment == "instance" or entry.environment == "zone"
         or entry.environment == "argentdawn" or entry.environment == "places"
-        or entry.environment == "water"
-        or entry.environment == "mounted" then return entry.environment end
+        or entry.environment == "water" or entry.environment == "cleanse"
+        or entry.environment == "movement" or entry.environment == "mounted" then return entry.environment end
     return "off"
 end
 
@@ -935,6 +937,11 @@ local function InstanceCategory(entry)
     return "Dungeons / raids / BGs"
 end
 
+local function MovementSummary(entry)
+    return (Trink.MOVEMENT_TRINKETS[entry.id] or "Movement")
+        .. " (" .. Trink:MovementDelay(Trink.db.movementDelay) .. "s)"
+end
+
 local function ConditionSummary(entry)
     local kind = RuleType(entry)
     local parts = {}
@@ -943,6 +950,8 @@ local function ConditionSummary(entry)
     elseif kind == "instance" then parts[1] = InstanceCategory(entry)
     elseif kind == "zone" then parts[1] = "Zones"
     elseif kind == "water" then parts[1] = "Swimming and submerged"
+    elseif kind == "cleanse" then parts[1] = "Removable debuff"
+    elseif kind == "movement" then parts[1] = MovementSummary(entry)
     elseif kind == "mounted" then parts[1] = "Mounted" end
     local found, excluded = {}, false
     if kind ~= "off" then
@@ -974,7 +983,8 @@ local function ShowConditionTooltip(owner, entry)
     if not entry then return end
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     local kind = RuleType(entry)
-    GameTooltip:SetText(kind == "water" and "Water" or ConditionSummary(entry))
+    GameTooltip:SetText(kind == "water" and "Water" or kind == "cleanse" and "Cleanse"
+        or kind == "movement" and "Movement" or ConditionSummary(entry))
     if kind == "argentdawn" then
         for _, name in ipairs({ "Western Plaguelands", "Eastern Plaguelands",
             "Scholomance", "Stratholme" }) do GameTooltip:AddLine(name, .8, .8, .8) end
@@ -982,6 +992,28 @@ local function ShowConditionTooltip(owner, entry)
     elseif kind == "instance" then GameTooltip:AddLine(entry.instanceName or "Select a place", .8, .8, .8)
     elseif kind == "zone" then GameTooltip:AddLine(entry.zoneName or "Select a place", .8, .8, .8)
     elseif kind == "water" then GameTooltip:AddLine("Swimming and submerged", .8, .8, .8)
+    elseif kind == "movement" then
+        GameTooltip:AddLine(MovementSummary(entry), 1, 1, 1)
+        GameTooltip:AddLine("Out of combat and unmounted. Stops after 1.5s at rest.", .8, .8, .8)
+        if entry.id == 2820 then
+            GameTooltip:AddLine("Running only. Click to use after the equip cooldown.", .8, .8, .8)
+            GameTooltip:AddLine("Trink swaps back after the boost ends.", .8, .8, .8)
+        end
+        GameTooltip:AddLine("Change the delay in Settings > Button Bar.", .8, .8, .8)
+    elseif kind == "cleanse" then
+        if entry.id == 19141 then
+            GameTooltip:AddLine("Bleed anywhere", .8, .8, .8)
+            GameTooltip:AddLine("Poison and Disease while swimming or submerged", .8, .8, .8)
+        else
+            local info = CleanseInfo(entry.id)
+            GameTooltip:AddLine(info and info.label or "Removable debuff", .8, .8, .8)
+        end
+        GameTooltip:AddLine("Equips out of combat for lasting debuffs.", 1, 1, 1)
+        GameTooltip:AddLine("Checks the " .. Trink.CLEANSE_EQUIP_DELAY .. "-second equip delay and cooldown.", .8, .8, .8)
+        GameTooltip:AddLine("Click to use. Trink swaps back when clear.", .8, .8, .8)
+        if #(entry.extraPlaces or {}) > 0 then
+            GameTooltip:AddLine("Location limits", 1, .82, 0)
+        end
     elseif kind == "mounted" then GameTooltip:AddLine("While mounted", .8, .8, .8) end
     if kind ~= "off" then
         for _, choice in ipairs(EXTRA_CHOICES) do
@@ -1042,8 +1074,11 @@ local function OpenRuleEditor(row)
             if not current or InCombatLockdown() then return end
             local choices = {}
             for _, choice in ipairs(TYPE_CHOICES) do
-                if choice.value ~= "mounted" or RIDING_TRINKETS[current.id]
-                    or current.environment == "mounted" then
+                if (choice.value ~= "mounted" or RIDING_TRINKETS[current.id]
+                    or current.environment == "mounted")
+                    and (choice.value ~= "movement" or Trink.MOVEMENT_TRINKETS[current.id])
+                    and (choice.value ~= "cleanse" or current.environment == "cleanse"
+                        or Trink:CleanseTypes(current.id)) then
                     choices[#choices + 1] = choice
                 end
             end
@@ -1404,12 +1439,16 @@ local function OpenRuleEditor(row)
                     or kind == "biome" and "Biome"
                     or kind == "instance" and InstanceCategory(current)
                     or kind == "zone" and "Zone"
+                    or kind == "cleanse" and "Cleanse"
+                    or kind == "movement" and "Movement"
                     or kind == "water" and "Water" or "Mounted"
                 if category == "Dungeons / raids / BGs" then category = "Instance" end
                 local value = kind == "argentdawn" and "Argent Dawn areas"
                     or kind == "biome" and BIOME_LABELS[current.environment]
                     or kind == "instance" and current.instanceName
                     or kind == "zone" and current.zoneName
+                    or kind == "cleanse" and "Removable debuff"
+                    or kind == "movement" and MovementSummary(current)
                     or kind == "water" and "Swimming and submerged" or "While mounted"
                 configured[#configured + 1] = { category = category,
                     value = value and value ~= "" and value or "Select a place",
@@ -1447,7 +1486,8 @@ local function OpenRuleEditor(row)
                     row:SetScript("OnEnter", function(self)
                         if not self.entry then return end
                         local active = Trink.db.items[editor.index]
-                        if self.entry.base and active and RuleType(active) == "argentdawn" then
+                        if self.entry.base and active and (RuleType(active) == "argentdawn"
+                            or RuleType(active) == "cleanse" or RuleType(active) == "movement") then
                             ShowConditionTooltip(self, active)
                             return
                         end
@@ -1498,6 +1538,8 @@ local function OpenRuleEditor(row)
             self.kind:SetText(kind == "biome" and "Biome" or kind == "instance" and "Dungeon/raid/BG"
                 or kind == "zone" and "Zone" or kind == "argentdawn" and "Argent Dawn"
                 or kind == "places" and "Specific places"
+                or kind == "cleanse" and "Cleanse"
+                or kind == "movement" and "Movement"
                 or kind == "water" and "Water" or kind == "mounted" and "Mounted" or "No rule")
             self.biome:SetShown(kind == "biome")
             if kind == "biome" then self.biome:SetText(BIOME_LABELS[current.environment]) end
@@ -1530,7 +1572,8 @@ local function OpenRuleEditor(row)
                 tab:SetEnabled(canAdd and not selected)
                 tab.label:SetTextColor(1, selected and .82 or 1, selected and 0 or 1)
             end
-            self.extraHeading:SetText(kind == "places" and "Use in" or "Also use in")
+            self.extraHeading:SetText(kind == "places" and "Use in"
+                or (kind == "cleanse" or kind == "movement") and "Limit to" or "Also use in")
             local legacyMount = current.mountedOnly and not RIDING_TRINKETS[current.id]
                 and kind ~= "mounted" and kind ~= "off"
             self.removeMount:SetShown(legacyMount)
@@ -2291,6 +2334,8 @@ function Trink:RefreshPanel()
             or kind == "zone" and "Zone"
             or kind == "argentdawn" and "Argent Dawn"
             or kind == "places" and "Places"
+            or kind == "cleanse" and "Cleanse"
+            or kind == "movement" and "Movement"
             or kind == "water" and "Water" or kind == "mounted" and "Mounted" or "Choose type")
         row.slot:SetText(entry.slotMode == "auto" and "Auto" or "Slot " .. (entry.slot - 12))
         row.condition:SetText(entry.recoverOnBankOpen and self:ItemLocation(entry.id) == "In bank"
@@ -2351,7 +2396,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.48"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.49"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)

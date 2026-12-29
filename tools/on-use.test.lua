@@ -1,0 +1,222 @@
+-- Exercise the real secure button hooks, menu callbacks, event handlers and planner.
+advance(5)
+local first, second = Trink.barButtons[13], Trink.barButtons[14]
+local barEvents
+for _, widget in ipairs(widgets) do
+    if widget.events and widget.events.MODIFIER_STATE_CHANGED and widget.events.DISPLAY_SIZE_CHANGED then
+        barEvents = widget
+    end
+end
+assert(barEvents and frame.events.UNIT_SPELLCAST_SUCCEEDED)
+local oldMenu, oldBags, oldTooltip = MenuUtil, C_Container, C_TooltipInfo
+local oldItem, oldCursor, oldSpell = C_Item.GetItemInfoInstant, GetCursorInfo, C_Item.GetItemSpell
+local oldEquip = C_Item.EquipItemByName
+local menu, scans, locked, cursor
+local one, two, passive, weapon, unknown = 6201, 6202, 6203, 6204, 6205
+local function setup()
+    advance(4)
+    water, submerged, mounted, combat, taxi, deadOrGhost = false, false, false, false, false, false
+    zone, subzone, instanceName, instanceType, instanceID = "Tanaris", "", "", "none", nil
+    TrinkDB = { enabled = true, items = {}, defaults = { [13] = 200, [14] = 100 },
+        showSwapReports = false }
+    cooldowns = { [13] = { 0, 0, 1 }, [14] = { 0, 0, 1 } }
+    inventory, inventoryLinks = { [13] = 200, [14] = 100 }, {}
+    bag = { two, passive, weapon, one, unknown }
+    menu, scans, locked, cursor = nil, 0, nil, nil
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(2)
+end
+function GetCursorInfo() return cursor end
+C_Container = {
+    GetContainerNumSlots = function(b) return b == 0 and #bag or 0 end,
+    GetContainerItemID = function(_, i) return bag[i] end,
+    GetContainerItemInfo = function(_, i) return { isLocked = locked == bag[i] } end,
+}
+C_Item.GetItemInfoInstant = function(id)
+    return id, nil, nil, id == weapon and "INVTYPE_WEAPON" or "INVTYPE_TRINKET"
+end
+C_Item.GetItemSpell = function(id)
+    scans = scans + 1
+    if id == one or id == two or id == weapon then return "Spell "..id, id + 100 end
+end
+C_TooltipInfo = { GetItemByID = function(id)
+    return { lines = { { leftText = "Item" }, { leftText = id == unknown and "Use: A test" or "Equip: A test" } } }
+end }
+MenuUtil = { CreateContextMenu = function(owner, build)
+    menu = { owner = owner, buttons = {}, titles = {} }
+    function menu:CreateTitle(label) table.insert(self.titles, label) end
+    function menu:CreateButton(label, pick)
+        local option = { label = label, pick = pick, enabled = true }
+        function option:SetTooltip(fn) self.tooltip = fn end
+        function option:SetEnabled(value) self.enabled = value end
+        self.buttons[#self.buttons+1] = option
+        return option
+    end
+    build(owner, menu)
+end }
+local function open(button)
+    menu = nil
+    button.scripts.PostClick(button, "RightButton", true)
+    return menu
+end
+local function option(button, id)
+    local label = id and "item "..id or "Return to normal"
+    for _, entry in ipairs(open(button).buttons) do
+        if entry.label:find(label, 1, true) then return entry end
+    end
+    error("Missing option "..label)
+end
+local function choose(button, id)
+    option(button, id).pick()
+    assert(Trink.pending and Trink.pending.slot == button.slot and inventory[button.slot] == id)
+    frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", button.slot)
+    advance(1)
+    assert(Trink:OnUsePick(button.slot) and not Trink.pending)
+end
+local function cast(id, unit)
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", unit or "player", "cast", id+100)
+    advance(1.5)
+end
+local function cooldown()
+    barEvents.script(barEvents, "BAG_UPDATE_COOLDOWN")
+    advance(1)
+end
+
+setup()
+first.scripts.PostClick(first, "LeftButton", true)
+assert(not menu and scans == 0, "left-click should not scan or open the picker")
+local oldCooldown = C_Item.GetItemCooldown
+C_Item.GetItemCooldown = function(id)
+    if id == two then return GetTime(), 75, true end
+    return 0, 0, true
+end
+local m = open(first)
+C_Item.GetItemCooldown = oldCooldown
+assert(m.owner == first and #m.buttons == 3 and m.titles[1]:find("Slot 1"))
+assert(m.buttons[2].label:find("1:15", 1, true), "remaining cooldown at menu open")
+assert(m.buttons[1].label:find("item 6201") and m.buttons[2].label:find("item 6202")
+    and m.buttons[3].label:find("item 6205"), "only on-use trinkets in name order")
+m.buttons[1].tooltip(GameTooltip)
+assert(GameTooltip.link == "item:"..one)
+local stale = m.buttons[1]
+bag[4], bag[2] = bag[2], bag[4]
+stale.pick()
+assert(not Trink.pending and inventory[13] == 200, "a moved bag slot must not equip the wrong item")
+locked = one
+assert(not option(first, one).enabled)
+locked = nil
+local target = option(first, one)
+combat = true
+target.pick()
+assert(not open(first) and not Trink.pending)
+combat = false
+local function blocked()
+    target.pick()
+    assert(not Trink.pending and inventory[13] == 200 and not Trink:OnUsePick(13))
+end
+deadOrGhost = true; blocked(); deadOrGhost = false
+Trink.looting = true; blocked(); Trink.looting = nil
+Trink.bankTransfer = {}; blocked(); Trink.bankTransfer = nil
+Trink.ridingGearPending = {}; blocked(); Trink.ridingGearPending = nil
+Trink.weaponPending = {}; blocked(); Trink.weaponPending = nil
+taxi = true; blocked(); taxi = false
+cursor = "item"; blocked(); cursor = nil
+UnitChannelInfo = function() return "Channel" end; blocked(); UnitChannelInfo = function() end
+C_Item.EquipItemByName = function() end
+target.pick()
+advance(2)
+assert(not Trink:OnUsePick(13) and inventory[13] == 200, "failed equip must not pin the slot")
+C_Item.EquipItemByName = oldEquip
+choose(first, one)
+first.scripts.OnEnter(first)
+assert(GameTooltip.lines:find("Equipped until used"))
+first.scripts.OnLeave(first)
+cooldowns[13] = { GetTime(), 30, 1 }
+cooldown()
+first.scripts.PreClick(first, "LeftButton")
+cooldown()
+cast(one, "target")
+cast(two)
+assert(Trink:OnUsePick(13), "equip cooldown, failed click and unrelated casts must not release")
+local before = scans
+advance(35)
+cooldowns[13] = { 0, 0, 1 }
+first.scripts.PreClick(first, "LeftButton")
+cooldown()
+assert(Trink:OnUsePick(13) and scans == before, "no use on a bare click and no background bag scans")
+frame.script(frame, "ADDON_LOADED", "Trink")
+advance(2)
+assert(inventory[13] == one and Trink:OnUsePick(13), "hold survives reload")
+
+-- The other slot remains under automatic control when the preferred PvP gear changes.
+Trink.db.items = {
+    { id = 500, enabled = true, slot = 13, slotMode = "fixed", environment = "instance",
+        instanceName = "Warsong Gulch" },
+    { id = 501, enabled = true, slot = 14, slotMode = "fixed", environment = "instance",
+        instanceName = "Warsong Gulch" },
+}
+bag[#bag+1], bag[#bag+2] = 500, 501
+instanceType, instanceName = "pvp", "Warsong Gulch"
+frame.script(frame, "ZONE_CHANGED_NEW_AREA")
+advance(3)
+assert(inventory[13] == one and inventory[14] == 501, "temporary selection wins only its own BG slot")
+choose(second, two)
+combat = true
+frame.script(frame, "PLAYER_REGEN_DISABLED")
+cast(one)
+assert(not Trink:OnUsePick(13) and inventory[13] == one and Trink:OnUsePick(14))
+combat = false
+frame.script(frame, "PLAYER_REGEN_ENABLED")
+advance(3)
+assert(inventory[13] == 500 and inventory[14] == two, "restore current BG rule after combat")
+frame.script(frame, "LOOT_READY")
+cast(two)
+assert(inventory[14] == two)
+frame.script(frame, "LOOT_CLOSED")
+advance(2)
+assert(inventory[14] == 501 and #TrinkDB.items == 2 and TrinkDB.defaults[13] == 200)
+
+setup()
+choose(first, one)
+cast(one)
+assert(inventory[13] == 200 and not Trink:OnUsePick(13), "restore the default after use outside combat")
+choose(second, one)
+SlashCmdList.TRINK("forget")
+advance(2)
+assert(inventory[14] == one and not Trink:OnUsePick(14), "forget releases the slot without a swap")
+
+setup()
+Trink.db.defaults = {}
+choose(second, one)
+choose(second, two)
+option(second, nil).pick()
+advance(3)
+assert(inventory[14] == 100 and not Trink:OnUsePick(14), "cancel restores original displaced item")
+choose(first, unknown)
+first.scripts.PreClick(first, "LeftButton")
+second.scripts.PreClick(second, "LeftButton")
+cooldowns[13] = { GetTime(), 20, 1 }
+cooldown()
+assert(Trink:OnUsePick(13), "the other slot's shared cooldown must not release a failed click")
+advance(21)
+cooldowns[13] = { 0, 0, 1 }
+first.scripts.PreClick(first, "LeftButton")
+cooldowns[13] = { GetTime(), 1.5, 1 }
+cooldown()
+assert(Trink:OnUsePick(13), "global cooldown is not a use")
+advance(2)
+cooldowns[13] = { 0, 0, 1 }
+first.scripts.PreClick(first, "LeftButton")
+cooldowns[13] = { GetTime(), 120, 1 }
+cooldown()
+assert(not Trink:OnUsePick(13) and inventory[13] == 200, "confirmed click cooldown fallback")
+choose(second, one)
+inventory[14] = 700
+frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", 14)
+advance(2)
+assert(not Trink:OnUsePick(14) and inventory[14] == 700, "respect outside gear changes")
+bag = { passive, weapon }
+assert(#open(first).buttons == 0 and menu.titles[2]:find("No on%-use trinkets"))
+
+MenuUtil, C_Container, C_TooltipInfo = oldMenu, oldBags, oldTooltip
+C_Item.GetItemInfoInstant, GetCursorInfo, C_Item.GetItemSpell = oldItem, oldCursor, oldSpell

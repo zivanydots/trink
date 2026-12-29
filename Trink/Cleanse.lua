@@ -1,5 +1,6 @@
 -- Optional, read-only item metadata shared with Buff Rag. This file never uses
 -- an item; a consumer must still prepare its own secure action before combat.
+local _, Trink = ...
 TrinkCleanse = TrinkCleanse or {}
 
 local inferred = {}
@@ -173,4 +174,158 @@ function TrinkCleanse.Get(itemID)
         if supported then cleanse[category] = true end
     end
     return { cleanse = cleanse, control = metadata.control, label = metadata.label }
+end
+
+-- The rule uses the same capabilities as the optional Buff Rag integration.
+-- Control breaks have no typed dispel to match.
+function Trink:CleanseTypes(id)
+    local info = TrinkCleanse.Get(id)
+    if info and info.cleanse and next(info.cleanse) then return info.cleanse end
+end
+
+local EQUIP_DELAY = 30
+Trink.CLEANSE_EQUIP_DELAY = EQUIP_DELAY
+local DISPELS = { [1] = "Magic", [2] = "Curse", [3] = "Disease", [4] = "Poison" }
+
+local function Bleeding(aura, index)
+    -- Some Forever bleeds have no dispel type. Only accept explicit wording
+    -- on the active debuff, never infer bleeding from physical damage alone.
+    if not C_TooltipInfo then return false end
+    local data
+    if C_TooltipInfo.GetUnitDebuffByAuraInstanceID and Public(aura.auraInstanceID)
+        and aura.auraInstanceID then
+        local ok, result = pcall(C_TooltipInfo.GetUnitDebuffByAuraInstanceID, "player", aura.auraInstanceID)
+        if ok and Public(result) then data = result end
+    end
+    if not data and index and C_TooltipInfo.GetUnitDebuff then
+        data = C_TooltipInfo.GetUnitDebuff("player", index)
+    end
+    if not Public(data) or not data or not Public(data.lines) then return false end
+    for _, line in ipairs(data.lines or {}) do
+        local text = line.leftText
+        if Public(text) and type(text) == "string" then
+            text = text:lower()
+            if text == "bleeding" or text == "bleeding." or text:match("^bleeding for ")
+                or text:match("^bleeding,? taking ") or text:match("^bleeds? for ")
+                or text:find("bleed damage every", 1, true) or text:find("bleed damage over", 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function Collect(snapshot, aura, index)
+    if not Public(aura) or type(aura) ~= "table" then return end
+    local expires = aura.expirationTime
+    if not Public(expires) then return end
+    if expires == 0 or (expires == nil and Public(aura.duration) and aura.duration == 0) then
+        expires = math.huge
+    end
+    if type(expires) ~= "number" or expires <= snapshot.now then return end
+    local kind = aura.dispelName
+    if not Public(kind) then return end
+    if not kind or kind == "" or kind == "None" then kind = aura.dispelType end
+    if not Public(kind) then return end
+    if not kind or kind == "" or kind == "None" or kind == 0 then
+        snapshot.untyped = snapshot.untyped or {}
+        table.insert(snapshot.untyped, { aura = aura, index = index, expires = expires })
+        return
+    elseif type(kind) == "number" then
+        local enum = Enum and Enum.DispelType
+        kind = enum and enum.Bleed == kind and "Bleed" or DISPELS[kind]
+    elseif kind == "Bleeding" then
+        kind = "Bleed"
+    end
+    if kind then snapshot.effects[kind] = math.max(snapshot.effects[kind] or 0, expires) end
+end
+
+local function Debuffs()
+    local snapshot = { now = GetTime(), effects = {} }
+    if not C_UnitAuras or InCombatLockdown() then return snapshot end
+    local byIndex = C_UnitAuras.GetAuraDataByIndex
+    if byIndex then
+        for index = 1, 255 do
+            local ok, aura = pcall(byIndex, "player", index, "HARMFUL")
+            if not ok or (Public(aura) and aura == nil) then break end
+            pcall(Collect, snapshot, aura, index)
+        end
+    elseif C_UnitAuras.GetUnitAuras then
+        local ok, list = pcall(C_UnitAuras.GetUnitAuras, "player", "HARMFUL")
+        if ok and Public(list) and type(list) == "table" then
+            for _, aura in ipairs(list) do pcall(Collect, snapshot, aura) end
+        end
+    end
+    return snapshot
+end
+
+-- Read untyped tooltips only when a potential bleed would affect this swap.
+local function CheckBleeds(snapshot, ready)
+    if not snapshot.untyped or (snapshot.effects.Bleed or 0) > ready then return end
+    for _, entry in ipairs(snapshot.untyped) do
+        if not entry.checked and entry.expires > ready then
+            entry.checked = true
+            local ok, bleed = pcall(Bleeding, entry.aura, entry.index)
+            if ok and bleed then
+                snapshot.effects.Bleed = entry.expires
+                return
+            end
+        end
+    end
+end
+
+local function ReadyAt(id, now)
+    local slot = GetInventoryItemID("player", 13) == id and 13
+        or GetInventoryItemID("player", 14) == id and 14
+    local ready = now + (slot and 0 or EQUIP_DELAY)
+    local start, duration, enabled
+    if slot and GetInventoryItemCooldown then
+        start, duration, enabled = GetInventoryItemCooldown("player", slot)
+    elseif C_Item and C_Item.GetItemCooldown then
+        start, duration, enabled = C_Item.GetItemCooldown(id)
+    else
+        return ready
+    end
+    if not Public(start) or not Public(duration) or not Public(enabled)
+        or type(start) ~= "number" or type(duration) ~= "number"
+        or enabled == false or enabled == 0 then return nil end
+    return math.max(ready, start + duration)
+end
+
+-- Build one snapshot per live plan, only if a carried Cleanse rule can win.
+-- Two trinkets that cover the same poison shouldn't displace both DPS slots.
+function Trink:SelectCleanse(id, state)
+    local types = self:CleanseTypes(id)
+    if not types then return false end
+    state.debuffs = state.debuffs or Debuffs()
+    local debuffs = state.debuffs
+    if not next(debuffs.effects) and not (types.Bleed and debuffs.untyped) then return false end
+    local ready = ReadyAt(id, debuffs.now)
+    if not ready then return false end
+    local matching = false
+    for kind in pairs(types) do
+        if not state[kind] and (debuffs.effects[kind] or 0) > ready then matching = true; break end
+    end
+    if not matching and types.Bleed and not state.Bleed then
+        CheckBleeds(debuffs, ready)
+        matching = (debuffs.effects.Bleed or 0) > ready
+    end
+    if not matching then return false end
+    if ready > debuffs.now + EQUIP_DELAY then
+        -- Wait in the bags until the equip delay can overlap the remaining cooldown.
+        local due = ready - EQUIP_DELAY
+        if not self.cleanseDue or due < self.cleanseDue then
+            self.cleanseDue = due
+            C_Timer.After(due - debuffs.now + .05, function()
+                if self.cleanseDue ~= due then return end
+                self.cleanseDue = nil
+                self:Schedule(0)
+            end)
+        end
+        return false
+    end
+    for kind in pairs(types) do
+        if (debuffs.effects[kind] or 0) > ready then state[kind] = true end
+    end
+    return true
 end

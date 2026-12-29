@@ -1,17 +1,17 @@
-# Trink
+# Trink v0.2.49
 
-A standalone WoW Forever addon for trinket swaps driven by place and water state. Buff Rag is not required.
+Trink is a standalone WoW Forever addon that swaps trinkets based on location, activity and removable debuffs. It works independently of Buff Rag.
 
 ## Set up
 
 Copy the `Trink` folder into `Interface/AddOns` in your WoW Forever installation, then restart the game or reload the UI. Type `/trink` to open its list.
 
 1. Drop your usual trinkets onto either of the two side-by-side default panels. An empty panel has a **Load equipped trinket** button inside it. Once filled, it displays the item's in-game tooltip text and border, including its name, properties, and effects. Scroll inside a panel if the tooltip is long. Left-click a filled panel to open or close the character sheet and bags; right-click it to remove that default. Hover the panel for these controls. Drag a conditional list item onto a default panel to put it there; the former default moves into the Disabled tab without an active rule. Defaults are optional: with no default, Trink remembers the trinket it displaced and restores it later.
-2. Drag a trinket from your bags into **Conditional trinket overrides**. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana, The Desert Rose, Luffa, and Carrot on a Stick receive suggested Forest, Desert (mounted), Water, and Mounted conditions. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Other trinkets start at **Choose type**.
-3. Click a row's **Rule** button to open its rule editor. Choose a biome, an outdoor zone, a dungeon/raid/battleground, Argent Dawn areas, **Specific places**, Water, or No rule. The Argent Dawn category includes Western and Eastern Plaguelands, Scholomance, and Stratholme. Specific places starts empty and lets you choose several exact locations. Mounted is offered for the two supported mount-speed trinkets and retained on previously saved Mounted rows. Newly added Desert Rose rows require mounting automatically; there is no separate Mount column. Existing saved mounted combinations keep working and can be removed in the rule editor.
+2. Drag a trinket from your bags into **Conditional trinket overrides**. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana, The Desert Rose and Carrot on a Stick receive suggested Forest, Desert (mounted) and Mounted conditions. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp and Nifty Stopwatch start with **Movement**. Other trinkets start at **Choose type**.
+3. Click a row's **Rule** button to open its rule editor. Choose a biome, an outdoor zone, a dungeon/raid/battleground, Argent Dawn areas, **Specific places**, Water, Cleanse or Movement for supported trinkets, or No rule. The Argent Dawn category includes Western and Eastern Plaguelands, Scholomance, and Stratholme. Specific places starts empty and lets you choose several exact locations. Mounted is offered for the two supported mount-speed trinkets and retained on previously saved Mounted rows. Newly added Desert Rose rows require mounting automatically; there is no separate Mount column. Existing saved mounted combinations keep working and can be removed in the rule editor.
 4. The rule editor shows the trinket's icon and name, with **Main rule** at the top. Under **Also use in**, choose **Raid**, **Dungeon**, **Battleground**, or **Zone**. Each tab has **Here**, a place field, **Add**, and an **Exclude** checkbox on one line. Type a place to see autocomplete suggestions, click **Here** to fill your current location, or use the field's dropdown to select a listed place. The dropdown becomes **X** when the field has text, so you can clear it. Longer place lists scroll. Only **Add** saves a new condition. Check **Exclude** before Add to make that place an exception; an exception overrides the main rule and any added places. A **Specific places** rule with only exclusions applies everywhere else. The **Configured conditions** table shows each condition and whether it excludes, with an **X** to remove it. It grows with the list and scrolls after five rows. For example, leave Rune of the Dawn on **Argent Dawn**, add **Naxxramas** under Raid, then exclude a place where you do not want it. Hover the short category summary in the main table to see the full list. Feedback appears at the lower left of the rule editor and fades after five seconds; feedback for the main window appears in its lower left.
 
-Exact dungeon, raid and battleground matches take priority, then exact outdoor zones and Argent Dawn areas, mounted and water conditions, and finally biomes. When several conditions on one row match, Trink uses the most specific match. Within a priority, visible row order decides which two different, available trinkets win; drag an icon or name, or use the arrows, to change that order. New rows use **Auto** slots: a winner already equipped keeps its physical slot when possible, and remaining winners fill Slot 1 then Slot 2. Use the Slot button to pin a row to Slot 1 or 2 if its button matters to you. Existing saved rows keep their prior slot pin. Two pinned rows for the same condition are balanced across the slots. Later rows in a condition remain dimmed backups and can win when an earlier item is missing.
+Exact dungeon, raid and battleground matches take priority, then exact outdoor zones and Argent Dawn areas, mounted, water, Movement and Cleanse conditions, and finally biomes. When several conditions on one row match, Trink uses the most specific match. Within a priority, visible row order decides which two different, available trinkets win; drag an icon or name, or use the arrows, to change that order. New rows use **Auto** slots: a winner already equipped keeps its physical slot when possible, and remaining winners fill Slot 1 then Slot 2. Use the Slot button to pin a row to Slot 1 or 2 if its button matters to you. Existing saved rows keep their prior slot pin. Two pinned rows for the same condition are balanced across the slots. Later rows in a condition remain dimmed backups and can win when an earlier item is missing.
 
 Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point in the list; a gold outline marks the default slot under the cursor.
 
@@ -35,13 +35,13 @@ An **RG** badge on Carrot on a Stick and The Desert Rose reports riding gear fou
 
 Use the bottom-right grip to resize the Trink window. Extra width extends trinket names before **Enabled** and the **Location / Activity** summaries before **Slot**; the remaining controls stay aligned at the right. Water rules read **Swimming and submerged** in that column. The Enabled checkbox comes first, followed by any RG and BR badges. Window size and position are saved for the character. The title bar displays the installed addon version. Hover the **Default trinkets** and **Conditional trinket overrides** headings for their help text. The red switch at the right end of the gold line under **Conditional trinket overrides** turns automatic swaps on or off. With swaps off, you can still edit defaults and manage items on the **Disabled** tab. **Where am I?** is at the bottom left. The cog at the lower right of the title banner opens Trink button settings.
 
-The separate Trink bar shows the two trinkets currently equipped in slots 1 and 2. Click an icon to use that slot's trinket, or assign **Use Trink slot 1** and **Use Trink slot 2** in WoW's **Key Bindings → Trink** category or Trink's button settings. The first assigned key appears at the top right of its icon. Each icon shows its own cooldown, including during combat. Hovering an icon opens Trink's concise item tooltip without WoW's equipped-item comparison. When a speed trinket is equipped, the tooltip shows a breakdown of base movement speed, mount and active riding bonuses, other effects, and the full-speed total. The on-button percentage reads the client's current movement speed four times a second; both speed trinkets show the same value when equipped together. Walking shows its measured lower speed. Large changes count up or down over 0.4 seconds. After stopping, 0% remains for five seconds, fades, and reappears on movement. Flight paths, vehicles, the Deeprun Tram, and travel-speed readings above the ground maximum suppress the speed display, including after a manual trinket equip. The equipped item pictures update outside combat; the buttons remain usable and visible when the settings window hides for combat. A temporary hover preview draws above the actual icons without changing the button action. The bar works without Buff Rag.
+The separate Trink bar shows the two trinkets currently equipped in slots 1 and 2. Click an icon to use that slot's trinket, or assign **Use Trink slot 1** and **Use Trink slot 2** in WoW's **Key Bindings → Trink** category or Trink's button settings. The first assigned key appears at the top right of its icon. Each icon shows its own cooldown, including during combat. Hovering an icon opens Trink's concise item tooltip without WoW's equipped-item comparison. When a mount-speed trinket is equipped, the tooltip shows a breakdown of base movement speed, mount and active riding bonuses, other effects, and the full-speed total. The on-button percentage reads the client's current movement speed four times a second. Both mount and Movement trinkets display the measured percentage. Walking shows its measured lower speed. Large changes count up or down over 0.4 seconds. After stopping, 0% remains for five seconds, fades, and reappears on movement. Flight paths, vehicles, the Deeprun Tram, and travel-speed readings above the ground maximum suppress the speed display, including after a manual trinket equip. The equipped item pictures update outside combat; the buttons remain usable and visible when the settings window hides for combat. A temporary hover preview draws above the actual icons without changing the button action. The bar works without Buff Rag.
 
-The cog opens a compact Buff Rag-style settings window with **Button Bar** and **Keybindings** tabs. Arrange the icons horizontally, vertically, or as two independent buttons. Use the size slider to set icons from 24 to 64 pixels. **Show Trink frame around icons** controls the shared backdrop; each icon keeps its own border. **Show speed % on mounted trinket buttons** is on by default and can hide those percentages without removing the tooltip breakdown. In Separate mode each icon has its own position. Outside combat, hold **Ctrl** and drag a trinket icon to move the grouped bar or that individual icon in Separate mode. Choose **Shift**, **Ctrl**, or **Alt** as the drag modifier in Button Bar settings. The narrow space above an icon also remains draggable. Layout changes preview immediately; key choices are staged. **Save** keeps both, while **Cancel** or closing the window discards the unsaved changes. Trink also has a page in **Options → AddOns → Trink**, with a Keybindings subpage and an **Open Options** button.
+The cog opens a compact Buff Rag-style settings window with **Button Bar**, **Keybindings** and **Fishing** tabs. Arrange the icons horizontally, vertically, or as independent buttons. Use the size slider to set icons from 24 to 64 pixels. **Show Trink frame around icons** controls the shared backdrop; each icon keeps its own border. **Show speed % on mount and movement trinkets** is on by default and can hide those percentages without removing the tooltip breakdown. In Separate mode each icon has its own position. Outside combat, hold **Ctrl** and drag a trinket icon to move the grouped bar or that individual icon in Separate mode. Choose **Shift**, **Ctrl**, or **Alt** as the drag modifier in Button Bar settings. The narrow space above an icon also remains draggable. Layout changes preview immediately; key choices are staged. **Save** keeps both, while **Cancel** or closing the window discards the unsaved changes. Trink also has a page in **Options → AddOns → Trink**, with a Keybindings subpage and an **Open Options** button.
 
 The gold **TR** minimap icon matches Buff Rag's monogram style. Left-click it to open Trink's main options, middle-click to hide the minimap icon, or right-click to turn conditional trinket swapping off. The **Show minimap icon** checkbox in Trink's Button Bar settings can restore an icon hidden by middle-click.
 
-On the Button Bar page, the **Layout** dropdown sits beside the icon-size slider. Speed, minimap, badge, and chat-report checkboxes form a two-column grid below the drag modifier.
+On the Button Bar page, the **Layout** dropdown sits beside the icon-size slider. Speed, minimap, badge, and chat-report checkboxes form a two-column grid below the drag modifier and Movement delay slider.
 
 Changes made in the window take effect while you edit. Click **Save** at the bottom right to keep them; the button is disabled when there is nothing new to save. Closing with unsaved changes offers Save, Don't save, or Cancel. Closing without saving discards rule, default, and Auto changes while keeping the window's size and position. The window hides when combat starts and reopens afterward with your unsaved changes intact.
 
@@ -49,9 +49,54 @@ Trink starts with automatic swapping on, but an empty rule list. It checks the e
 
 Trink leaves trinkets and riding gear in place while you are dead or a ghost, then checks the loadout again after resurrection.
 
-Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Show equipment swap updates in chat** in Button Bar settings to hide these reports.
+If gathering or using a quest object dismounts you, Trink waits until you finish looting before restoring your trinkets and riding gear. You can leave the loot window open as long as you need.
 
-Commands:
+## Equip until used
+
+Outside combat, **right-click either Trink bar button** and choose an on-use trinket from your bags. The menu shows any remaining cooldown when you open it. Each slot can hold a separate choice through zone changes, battlegrounds and reloads.
+
+**Left-click or use your usual keybinding** to activate the trinket when ready. After a confirmed use, Trink restores the current rule or default as soon as combat, casting and looting allow. If neither applies, it can restore the item you replaced. Your saved rules stay the same.
+
+To cancel early, right-click the slot and choose **Return to normal**. Manually replacing the item also clears your choice.
+
+## Movement
+
+Drag **Hyjal Postal Clasp** or **Nifty Stopwatch** into the rule list. Both start with **Movement**. For an existing row, select **Movement** under **Main rule** and save. Optional places under **Limit to** restrict where the rule applies. Exact battleground loadouts keep priority.
+
+- The Clasp equips after **5 seconds** of continuous running or swimming. Change the delay for both trinkets in **Settings > Button Bar > Movement delay** (1–30 seconds per character).
+- The Stopwatch counts running on land only. Trink skips it while it is on cooldown in your bags. Click it yourself after the equip cooldown. Trink frees the slot when the 10-second boost ends, even if you keep running.
+- A stop before the delay expires resets the timer. Once equipped, the trinkets stay on through brief pauses. After **1.5 seconds** at rest, Trink restores the usual rules or defaults. Mounting ends Movement immediately. Walking, flight paths, vehicles and detected transport speeds do not count.
+- Combat resets the timer. Trink waits for combat to end before swapping. If a hunter successfully drops combat with Feign Death, Trink can restore the normal loadout while the hunter is feigning. Actual death and ghost state still block swaps.
+
+## Cleanse
+
+New Luffa rows start on **Cleanse**. The first time each character loads this update, Trink switches existing Luffa **Water** rules to **Cleanse**, including disabled rows. Slot preferences, enabled status, bank settings and place selections carry over. Other main rules and default slots stay as configured.
+
+If you want Luffa ready whenever you swim, select **Water** under **Main rule**, then click **Done** and **Save**. Trink remembers that choice on future logins.
+
+- **Luffa** matches Bleed on land and in water. It also matches Poison and Disease while swimming or submerged.
+- **Heart of Noxxion** matches Poison anywhere. Other trinkets can use Cleanse if their tooltip clearly identifies the debuff types they remove from you.
+- **Limit to** restricts Cleanse to selected places. A matching debuff is always required. Leave the list empty for all locations.
+
+Trink checks your debuffs out of combat and checks again when combat ends. It skips effects due to expire before the trinket is ready, allowing 30 seconds for a new equip and accounting for any remaining cooldown. If two trinkets cover the same poison, only one takes a slot. **Click the trinket to use it.** Once the effect clears, Trink resumes your usual rules and restores the default or displaced item when safe.
+
+Some bleeds have no dispel type. Trink looks for explicit bleeding text in the English debuff tooltip and skips effects it cannot identify.
+
+## Fishing pole reminder
+
+Equipping a fishing pole adds a temporary button to the bar. Hover over it to see your pole and the weapons Trink plans to restore. Left-click to restore them out of combat. Right-click to choose weapons from your bags, then click **Equip**. Each menu entry shows its bag and slot number. You can hover over a choice to check its enchant.
+
+Under **Settings → Fishing**, use **Button position** to put the pole before Slot 1 or after Slot 2. A vertical bar places it above or below the trinkets. In any layout, hold your drag modifier (Ctrl by default) and drag the pole button to set a **Custom position** without moving the trinkets. Drags save immediately outside Settings. While Settings is open, **Save** keeps the new position and **Cancel** restores the previous one.
+
+**Restore last equipped weapons** remembers the last pair worn by this character, including a shield or held item. You can switch poles or log out while fishing without losing the pair. Only **Restore specified weapons** shows the two slots. Drag your preferred items into them and click **Save**. Right-click a slot to clear it. A two-handed weapon uses both hands.
+
+Trink checks both hands before starting a restore. If an item is missing or several copies match, use the right-click menu to choose explicitly. If combat or looting interrupts a change between hands, check the off-hand slot and equip the remaining item manually. Trink never removes the pole on its own.
+
+The red border pulses when you target an enemy. Entering combat with the pole equipped shows **Fishing pole equipped!** once per encounter. The sound is off by default. The Fishing tab controls the reminder, flash, warning and sound independently of automatic trinket swaps.
+
+## Chat and commands
+
+Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Show equipment swap updates in chat** in Button Bar settings to hide these reports.
 
 - `/trink`: open or close the list, asking about unsaved changes when closing.
 - `/trink status` or `/trink where`: print the detected zone, subzone, instance, biome matches, and trinket state.
@@ -62,7 +107,7 @@ Commands:
 
 The nine mapped biomes are based on [Wowhead's Forever biome guide, updated December 3, 2026](https://www.wowhead.com/forever/guide/biomes-overview-guide). They include listed battlegrounds and dungeons but currently match **English zone, subzone, and instance names**. Zone rules match the main outdoor zone name only, not subzones or instances. Older exact dungeon, raid and battleground rules captured with **Use current place** retain their instance ID. If a place is wrong, use `/trink where` and note the zone, subzone and map/instance IDs for a data correction. Water walking on the surface may not register as swimming or submersion.
 
-Golden Banana and Luffa may have an equip cooldown before their on-use effects are ready. Trink equips when the environment changes, not when combat or a debuff begins. A manual trinket change pauses automatic changes for that slot until the environment changes again.
+A manual trinket change pauses automatic changes for that slot until the environment changes again. Some trinkets have a delay before you can use them after equipping.
 
 ## License
 

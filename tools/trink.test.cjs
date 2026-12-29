@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.48\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.48');
+if (!/^## Version: 0\.2\.49\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.49');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -205,6 +205,10 @@ function Widget:RegisterEvent(event)
   self.events = rawget(self, "events") or {}
   self.events[event] = true
 end
+function Widget:RegisterUnitEvent(event, unit)
+  assert(unit == "player")
+  self:RegisterEvent(event)
+end
 function Widget:UnregisterEvent(event)
   if rawget(self, "events") then self.events[event] = nil end
 end
@@ -212,6 +216,7 @@ function Widget:SetScript(name, callback)
   self.scripts[name] = callback
   if name == "OnEvent" then self.script = callback end
 end
+function Widget:GetScript(name) return self.scripts[name] end
 function Widget:HookScript(name, callback)
   local previous = self.scripts[name]
   self.scripts[name] = function(...)
@@ -470,6 +475,8 @@ assert(inferredSelfCleanse and inferredSelfCleanse.cleanse.Curse
   and not inferredSelfCleanse.cleanse.Poison and not inferredSelfCleanse.control,
   "explicit self-only on-use trinket was not classified")
 local inferredControl = TrinkCleanse.Get(765434)
+assert(Trink:CleanseTypes(765433).Curse and not Trink:CleanseTypes(765434)
+  and not Trink:CleanseTypes(274444), "Cleanse requires a typed dispel")
 assert(inferredControl and inferredControl.control and not next(inferredControl.cleanse),
   "explicit self-only control breaker was not classified")
 assert(TrinkCleanse.Get(765435) == nil,
@@ -723,6 +730,24 @@ assert(slot1.speedBadge.text == "40%", "walking speed should still be measured")
 slot1.scripts.OnEnter(slot1)
 assert(speedLine("Current speed") == nil and speedLine("Total") == "100%")
 slot1.scripts.OnLeave(slot1)
+inventory[13], inventory[14] = 260308, 2820
+speedCurrent, speedMaximum = 7.35, 7.35
+Trink:UpdateBarSpeed()
+finishSpeedCount()
+assert(slot1.speedBadge.text == "105%" and slot2.speedBadge.text == "105%"
+  and slot1.speedFrame.shown and slot2.speedFrame.shown, "movement badges use actual speed")
+slot2.scripts.OnEnter(slot2)
+assert(speedLine("Mount") == nil and speedLine("Total") == nil,
+  "the Stopwatch must not display a mount breakdown")
+slot2.scripts.OnLeave(slot2)
+inventory[13] = nil
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown and slot2.speedFrame.shown, "empty slot got a movement badge")
+Trink:ApplyBarSettings({ showSpeedOnBar = false })
+assert(not slot2.speedFrame.shown)
+Trink:ApplyBarSettings(TrinkDB)
+finishSpeedCount()
+inventory[13], inventory[14] = 274648, 100
 zone = "Deeprun Tram"
 Trink:UpdateBarSpeed()
 assert(not slot1.speedFrame.shown, "manual speed trinkets must stay quiet on the tram")
@@ -850,9 +875,10 @@ assert(settings.backdrop and settings.backdropColor[1] == .07
 assert(settings.heading and settings.heading.text == "Trink Settings"
   and settings.heading.anchorX == 12 and settings.heading.anchorY == -11
   and not rawget(settings, "TitleText"))
-assert(settings.tabs and #settings.tabs == 2 and settings.pages and #settings.pages == 2)
-assert(settings.pages[1].shown and not settings.pages[2].shown)
-assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybindings")
+assert(settings.tabs and #settings.tabs == 3 and settings.pages and #settings.pages == 3)
+assert(settings.pages[1].shown and not settings.pages[2].shown and not settings.pages[3].shown)
+assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybindings"
+  and settings.tabs[3].text == "Fishing")
 local controls = settings.controls
 assert(controls and controls.layout and controls.layout.template == "WowStyle1DropdownTemplate"
     and controls.frame and controls.size and controls.dragModifier
@@ -860,6 +886,12 @@ assert(controls and controls.layout and controls.layout.template == "WowStyle1Dr
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
 assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
+assert(controls.movementDelay.slider.minValue == 1 and controls.movementDelay.slider.maxValue == 30
+  and controls.movementDelay.slider.valueStep == 1 and settings.draft.movementDelay == 5
+  and controls.movementDelay.label.text == "Movement delay (5s)")
+controls.movementDelay.slider:SetValue(10)
+assert(controls.movementDelay.label.text == "Movement delay (10s)"
+  and settings.draft.movementDelay == 10 and TrinkDB.movementDelay == nil and controls.save.enabled)
 assert(controls.size.slider and controls.size.slider.template == "OptionsSliderTemplate"
   and controls.size.slider.minValue == 24 and controls.size.slider.maxValue == 64
   and controls.size.slider.valueStep == 1
@@ -955,6 +987,7 @@ assert(settings.draft.keys[13][1] == "Q" and bindings.Q == nil
   and controls.keybinds[13].label.text == "Slot 1: Q")
 controls.save.scripts.OnClick(controls.save)
 assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
+    and TrinkDB.movementDelay == 10
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
     and TrinkDB.showSpeedOnBar == false and TrinkDB.showSwapReports == false
@@ -981,7 +1014,9 @@ assert(Trink.itemBadgesPreviewEnabled == true and TrinkDB.showItemBadges == fals
 controls.reports:SetChecked(true)
 controls.reports.scripts.OnClick(controls.reports)
 assert(settings.draft.showSwapReports and TrinkDB.showSwapReports == false)
+controls.movementDelay.slider:SetValue(2)
 Trink.barSettingsWindow.controls.cancel.scripts.OnClick(Trink.barSettingsWindow.controls.cancel)
+assert(TrinkDB.movementDelay == 10, "Cancel should keep the previously saved delay")
 assert(Trink.itemBadgesPreviewEnabled == nil and TrinkDB.showItemBadges == false
   and TrinkDB.showSwapReports == false)
 Trink.addonKeybindingsPage:Hide()
@@ -1061,7 +1096,9 @@ assert(Trink.db.items[1].environment == "forest")
 assert(Trink.db.items[2].environment == "desert")
 assert(Trink.db.items[2].mountedOnly)
 assert(Trink:NormalizeItems({ { id = 274648, environment = "desert" } })[1].mountedOnly)
-assert(Trink.db.items[3].environment == "water")
+assert(Trink.db.items[3].environment == "cleanse")
+-- Water remains a separate, unconditional choice for pre-equipping Luffa.
+Trink.db.items[3].environment = "water"
 local buffRagRefreshes = 0
 BuffRag = { db = {}, RequestRefresh = function() buffRagRefreshes = buffRagRefreshes + 1 end }
 Trink.lastSupportedSignature = ""
@@ -1602,6 +1639,90 @@ mounted = true
 frame.script(frame, "UNIT_AURA", "player")
 advance(3)
 assert(inventory[14] == 700 and inventory[13] == 600)
+
+-- A gathering channel can end just before loot opens, with a swap retry queued.
+do
+  assert(frame.events.LOOT_READY and frame.events.LOOT_OPENED and frame.events.LOOT_CLOSED)
+  local oldChannel, oldGear = UnitChannelInfo, TrinkDB.ridingGearState
+  local oldBagLink, oldPickup, oldEquip = C_Container.GetContainerItemLink,
+    C_Container.PickupContainerItem, EquipCursorItem
+  inventoryLinks[10] = "item:6001:930"
+  TrinkDB.ridingGearState = { managed = { [10] = {
+    targetKey = inventoryLinks[10], baselineKey = "item:6000:0" } } }
+  bag[#bag + 1] = 6000
+  C_Container.GetContainerItemLink = function(bagID, slot)
+    if bagID == 0 and bag[slot] == 6000 then return "item:6000:0" end
+  end
+  C_Container.PickupContainerItem = function(bagID, slot)
+    assert(bagID == 0)
+    bag[slot], cursorID = cursorID, bag[slot]
+    cursorKind = cursorID and "item" or nil
+  end
+  EquipCursorItem = function(slot)
+    assert(slot == 10 and cursorID == 6000)
+    inventoryLinks[10], cursorID = "item:6000:0", 6001
+  end
+  UnitChannelInfo = function() return "Gathering" end
+  mounted = false
+  frame.script(frame, "UNIT_AURA", "player")
+  advance(.1)
+  assert(Trink.scheduled and inventory[14] == 700, "gathering should defer the dismount swap")
+  UnitChannelInfo = oldChannel
+  frame.script(frame, "LOOT_READY")
+  advance(2)
+  tick()
+  assert(inventory[14] == 700 and inventoryLinks[10] == "item:6001:930",
+    "queued swaps must stop before the loot window appears")
+  frame.script(frame, "LOOT_OPENED")
+  for i = 1, 4 do
+    advance(30)
+    frame.script(frame, "BAG_UPDATE_DELAYED")
+    frame.script(frame, "UNIT_AURA", "player")
+    tick()
+    advance(1)
+    assert(inventory[14] == 700 and inventoryLinks[10] == "item:6001:930",
+      "taking individual items must not end the loot protection")
+  end
+  frame.script(frame, "LOOT_CLOSED")
+  advance(3)
+  tick()
+  advance(2)
+  assert(inventory[14] == 270226 and inventoryLinks[10] == "item:6000:0",
+    "closing loot should restore trinkets and riding gear without another bag update")
+  C_Container.GetContainerItemLink, C_Container.PickupContainerItem, EquipCursorItem =
+    oldBagLink, oldPickup, oldEquip
+  for i, id in ipairs(bag) do if id == 6001 then table.remove(bag, i); break end end
+  inventoryLinks[10], TrinkDB.ridingGearState = nil, oldGear
+end
+
+-- Auto-loot can finish without displaying a window.
+frame.script(frame, "LOOT_READY", true)
+mounted = true
+frame.script(frame, "UNIT_AURA", "player")
+advance(2)
+assert(inventory[14] == 270226)
+frame.script(frame, "LOOT_CLOSED")
+advance(2)
+assert(inventory[14] == 700)
+
+-- Some loot frames are still visible when the close event is delivered.
+LootFrame = CreateFrame("Frame")
+LootFrame:Show()
+frame.script(frame, "LOOT_OPENED")
+mounted = false
+frame.script(frame, "LOOT_CLOSED")
+tick()
+advance(3)
+assert(inventory[14] == 700, "a visible loot window still blocks the swap")
+LootFrame:Hide()
+tick()
+advance(3)
+assert(inventory[14] == 270226)
+LootFrame = nil
+mounted = true
+frame.script(frame, "UNIT_AURA", "player")
+advance(3)
+assert(inventory[14] == 700)
 mounted = false
 tick()
 advance(3)
@@ -1732,7 +1853,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.48" then title = widget end
+  if widget.text == "Trink v0.2.49" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -1997,6 +2118,41 @@ luffaRow.argentDawn.scripts.OnEnter(luffaRow.argentDawn)
 assert(GameTooltip.text == "Water"
   and GameTooltip.lines:find("Swimming and submerged", 1, true))
 luffaRow.argentDawn.scripts.OnLeave(luffaRow.argentDawn)
+do
+  -- A rule change rebalances pinned slots, including unrelated mounted rows.
+  local original = Trink.db.items
+  Trink.db.items = Trink:NormalizeItems(original)
+  luffaRow.kind.scripts.OnClick(luffaRow.kind)
+  local editor = TrinkOptions.ruleEditor
+  assert(editor.kind.text == "Water", "saved Water preference changed")
+  editor.kind.scripts.OnClick(editor.kind)
+  assert(editor.kind.text == "Cleanse" and editor.configured[1].category == "Cleanse"
+    and editor.extraHeading.text == "Limit to")
+  assert(luffaRow.kind.text == "Cleanse" and luffaRow.condition.text == "Removable debuff")
+  for _, hit in ipairs({ editor.placeRows[1], luffaRow.argentDawn }) do
+    hit.scripts.OnEnter(hit)
+    assert(GameTooltip.text == "Cleanse" and GameTooltip.lines:find("Bleed anywhere", 1, true)
+      and GameTooltip.lines:find("Poison and Disease", 1, true)
+      and GameTooltip.lines:find("30-second", 1, true))
+    hit.scripts.OnLeave(hit)
+  end
+  editor.done.scripts.OnClick(editor.done)
+  local testRow = Trink.db.items[luffaRow.index]
+  for id, label in pairs({ [260308] = "Running and swimming", [2820] = "Running" }) do
+    testRow.id, testRow.environment = id, "water"
+    luffaRow.kind.scripts.OnClick(luffaRow.kind)
+    editor.kind.scripts.OnClick(editor.kind)
+    assert(editor.kind.text == "Movement" and luffaRow.kind.text == "Movement"
+      and editor.extraHeading.text == "Limit to" and editor.configured[1].category == "Movement"
+      and luffaRow.condition.text == label .. " (10s)", "Movement picker and saved delay")
+    luffaRow.argentDawn.scripts.OnEnter(luffaRow.argentDawn)
+    assert(GameTooltip.text == "Movement" and GameTooltip.lines:find(label, 1, true))
+    luffaRow.argentDawn.scripts.OnLeave(luffaRow.argentDawn)
+    editor.done.scripts.OnClick(editor.done)
+  end
+  Trink.db.items = original
+  Trink:RefreshPanel()
+end
 assert(luffaRow.link.badgeState == "active" and luffaRow.link.text.textColor[1] == 1
   and luffaRow.link.text.textColor[2] == .82)
 assert(luffaRow.item.width == 173 and luffaRow.remove.anchorX == 729)
@@ -3206,5 +3362,9 @@ assert(TrinkDB.defaults[13] == nil and TrinkDB.defaults[14] == nil
 end
 testStorage()
 `, 'Trink environment and equipment scenarios');
+run(state, fs.readFileSync(path.join(__dirname, 'on-use.test.lua'), 'utf8'), '@on-use.test.lua');
+console.log('On-use trinket picker, cooldowns, PvP overrides and restoration passed.');
+run(state, fs.readFileSync(path.join(__dirname, 'fishing.test.lua'), 'utf8'), '@fishing.test.lua');
 lua.lua_close(state);
+console.log('Fishing: pole detection, weapon memory, exact bag slots, restore safeguards, reminders and settings passed.');
 console.log(`Trink: ${files.length} Lua 5.1 files parsed; solid bar previews, conditional default pairing, exact-size icon pulses, tooltips, scrolling, Auto slots, riding gear, BG priority, settings, keybindings, cooldown, save and swaps passed.`);

@@ -138,8 +138,8 @@ local function CursorOccupied()
     return kind ~= nil
 end
 
-local function CanSwap()
-    if InCombatLockdown() or OnTaxi() or Trink:PlayerUnavailable()
+function Trink:CanSwapGear(weaponPlan)
+    if InCombatLockdown() or OnTaxi() or Trink:PlayerUnavailable(weaponPlan)
         or Trink.pending or Trink.ridingGearPending then return false end
     if CursorOccupied() or not (C_Container and C_Container.PickupContainerItem)
         or not EquipCursorItem or not GetInventoryItemLink then return false end
@@ -195,8 +195,25 @@ function Trink:VerifyRidingGearSwap()
     self:EvaluateRidingGear()
 end
 
+-- Start with a verified bag slot and put any displaced item back in that slot.
+-- The caller tracks and verifies the resulting equipment change.
+function Trink:EquipFromBag(slot, candidate)
+    C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
+    local kind, itemID = GetCursorInfo()
+    if Public(kind) ~= "item" or (candidate.id and Public(itemID) ~= candidate.id) then
+        if CursorOccupied() and ClearCursor then ClearCursor() end
+        return false
+    end
+    EquipCursorItem(slot)
+    if CursorOccupied() then
+        C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
+        if CursorOccupied() and ClearCursor then ClearCursor() end
+    end
+    return not CursorOccupied()
+end
+
 local function TrySwap(slot, candidate, action, baselineLink)
-    if not CanSwap() or not candidate or candidate.bag == nil then return false end
+    if not Trink:CanSwapGear() or not candidate or candidate.bag == nil then return false end
     if LinkParts(BagLink(candidate.bag, candidate.bagSlot)) ~= candidate.key then return false end
     local info = C_Container.GetContainerItemInfo
         and C_Container.GetContainerItemInfo(candidate.bag, candidate.bagSlot)
@@ -210,17 +227,9 @@ local function TrySwap(slot, candidate, action, baselineLink)
     }
     Trink.ridingGearPending = pending
     state.pending = pending
-    C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
-    local kind, itemID = GetCursorInfo()
-    if Public(kind) ~= "item" or (candidate.id and Public(itemID) ~= candidate.id) then
-        if CursorOccupied() and ClearCursor then ClearCursor() end
+    if not Trink:EquipFromBag(slot, candidate) then
         Trink.ridingGearPending, state.pending = nil, nil
         return false
-    end
-    EquipCursorItem(slot)
-    if CursorOccupied() then
-        C_Container.PickupContainerItem(candidate.bag, candidate.bagSlot)
-        if CursorOccupied() and ClearCursor then ClearCursor() end
     end
     C_Timer.After(VERIFY_DELAY, function()
         if Trink.ridingGearPending == pending then Trink:VerifyRidingGearSwap() end
