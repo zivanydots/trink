@@ -63,13 +63,23 @@ local function EquippedSpeedTrinkets()
     local first = Public(GetInventoryItemID("player", 13))
     local second = Public(GetInventoryItemID("player", 14))
     if not (ShowsSpeed(first) or ShowsSpeed(second)) then return nil end
-    return first, second
+    local zone, subzone = Public(GetZoneText()), Public(GetSubZoneText())
+    local instance = GetInstanceInfo and Public(GetInstanceInfo())
+    if zone == "Deeprun Tram" or subzone == "Deeprun Tram" or instance == "Deeprun Tram" then
+        -- Keep passenger and mount stats hidden even when the Movement ticker
+        -- shares a speed sample with a manually equipped riding trinket.
+        if (IsPlayerMoving and Public(IsPlayerMoving()) ~= true) or Public(IsMounted and IsMounted()) then
+            return nil
+        end
+        if not Trink.MOVEMENT_TRINKETS[first] then first = nil end
+        if not Trink.MOVEMENT_TRINKETS[second] then second = nil end
+    end
+    return first, second, zone, subzone, instance
 end
 
-local function SpeedDetails(first, second)
-    if not first and not second then first, second = EquippedSpeedTrinkets() end
-    if not first and not second then return nil end
-    local _, full, zone, subzone, instance = Trink:TravelSpeed()
+local function SpeedDetails(first, second, zone, subzone, instance)
+    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    local _, full = Trink:TravelSpeed()
     if not full then return nil end
     local mounted = Public(IsMounted and IsMounted()) == true
     local bonuses = {}
@@ -98,20 +108,25 @@ local function SpeedDetails(first, second)
     return { full = full, mount = mount, bonuses = bonuses, other = other }
 end
 
-local function AddBarItemDetails(id)
+-- Render the hovered trinket as text. Setting an item hyperlink on the
+-- visible tooltip also invites WoW to compare both equipped slots.
+function Trink:SetTrinketDetails(tooltip, id, link)
     local name = C_Item and C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
-    GameTooltip:SetText(name or ("Item #" .. id), 1, .82, 0)
-    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id)
-    if not data or not data.lines then return end
-    for index = 2, #data.lines do
-        local line = data.lines[index]
-        local value = type(line.leftText) == "string" and line.leftText or nil
-        if value and value:match("%S")
+    tooltip:SetText(name or ("Item #" .. id), 1, .82, 0)
+    if not C_TooltipInfo then return end
+    local data = link and C_TooltipInfo.GetHyperlink and Public(C_TooltipInfo.GetHyperlink(link))
+        or C_TooltipInfo.GetItemByID and Public(C_TooltipInfo.GetItemByID(id))
+    local lines = data and Public(data.lines)
+    if not lines then return end
+    for index = 2, #lines do
+        local line = lines[index]
+        local value = Public(line.leftText)
+        if type(value) == "string" and value:match("%S")
             and not value:match("^Item Level") and not value:match("^Binds ")
             and not value:match("^Unique") and not value:match("^Requires Level")
             and not value:match("^Sell Price") and value ~= "Trinket" then
-            local color = line.leftColor
-            GameTooltip:AddLine(value, color and color.r or .9,
+            local color = Public(line.leftColor)
+            tooltip:AddLine(value, color and color.r or .9,
                 color and color.g or .9, color and color.b or .9, true)
         end
     end
@@ -122,11 +137,11 @@ local function ShowButtonTooltip(button, index)
     GameTooltip:ClearLines()
     local id = Public(GetInventoryItemID and GetInventoryItemID("player", button.slot))
     if not id then
-        GameTooltip:SetText("Trink slot " .. index .. " is empty")
+        GameTooltip:SetText("Slot " .. index .. " is empty", 1, .82, 0)
     else
-        AddBarItemDetails(id)
+        Trink:SetTrinketDetails(GameTooltip, id)
         if SPEED_TRINKETS[id] then
-            local speed = SpeedDetails()
+            local speed = SpeedDetails(EquippedSpeedTrinkets())
             if speed then
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddDoubleLine("Base movement speed", "100%", 1, 1, 1, 1, 1, 1)
@@ -144,10 +159,11 @@ local function ShowButtonTooltip(button, index)
             end
         end
     end
-    if Trink:OnUsePick(button.slot) then
-        GameTooltip:AddLine("Equipped until used. Right-click to change or cancel.", 1, .82, 0, true)
-    else
-        GameTooltip:AddLine("Right-click to equip a trinket until used.", .8, .8, .8, true)
+    local temporary = Trink:OnUsePick(button.slot)
+    if temporary then GameTooltip:AddLine("Equipped until used.", 1, 1, 1) end
+    if not InCombatLockdown() then
+        GameTooltip:AddLine(temporary and "Right-click to change or cancel."
+            or "Right-click to choose an on-use trinket.", 1, 1, 1, true)
     end
     GameTooltip:Show()
 end
@@ -236,7 +252,7 @@ function Trink:UpdateBarSpeed(sample)
     HideStaleBarTooltip()
     local settings = activeSettings or StoredSettings()
     local enabled = settings.showSpeedOnBar ~= false
-    local first, second = EquippedSpeedTrinkets()
+    local first, second, zone, subzone, instance = EquippedSpeedTrinkets()
     local target = enabled and (first or second) and (sample or Trink:TravelSpeed()) or nil
     badgeFirst, badgeSecond = first, second
     if target ~= speedTarget then
@@ -250,7 +266,7 @@ function Trink:UpdateBarSpeed(sample)
         local owner = GameTooltip:GetOwner()
         if (owner == buttons[13] or owner == buttons[14])
             and SPEED_TRINKETS[Public(GetInventoryItemID("player", owner.slot))] then
-            local tooltipSpeed = SpeedDetails(first, second)
+            local tooltipSpeed = SpeedDetails(first, second, zone, subzone, instance)
             local parts = { first or 0, second or 0 }
             if tooltipSpeed then
                 parts[#parts + 1] = tooltipSpeed.full
@@ -690,9 +706,11 @@ local function CreateHolder(index, slot)
     end)
     holder:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(slot == 16 and "Fishing pole" or "Trink slot " .. index)
-        GameTooltip:AddLine("Hold " .. DragModifierLabel() .. " and drag this icon to move " ..
-            ((slot == 16 or activeLayout == "separate") and "this button." or "the bar."), .8, .8, .8, true)
+        GameTooltip:SetText(slot == 16 and "Fishing pole" or "Slot " .. index, 1, .82, 0)
+        if not InCombatLockdown() then
+            GameTooltip:AddLine(DragModifierLabel() .. "-drag to move " ..
+                ((slot == 16 or activeLayout == "separate") and "this button." or "the bar."), 1, 1, 1)
+        end
         GameTooltip:Show()
     end)
     holder:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
@@ -737,9 +755,10 @@ local function CreateBar()
     end)
     bar:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Trink button bar")
-        GameTooltip:AddLine("Hold " .. DragModifierLabel() .. " and drag an icon to move the bar.",
-            .8, .8, .8, true)
+        GameTooltip:SetText("Trink button bar", 1, .82, 0)
+        if not InCombatLockdown() then
+            GameTooltip:AddLine(DragModifierLabel() .. "-drag a trinket to move the bar.", 1, 1, 1)
+        end
         GameTooltip:Show()
     end)
     bar:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
@@ -850,9 +869,9 @@ local function CreateBar()
         end)
         dragCover:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Move Trink slot " .. index)
-            GameTooltip:AddLine("Drag this icon to move " ..
-                (activeLayout == "separate" and "this button." or "both buttons."), .8, .8, .8, true)
+            GameTooltip:SetText("Slot " .. index, 1, .82, 0)
+            GameTooltip:AddLine(activeLayout == "separate" and "Drag to move this button."
+                or "Drag to move the bar.", 1, 1, 1)
             GameTooltip:Show()
         end)
         dragCover:SetScript("OnLeave", function(self) HideOwnedTooltip(self) end)
@@ -984,4 +1003,17 @@ events:SetScript("OnEvent", function(_, event, ...)
     if event ~= "UPDATE_BINDINGS" and event ~= "MODIFIER_STATE_CHANGED" then UpdateCooldowns() end
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_EQUIPMENT_CHANGED"
         or event == "PLAYER_REGEN_ENABLED" then Trink:UpdateBarSpeed() end
+    if (event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED")
+        and GameTooltip and GameTooltip:IsShown() then
+        HideStaleBarTooltip()
+        local owner = GameTooltip:IsShown() and GameTooltip:GetOwner()
+        if not BarTooltipOwner(owner) then return end
+        if owner == buttons[13] or owner == buttons[14] then
+            ShowButtonTooltip(owner, owner.slot - 12)
+        elseif owner == buttons[16] then
+            Trink:ShowFishingTooltip(owner, DragModifierLabel())
+        else
+            GameTooltip:Hide()
+        end
+    end
 end)

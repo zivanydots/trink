@@ -141,7 +141,11 @@ assert(holder.relative == Trink.barHolders[13] and holder.anchorX == -4)
 Trink:ApplyBarSettings({ barLayout = "separate", barSize = 32, barDragModifier = "alt" })
 assert(holder.clampedToScreen and holder.relative == Trink.barHolders[14])
 button.scripts.OnEnter(button)
-assert(GameTooltip.lines:find("Hold Alt and drag", 1, true))
+assert(GameTooltip.lines:find("Alt-drag to move this button.", 1, true))
+assert(GameTooltip.lines:find("No main-hand weapon saved.", 1, true)
+    and not GameTooltip.lines:find("Left-click", 1, true))
+local _, rightClicks = GameTooltip.lines:gsub("Right%-click", "")
+assert(rightClicks == 1, "the weapon picker should be offered just once")
 button.scripts.OnLeave(button)
 altHeld = true
 button.scripts.OnDragStart(button)
@@ -243,7 +247,7 @@ assert(button.icon.texture == "icon-9102" and #swaps == 0)
 bags = { copy, twin, sword }
 button.scripts.OnEnter(button)
 assert(GameTooltip.text == otherPole.link and GameTooltip.lines:find("Off hand missing"))
-assert(GameTooltip.lines:find("Left%-click") and GameTooltip.lines:find("Right%-click"))
+assert(not GameTooltip.lines:find("Left%-click") and GameTooltip.lines:find("Right%-click"))
 button.scripts.OnLeave(button)
 assert(not GameTooltip.shown)
 restore()
@@ -256,6 +260,19 @@ bags[3] = nil
 restore()
 assert(#swaps == 0, "same item and enchant with the wrong GUID must not count")
 bags[3] = sword
+button.mouseOver = true
+button.scripts.OnEnter(button)
+assert(GameTooltip.lines:find("Left-click to restore weapons.", 1, true)
+    and GameTooltip.lines:find("Right-click to choose weapons from your bags.", 1, true))
+combat = true
+fire("PLAYER_REGEN_DISABLED")
+assert(GameTooltip.lines:find("Change weapons after combat.", 1, true)
+    and not GameTooltip.lines:find("click") and not GameTooltip.lines:find("drag"))
+combat = false
+fire("PLAYER_REGEN_ENABLED")
+assert(GameTooltip.lines:find("Left-click to restore weapons.", 1, true))
+button.scripts.OnLeave(button)
+button.mouseOver = false
 local function blocked()
     restore()
     assert(#swaps == 0 and hands[16] == otherPole and not Trink.weaponPending)

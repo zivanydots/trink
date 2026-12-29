@@ -195,7 +195,7 @@ function Trink:OpenOnUseMenu(button)
             if option and option.SetEnabled and item.locked then option:SetEnabled(false) end
             if option and option.SetTooltip then
                 option:SetTooltip(function(tooltip)
-                    tooltip:SetHyperlink(item.link or ("item:" .. item.id))
+                    Trink:SetTrinketDetails(tooltip, item.id, item.link)
                 end)
             end
         end

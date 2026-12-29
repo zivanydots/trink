@@ -55,7 +55,7 @@ function Trink:DisableConditionalTrinkets()
     self.db.enabled = false
     if self.Schedule then self:Schedule(0) end
     if self.RefreshPanel then self:RefreshPanel() end
-    Print("Conditional trinkets disabled. Use the switch in Trink to enable them again.")
+    Print("Auto-equip rules off. Use the switch in Trink to turn them back on.")
 end
 
 function Trink:CreateMinimapLauncher()
@@ -81,12 +81,20 @@ function Trink:CreateMinimapLauncher()
             end
         end,
         OnTooltipShow = function(tooltip)
-            tooltip:SetText("Trink")
-            tooltip:AddLine("Left Click: Open settings", 1, 1, 1)
-            tooltip:AddLine("Middle Click: Hide minimap icon", 1, 1, 1)
-            tooltip:AddLine("Right Click: Disable conditional trinkets", 1, 1, 1)
             local enabled = Trink.db and Trink.db.enabled
-            tooltip:AddLine("Conditional trinkets: " .. (enabled and "On" or "Off"), 1, .82, 0)
+            tooltip:SetText("Trink", 1, .82, 0)
+            tooltip:AddLine("Auto-equip rules: " .. (enabled and "On" or "Off"), 1, 1, 1)
+            if InCombatLockdown() then
+                tooltip:AddLine("Open Trink after combat.", 1, 1, 1)
+            else
+                tooltip:AddLine("Left-click to open Trink.", 1, 1, 1)
+            end
+            tooltip:AddLine("Middle-click to hide this icon.", 1, 1, 1)
+            if enabled then
+                tooltip:AddLine("Right-click to turn off auto-equip.", 1, 1, 1)
+            else
+                tooltip:AddLine("Turn auto-equip back on in Trink.", 1, 1, 1)
+            end
         end,
     })
     icons:Register("Trink", broker, TrinkMinimapDB)

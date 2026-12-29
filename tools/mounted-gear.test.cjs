@@ -284,5 +284,217 @@ assert(equipment[8] == manualBoots and equipment[10] == ordinaryGloves,
   "dismount must retain manually chosen boots and restore managed gloves")
 `, 'restore and manual override');
 
+// Exercise target changes through the live planner and gear event handlers.
+run(`
+ridingFrame = gearFrame
+SlashCmdList = {}
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, text)
+  assert(not text:find("retrying") and not text:find("Manual change"), text)
+end }
+TrinkDB = { ridingTargetDefaultsApplied = true, defaults = { [13] = otherTrinket.id }, items = {
+  { id = carrot.id, environment = "mounted", slot = 13, slotMode = "fixed", unequipOnTarget = false },
+} }
+timers, swaps = {}, {}
+mounted, target = true, "hostile"
+equipment = { [8] = ordinaryBoots, [10] = ordinaryGloves, [13] = otherTrinket }
+bags = { carrot, spurredBoots, ridingGloves }
+zone = "Elwynn Forest"
+function GetZoneText() return zone end
+function GetSubZoneText() return "" end
+function UnitExists(unit) return unit == "target" and target ~= nil end
+function UnitIsFriend(_, unit) return unit == "target" and target == "friendly" end
+function UnitIsDeadOrGhost(unit) return unit == "target" and target == "dead" end
+function C_Container.GetContainerItemID(bag, slot)
+  return bag == 0 and bags[slot] and bags[slot].id or nil
+end
+function C_Item.EquipItemByName(id, slot)
+  assert(not Trink.ridingGearPending and not combat and not cursor)
+  for index, item in ipairs(bags) do
+    if item.id == id then
+      equipment[slot], bags[index] = item, equipment[slot]
+      return
+    end
+  end
+  error("missing trinket")
+end
+function C_Timer.NewTicker(interval, callback)
+  if interval == .25 then travelTick = callback end
+end
+`, 'mounted target mocks');
+for (const file of ['Environment.lua', 'Movement.lua', 'Core.lua']) {
+  const code = fs.readFileSync(path.join(addon, file), 'utf8');
+  run(`assert(load(${JSON.stringify(code)}, '@${file}'))('Trink', Trink)`, file);
+}
+run(`
+local core = gearFrame
+local function fire(event, arg) core.scripts.OnEvent(core, event, arg) end
+local function confirm(slot)
+  fire("PLAYER_EQUIPMENT_CHANGED", slot)
+  ridingFrame.scripts.OnEvent(ridingFrame, "PLAYER_EQUIPMENT_CHANGED", slot)
+end
+local function selectTarget(value)
+  target = value
+  fire("PLAYER_TARGET_CHANGED")
+end
+local function checkLoadout(riding)
+  assert(equipment[13] == (riding and carrot or otherTrinket))
+  assert(equipment[8] == (riding and spurredBoots or ordinaryBoots))
+  assert(equipment[10] == (riding and ridingGloves or ordinaryGloves))
+  assert(not Trink.pending and not Trink.ridingGearPending and not cursor and mounted)
+end
+fire("ADDON_LOADED", "Trink")
+advance(2.5)
+Trink:EvaluateRidingGear()
+advance(2)
+checkLoadout(true)
+assert(not Trink.movementState, "an explicit opt-out must not activate target polling")
+selectTarget(nil)
+Trink.db.items[1].unequipOnTarget = true
+Trink:Evaluate()
+selectTarget("friendly")
+selectTarget("dead")
+checkLoadout(true)
+selectTarget("hostile")
+assert(equipment[13] == otherTrinket and Trink.pending, "restore before the next timer tick")
+confirm(13)
+assert(equipment[8] == ordinaryBoots and equipment[10] == ridingGloves)
+confirm(8)
+confirm(10)
+checkLoadout(false)
+advance(2)
+checkLoadout(false)
+selectTarget(nil)
+assert(equipment[13] == carrot and Trink.pending, "clearing the target must immediately rearm Mounted")
+confirm(13)
+confirm(8)
+confirm(10)
+checkLoadout(true)
+
+-- A second speed item must not put riding gear back while the target is live.
+local rose = { id = 274648, link = "item:274648:0" }
+equipment[14] = rose
+selectTarget("neutral")
+advance(3)
+checkLoadout(false)
+Trink:EvaluateRidingGear()
+checkLoadout(false)
+assert(equipment[14] == rose, "leave other trinkets alone")
+target = "dead"
+travelTick()
+advance(3)
+checkLoadout(true)
+
+-- Reverse direction during each type of pending equipment change.
+selectTarget("hostile")
+selectTarget(nil)
+assert(Trink.pending and equipment[13] == otherTrinket)
+confirm(13)
+assert(equipment[13] == carrot and Trink.pending)
+confirm(13)
+checkLoadout(true)
+selectTarget("hostile")
+confirm(13)
+selectTarget(nil)
+assert(Trink.ridingGearPending and not Trink.pending and equipment[13] == otherTrinket)
+confirm(8)
+confirm(13)
+confirm(8)
+checkLoadout(true)
+
+selectTarget("hostile")
+combat = true
+fire("PLAYER_REGEN_DISABLED")
+confirm(13)
+advance(1)
+assert(equipment[8] == spurredBoots and equipment[10] == ridingGloves, "combat pauses further swaps")
+combat = false
+fire("PLAYER_REGEN_ENABLED")
+advance(3)
+checkLoadout(false)
+selectTarget("friendly")
+advance(3)
+checkLoadout(true)
+
+-- Only the Rose opts in. The unchecked Carrot and its gear stay active in
+-- forests, even while targeting an enemy. The Rose requires a desert.
+local normal = { id = 901, link = "item:901:0" }
+equipment[14], bags[#bags + 1] = normal, rose
+Trink.db.defaults[14] = normal.id
+Trink.db.items[1].unequipOnTarget = false
+Trink.db.items[2] = { id = rose.id, environment = "desert", slot = 14 }
+Trink.db.items = Trink:NormalizeItems(Trink.db.items)
+assert(Trink.db.items[2].mountedOnly and Trink.db.items[2].unequipOnTarget)
+Trink:Evaluate()
+selectTarget("hostile")
+advance(3)
+checkLoadout(true)
+assert(equipment[14] == normal)
+
+-- Moving into a desert while an enemy is selected should keep the Rose
+-- out and put ordinary gear back, despite the Carrot still being worn.
+zone = "Tanaris"
+fire("ZONE_CHANGED_NEW_AREA")
+advance(3)
+assert(equipment[13] == carrot and equipment[14] == normal
+  and equipment[8] == ordinaryBoots and equipment[10] == ordinaryGloves)
+selectTarget(nil)
+assert(equipment[14] == rose and Trink.pending)
+confirm(14)
+confirm(8)
+confirm(10)
+checkLoadout(true)
+selectTarget("dead")
+assert(equipment[14] == rose)
+selectTarget("neutral")
+assert(equipment[14] == normal and Trink.pending)
+confirm(14)
+confirm(8)
+confirm(10)
+assert(equipment[13] == carrot and equipment[8] == ordinaryBoots and equipment[10] == ordinaryGloves)
+zone = "Elwynn Forest"
+fire("ZONE_CHANGED_NEW_AREA")
+advance(3)
+checkLoadout(true)
+selectTarget(nil)
+advance(3)
+assert(equipment[14] == normal, "clearing the target outside a desert must not restore the Rose")
+checkLoadout(true)
+
+-- An explicit positive location is a limit, even in another desert.
+Trink.db.items[2].extraPlaces = { { category = "zone", name = "Tanaris" } }
+zone = "Durotar"
+fire("ZONE_CHANGED_NEW_AREA")
+advance(3)
+assert(equipment[14] == normal, "the Tanaris-only Rose should stay in the bags in Durotar")
+selectTarget("hostile")
+advance(3)
+checkLoadout(true)
+assert(equipment[14] == normal, "an out-of-area Rose must not interrupt Carrot or its gear")
+selectTarget(nil)
+advance(3)
+checkLoadout(true)
+
+-- Both checked rows can restore and re-equip, one confirmed change at a time.
+Trink.db.items[1].unequipOnTarget = true
+zone = "Tanaris"
+fire("ZONE_CHANGED_NEW_AREA")
+advance(3)
+assert(equipment[14] == rose)
+selectTarget("hostile")
+confirm(13)
+confirm(14)
+confirm(8)
+confirm(10)
+checkLoadout(false)
+assert(equipment[14] == normal)
+selectTarget(nil)
+confirm(13)
+confirm(14)
+confirm(8)
+confirm(10)
+checkLoadout(true)
+assert(equipment[14] == rose)
+`, 'Mounted rule target and riding gear transitions');
+
 lua.lua_close(state);
-console.log('Mounted gear: enchanted-link detection, safe swaps, reload restoration and manual override passed.');
+console.log('Mounted gear: enchanted-link detection, safe swaps, target changes, reload and manual override passed.');

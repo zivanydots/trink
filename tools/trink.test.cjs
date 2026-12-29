@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.49\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.49');
+if (!/^## Version: 0\.2\.50\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.50');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -83,9 +83,15 @@ GameTooltip = {
   GetOwner = function(self) return self.owner end,
   IsShown = function(self) return self.shown == true end,
   ClearLines = function(self) self.lines, self.doubleLines = "", {} end,
-  SetText = function(self, value) self.text, self.lines, self.doubleLines, self.link = value, "", {}, nil end,
+  SetText = function(self, value)
+    self.text, self.lines, self.doubleLines, self.link = value, "", {}, nil
+    self.allLinesWhite = true
+  end,
   SetHyperlink = function(self, link) self.link, self.lines = link, "" end,
-  AddLine = function(self, line) self.lines = (self.lines or "") .. " | " .. line end,
+  AddLine = function(self, line, r, g, b)
+    self.lines = (self.lines or "") .. " | " .. line
+    if r ~= 1 or g ~= 1 or b ~= 1 then self.allLinesWhite = false end
+  end,
   AddDoubleLine = function(self, left, right)
     self.doubleLines[#self.doubleLines + 1] = { left, right }
   end,
@@ -237,7 +243,11 @@ end
 function Widget:IsShown() return self.shown end
 function Widget:IsMouseOver() return self.mouseOver ~= false end
 function Widget:SetShown(value) if value then self:Show() else self:Hide() end end
-function Widget:SetText(value) self.text = value end
+function Widget:SetFontString(label) self.fontString = label end
+function Widget:SetText(value)
+  self.text = value
+  if self.fontString then self.fontString:SetText(value) end
+end
 function Widget:GetText() return self.text or "" end
 function Widget:SetTextColor(...) self.textColor = { ... } end
 function Widget:GetStringWidth() return #(self.text or "") * 6 end
@@ -490,6 +500,8 @@ C_TooltipInfo.GetItemByID = originalTooltipInfo
 
 frame.script(frame, "ADDON_LOADED", "Trink")
 assert(#Trink.db.items == 0)
+assert(frame.events.PLAYER_TARGET_CHANGED and frame.events.UNIT_FACTION,
+  "Movement must react to target changes and faction changes")
 assert(tickerIntervals[1] == .25 and tickerIntervals[2] == 1,
   "speed display must sample four times per second without changing rule checks")
 local barEvents
@@ -751,6 +763,22 @@ inventory[13], inventory[14] = 274648, 100
 zone = "Deeprun Tram"
 Trink:UpdateBarSpeed()
 assert(not slot1.speedFrame.shown, "manual speed trinkets must stay quiet on the tram")
+do
+  local oldMoving = IsPlayerMoving
+  IsPlayerMoving = function() return true end
+  inventory[14] = 260308
+  Trink:UpdateBarSpeed(105)
+  finishSpeedCount()
+  assert(not slot1.speedFrame.shown and slot2.speedFrame.shown and slot2.speedBadge.text == "105%",
+    "only Movement trinkets show on-foot speed in the tram area, including ticker samples")
+  slot1.scripts.OnEnter(slot1)
+  assert(speedLine("Total") == nil, "a manually equipped Rose must not show mount stats in the tram")
+  slot1.scripts.OnLeave(slot1)
+  IsPlayerMoving = function() return false end
+  Trink:UpdateBarSpeed(105)
+  assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown, "no badges while riding as a passenger")
+  IsPlayerMoving = oldMoving
+end
 inventory[13], inventory[14] = 202, 100
 inventoryLinks[8], inventoryLinks[10] = nil, nil
 zone, subzone = "Elwynn Forest", ""
@@ -886,12 +914,8 @@ assert(controls and controls.layout and controls.layout.template == "WowStyle1Dr
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
 assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
-assert(controls.movementDelay.slider.minValue == 1 and controls.movementDelay.slider.maxValue == 30
-  and controls.movementDelay.slider.valueStep == 1 and settings.draft.movementDelay == 5
-  and controls.movementDelay.label.text == "Movement delay (5s)")
-controls.movementDelay.slider:SetValue(10)
-assert(controls.movementDelay.label.text == "Movement delay (10s)"
-  and settings.draft.movementDelay == 10 and TrinkDB.movementDelay == nil and controls.save.enabled)
+assert(not controls.movementDelay and settings.draft.movementDelay == nil
+  and controls.layoutHint.relative == controls.dragModifier, "Movement delay belongs in the rule editor")
 assert(controls.size.slider and controls.size.slider.template == "OptionsSliderTemplate"
   and controls.size.slider.minValue == 24 and controls.size.slider.maxValue == 64
   and controls.size.slider.valueStep == 1
@@ -987,7 +1011,7 @@ assert(settings.draft.keys[13][1] == "Q" and bindings.Q == nil
   and controls.keybinds[13].label.text == "Slot 1: Q")
 controls.save.scripts.OnClick(controls.save)
 assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
-    and TrinkDB.movementDelay == 10
+    and TrinkDB.movementDelay == nil
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
     and TrinkDB.showSpeedOnBar == false and TrinkDB.showSwapReports == false
@@ -1014,9 +1038,7 @@ assert(Trink.itemBadgesPreviewEnabled == true and TrinkDB.showItemBadges == fals
 controls.reports:SetChecked(true)
 controls.reports.scripts.OnClick(controls.reports)
 assert(settings.draft.showSwapReports and TrinkDB.showSwapReports == false)
-controls.movementDelay.slider:SetValue(2)
 Trink.barSettingsWindow.controls.cancel.scripts.OnClick(Trink.barSettingsWindow.controls.cancel)
-assert(TrinkDB.movementDelay == 10, "Cancel should keep the previously saved delay")
 assert(Trink.itemBadgesPreviewEnabled == nil and TrinkDB.showItemBadges == false
   and TrinkDB.showSwapReports == false)
 Trink.addonKeybindingsPage:Hide()
@@ -1094,7 +1116,8 @@ assert(Trink.db.items[1].slotMode == "auto" and Trink.db.items[2].slotMode == "a
 for index = 1, 3 do assert(Trink:SetRuleSlot(index, 14)) end
 assert(Trink.db.items[1].environment == "forest")
 assert(Trink.db.items[2].environment == "desert")
-assert(Trink.db.items[2].mountedOnly)
+assert(Trink.db.items[2].mountedOnly and Trink.db.items[2].unequipOnTarget
+    and not Trink.db.items[1].unequipOnTarget and not Trink.db.items[3].unequipOnTarget)
 assert(Trink:NormalizeItems({ { id = 274648, environment = "desert" } })[1].mountedOnly)
 assert(Trink.db.items[3].environment == "cleanse")
 -- Water remains a separate, unconditional choice for pre-equipping Luffa.
@@ -1755,10 +1778,12 @@ advance(0)
 local firstMountSwap = Trink.pending
 assert(firstMountSwap and inventory[firstMountSwap.slot] == firstMountSwap.item)
 frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", firstMountSwap.slot)
-assert(not Trink.pending, "equipment event should confirm the first trinket immediately")
-advance(.2)
+assert(Trink.db.managed[firstMountSwap.slot] == firstMountSwap.item and Trink.pending ~= firstMountSwap,
+  "equipment event should confirm the first trinket immediately")
 local secondMountSwap = Trink.pending
-assert(secondMountSwap and inventory[secondMountSwap.slot] == secondMountSwap.item)
+assert(secondMountSwap and secondMountSwap.slot ~= firstMountSwap.slot
+  and inventory[secondMountSwap.slot] == secondMountSwap.item,
+  "target-aware riding should start the second swap on confirmation")
 frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", secondMountSwap.slot)
 assert(not Trink.pending, "equipment event should confirm the second trinket immediately")
 C_Timer.After(.15, function()
@@ -1853,7 +1878,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.49" then title = widget end
+  if widget.text == "Trink v0.2.50" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -1871,14 +1896,17 @@ assert(filledDefault and otherDefault and emptyDefault and dropDefault and dropL
     .. tostring(dropList) .. ", " .. tostring(preview1) .. ", " .. tostring(preview2)
     .. ", " .. tostring(title))
 assert(itemLevelLine and bindingLine)
-assert(not emptyDefault.shown and filledDefault.width == 380 and otherDefault.width == 380)
+assert(TrinkOptions.width == 766 and Trink.db.windowWidth == 766 and TrinkOptions.height == 720)
+assert(not emptyDefault.shown and filledDefault.width == 353 and otherDefault.width == 353)
+assert(filledDefault.scroll.width == 273 and filledDefault.scrollChild.width == 273,
+  "preview text must stay clear of the icon at the narrower default width")
 assert(filledDefault.height == 110 and otherDefault.height == 110,
   "default heights: " .. tostring(filledDefault.height) .. ", " .. tostring(otherDefault.height))
 assert(listScroll and not listScroll.ScrollBar.shown,
   "list scroll: " .. tostring(listScroll) .. ", shown " .. tostring(listScroll and listScroll.ScrollBar.shown)
   .. ", item count " .. tostring(#Trink.db.items))
 assert(listScroll.anchorX == -28)
-assert(filledDefault.anchorX == 24 and otherDefault.anchorX == 416)
+assert(filledDefault.anchorX == 24 and otherDefault.anchorX == 389)
 assert(string.find(filledDefault.backdrop.bgFile, "UI-Tooltip-Background", 1, true))
 assert(TrinkOptions.banner.height == 72 and TrinkOptions.portrait.width == 70)
 assert(TrinkOptions.settingsButton and TrinkOptions.settingsButton.width == 24
@@ -1965,7 +1993,7 @@ assert(filledDefault.available == false and filledDefault.alpha < 1,
 GameTooltip:Hide()
 filledDefault.scripts.OnEnter(filledDefault)
 assert(GameTooltip.shown and GameTooltip.owner == filledDefault
-  and GameTooltip.lines:find("Left click to open and close character sheet and bags", 1, true)
+  and GameTooltip.lines:find("Left-click to toggle character sheet and bags.", 1, true)
   and not filledDefault.hoverGlow.shown and slot1.previewArt.shown,
   "an uncarried default panel should explain its actions and preview the pair")
 local priorEquipped = inventory[13]
@@ -2009,9 +2037,9 @@ for _, widget in ipairs(widgets) do
   if widget.text == "Trink" then wordmark = widget end
   if widget.text == "By Zivany Dots" then credit = widget end
   if widget.text == "Default trinkets" then defaultHeading = widget end
-  if widget.text == "Conditional trinket overrides" then overrideHeading = widget end
+  if widget.text == "Auto-equip rules" then overrideHeading = widget end
   if widget.text == "Enabled" and widget.parent == TrinkOptions then enabledHeading = widget end
-  if widget.text == "Location / Activity" and widget.parent == TrinkOptions then locationHeading = widget end
+  if widget.text == "Equip when" and widget.parent == TrinkOptions then locationHeading = widget end
   if widget.text == "Drag and drop a trinket to add." then dropHint = widget end
   if widget.text == "Where am I?" and widget.parent == TrinkOptions then whereControl = widget end
   if widget.parent == TrinkOptions and rawget(widget, "color") and widget.color[1] == 1
@@ -2023,22 +2051,33 @@ assert(wordmark and credit and wordmark.parent == TrinkOptions and credit.parent
 assert(overrideHeading and overrideHeading.anchorY == -297)
 assert(defaultHeading and dropHint and locationHeading and enabledHeading)
 assert(defaultHeading.anchorY == -111)
+do
+  local priority
+  for _, widget in ipairs(widgets) do
+    if widget.parent == TrinkOptions then
+      if widget.text == "Priority" then priority = widget end
+      assert(widget.text ~= "Location / Activity" and widget.text ~= "Rule" and widget.text ~= "Order")
+    end
+  end
+  assert(priority and priority.anchorX == 25 + TrinkOptions.rows[1].up.anchorX)
+  assert(dropHint.textColor[3] > 0, "the drop hint should use a softer gold")
+end
 for _, widget in ipairs(widgets) do
   if widget.parent == TrinkOptions then
     assert(widget.text ~= "Slot 1 (default)" and widget.text ~= "Slot 2 (default)")
   end
 end
 assert(#dividers == 2 and dividers[1].anchorY == -129 and dividers[2].anchorY == -325)
-assert(dividers[1].height == 1 and dividers[1].width == 730 and dividers[2].width == 730)
+assert(dividers[1].height == 1 and dividers[1].width == 718 and dividers[2].width == 718)
 for _, widget in ipairs(widgets) do
   assert(widget.text ~= "Set your default trinkets to equip when no conditions are met."
     and widget.text ~= "Add additional trinkets and set their conditions for equipping. Dimmed items are backups and higher order takes priority.")
 end
 TrinkOptions.defaultHeadingHit.scripts.OnEnter(TrinkOptions.defaultHeadingHit)
-assert(GameTooltip.shown and GameTooltip.lines:find("Set your default trinkets", 1, true))
+assert(GameTooltip.shown and GameTooltip.lines:find("Equipped when no auto-equip rule applies.", 1, true))
 TrinkOptions.defaultHeadingHit.scripts.OnLeave(TrinkOptions.defaultHeadingHit)
 TrinkOptions.overrideHeadingHit.scripts.OnEnter(TrinkOptions.overrideHeadingHit)
-assert(GameTooltip.shown and GameTooltip.lines:find("Add additional trinkets", 1, true))
+assert(GameTooltip.shown and GameTooltip.lines:find("More specific rules take priority.", 1, true))
 TrinkOptions.overrideHeadingHit.scripts.OnLeave(TrinkOptions.overrideHeadingHit)
 assert(not GameTooltip.shown and not TrinkOptions.planPreview)
 assert(TrinkOptions.overrideDivider == dividers[2] and TrinkOptions.overrideBlocker)
@@ -2046,9 +2085,9 @@ assert(TrinkOptions.autoToggle.checked and TrinkOptions.autoToggle.stateLabel.te
 assert(TrinkOptions.autoToggle.point == "RIGHT"
   and TrinkOptions.autoToggle.relative == TrinkOptions.overrideDivider
   and TrinkOptions.autoToggle.relativePoint == "RIGHT"
-  and TrinkOptions.autoToggle.anchorX == 42 and TrinkOptions.autoToggle.anchorY == 5)
-assert(TrinkOptions.overrideTabs.enabled.anchorX == 270
-  and TrinkOptions.overrideTabs.disabled.anchorX == 386
+  and TrinkOptions.autoToggle.anchorX == 0 and TrinkOptions.autoToggle.anchorY == 21)
+assert(TrinkOptions.overrideTabs.enabled.anchorX == 202
+  and TrinkOptions.overrideTabs.disabled.anchorX == 318
   and TrinkOptions.overrideTabs.enabled.anchorY - TrinkOptions.overrideTabs.enabled.height
     - TrinkOptions.overrideDivider.anchorY == 10,
   "override tabs need space above the divider and alignment beside the heading")
@@ -2081,7 +2120,7 @@ assert(dropHint.shown and dropHint.height >= 30)
 local existingItems = Trink.db.items
 Trink.db.items = {}
 Trink:RefreshPanel()
-assert(dropHint.shown and dropHint.width == 753 and dropHint.height == 287 and dropHint.anchorY == 0,
+assert(dropHint.shown and dropHint.width == 699 and dropHint.height == 287 and dropHint.anchorY == 0,
   "drop hint: " .. tostring(dropHint.shown) .. ", " .. tostring(dropHint.width)
     .. ", " .. tostring(dropHint.height) .. ", " .. tostring(dropHint.anchorY))
 Trink.db.items = existingItems
@@ -2114,40 +2153,66 @@ assert(not otherDefault.link.shown and otherDefault.itemID == nil and not Trink:
 Trink:RefreshPanel()
 assert(luffaRow and luffaRow.link.shown and luffaRow.up.width == 18 and luffaRow.down.width == 18)
 assert(luffaRow.condition.text == "Swimming and submerged")
-luffaRow.argentDawn.scripts.OnEnter(luffaRow.argentDawn)
+assert(not luffaRow.cog and luffaRow.condition.parent == luffaRow.rule
+  and luffaRow.condition.textColor[3] == 1 and not luffaRow.detail.shown)
+luffaRow.rule.scripts.OnEnter(luffaRow.rule)
 assert(GameTooltip.text == "Water"
-  and GameTooltip.lines:find("Swimming and submerged", 1, true))
-luffaRow.argentDawn.scripts.OnLeave(luffaRow.argentDawn)
+  and GameTooltip.lines:find("Equips while swimming or submerged.", 1, true)
+  and GameTooltip.lines:find("Click to edit this rule.", 1, true)
+  and luffaRow.condition.textColor[2] == .82 and luffaRow.condition.textColor[3] == 0)
+luffaRow.rule.scripts.OnLeave(luffaRow.rule)
+assert(not GameTooltip.shown and luffaRow.condition.textColor[3] == 1)
 do
   -- A rule change rebalances pinned slots, including unrelated mounted rows.
   local original = Trink.db.items
   Trink.db.items = Trink:NormalizeItems(original)
-  luffaRow.kind.scripts.OnClick(luffaRow.kind)
+  luffaRow.rule.scripts.OnClick(luffaRow.rule)
   local editor = TrinkOptions.ruleEditor
-  assert(editor.kind.text == "Water", "saved Water preference changed")
+  assert(editor.kind.text == "Water" and not editor.movementDelay:IsShown(), "saved Water preference changed")
   editor.kind.scripts.OnClick(editor.kind)
   assert(editor.kind.text == "Cleanse" and editor.configured[1].category == "Cleanse"
-    and editor.extraHeading.text == "Limit to")
-  assert(luffaRow.kind.text == "Cleanse" and luffaRow.condition.text == "Removable debuff")
-  for _, hit in ipairs({ editor.placeRows[1], luffaRow.argentDawn }) do
+    and editor.extraHeading.text == "Location restrictions (optional)" and not editor.movementDelay:IsShown())
+  assert(not luffaRow.kind and luffaRow.condition.text == "Removable debuff")
+  for _, hit in ipairs({ editor.placeRows[1], luffaRow.rule }) do
     hit.scripts.OnEnter(hit)
-    assert(GameTooltip.text == "Cleanse" and GameTooltip.lines:find("Bleed anywhere", 1, true)
+    assert(GameTooltip.text == "Cleanse" and GameTooltip.lines:find("Bleed — Anywhere", 1, true)
       and GameTooltip.lines:find("Poison and Disease", 1, true)
-      and GameTooltip.lines:find("30-second", 1, true))
+      and GameTooltip.lines:find("Equips only if the debuff will last long enough", 1, true)
+      and not GameTooltip.lines:find("Click to use", 1, true))
+    assert((GameTooltip.lines:find("Click to edit this rule.", 1, true) ~= nil) == (hit == luffaRow.rule))
     hit.scripts.OnLeave(hit)
   end
   editor.done.scripts.OnClick(editor.done)
   local testRow = Trink.db.items[luffaRow.index]
   for id, label in pairs({ [260308] = "Running and swimming", [2820] = "Running" }) do
     testRow.id, testRow.environment = id, "water"
-    luffaRow.kind.scripts.OnClick(luffaRow.kind)
+    luffaRow.rule.scripts.OnClick(luffaRow.rule)
+    assert(not editor.movementDelay:IsShown())
     editor.kind.scripts.OnClick(editor.kind)
-    assert(editor.kind.text == "Movement" and luffaRow.kind.text == "Movement"
-      and editor.extraHeading.text == "Limit to" and editor.configured[1].category == "Movement"
-      and luffaRow.condition.text == label .. " (10s)", "Movement picker and saved delay")
-    luffaRow.argentDawn.scripts.OnEnter(luffaRow.argentDawn)
-    assert(GameTooltip.text == "Movement" and GameTooltip.lines:find(label, 1, true))
-    luffaRow.argentDawn.scripts.OnLeave(luffaRow.argentDawn)
+    assert(editor.kind.text == "Movement" and luffaRow.rule:IsShown()
+      and editor.extraHeading.text == "Location restrictions (optional)" and editor.configured[1].category == "Movement"
+      and editor.movementDelay:IsShown() and editor.movementDelay.value == 2
+      and luffaRow.condition.text == label:gsub(" and ", " or ") .. " (2s)", "Movement picker and default delay")
+    luffaRow.rule.scripts.OnEnter(luffaRow.rule)
+    local activity = id == 260308 and "running or swimming" or "running"
+    assert(GameTooltip.text == "Movement"
+      and GameTooltip.lines:find("Equips after 2 seconds of " .. activity .. ".", 1, true)
+      and GameTooltip.lines:find("1 second at rest", 1, true)
+      and GameTooltip.lines:find("living hostile or neutral unit", 1, true)
+      and not GameTooltip.lines:find("beside Equip when", 1, true)
+      and GameTooltip.lines:find("Click to edit this rule.", 1, true))
+    assert((GameTooltip.lines:find("Use it from the trinket bar", 1, true) ~= nil) == (id == 2820))
+    assert(GameTooltip.allLinesWhite, "Movement descriptions and edit hints should use the same white text")
+    luffaRow.rule.scripts.OnLeave(luffaRow.rule)
+    editor.movementDelay.scripts.OnEnter(editor.movementDelay)
+    assert(GameTooltip.lines == " | How long you must keep moving before this trinket equips.")
+    editor.movementDelay.scripts.OnLeave(editor.movementDelay)
+    testRow.movementDelay = 1
+    editor.placeRows[1].scripts.OnEnter(editor.placeRows[1])
+    assert(GameTooltip.lines:find("Equips after 1 second of " .. activity .. ".", 1, true)
+      and not GameTooltip.lines:find("Click to edit", 1, true))
+    editor.placeRows[1].scripts.OnLeave(editor.placeRows[1])
+    testRow.movementDelay = 2
     editor.done.scripts.OnClick(editor.done)
   end
   Trink.db.items = original
@@ -2155,17 +2220,17 @@ do
 end
 assert(luffaRow.link.badgeState == "active" and luffaRow.link.text.textColor[1] == 1
   and luffaRow.link.text.textColor[2] == .82)
-assert(luffaRow.item.width == 173 and luffaRow.remove.anchorX == 729)
+assert(luffaRow.item.width == 241 and luffaRow.remove.anchorX == 677 and luffaRow.rule.width == 240)
 assert(luffaRow.link.parent == luffaRow and luffaRow.link.width == 18)
-assert(luffaRow.enabled.anchorX == 175 and luffaRow.link.relative == luffaRow.enabled
+assert(luffaRow.enabled.anchorX == 243 and luffaRow.link.relative == luffaRow.enabled
   and luffaRow.link.anchorX == 4)
-assert(luffaRow.link.text.justifyH == "LEFT" and luffaRow.name.width == 111)
+assert(luffaRow.link.text.justifyH == "LEFT" and luffaRow.name.width == 179)
 luffaRow.link.mouseOver = true
 assert(luffaRow.link:GetFrameLevel() > luffaRow.item:GetFrameLevel())
 luffaRow.link.scripts.OnEnter(luffaRow.link)
 assert(GameTooltip.text == "Enabled in Buff Rag")
 assert(GameTooltip.lines:find(TrinkCleanse.Get(19141).label, 1, true)
-  and GameTooltip.lines:find("matching debuff remains", 1, true))
+  and GameTooltip.lines:find("Available on Buff Rag's self frame when equipped.", 1, true))
 assert(GameTooltip.owner == luffaRow.link and GameTooltip.shown)
 luffaRow.item.scripts.OnEnter(luffaRow.item)
 luffaRow.item.scripts.OnLeave(luffaRow.item)
@@ -2181,8 +2246,10 @@ luffaRow.item.scripts.OnLeave(luffaRow.item)
 assert(luffaRow.hoverGlow.shown,
   "entering the icon from the row must not clear the pair preview")
 luffaRow.iconHit.scripts.OnEnter(luffaRow.iconHit)
-assert(GameTooltip.link == "item:19141" and GameTooltip.owner == luffaRow.iconHit
-  and GameTooltip.shown, "only the trinket icon should open item details")
+assert(not GameTooltip.link and GameTooltip.text == "item 19141" and GameTooltip.owner == luffaRow.iconHit
+  and GameTooltip.lines:find("Use: Test effect 19141", 1, true)
+  and not GameTooltip.lines:find("Item Level", 1, true)
+  and GameTooltip.shown, "show the hovered trinket without invoking equipped comparisons")
 luffaRow.iconHit.mouseOver = false
 luffaRow.item.mouseOver = true
 luffaRow.iconHit.scripts.OnLeave(luffaRow.iconHit)
@@ -2213,12 +2280,7 @@ for _, id in ipairs({ 17744, 274444, 274445, 765433 }) do
   local description = GameTooltip.lines
   assert(description:find(TrinkCleanse.Get(id).label, 1, true),
     "Buff Rag tooltip omitted cleanser ability: " .. id)
-  if id == 17744 or id == 765433 then
-    assert(description:find("matching debuff remains", 1, true))
-  else
-    assert(description:find("in or out of combat", 1, true)
-      and not description:find("matching debuff remains", 1, true))
-  end
+  assert(description:find("Available on Buff Rag's self frame when equipped.", 1, true))
   luffaRow.link.scripts.OnLeave(luffaRow.link)
 end
 BuffRag.TrinkCleanseCandidates = nil
@@ -2269,7 +2331,7 @@ assert(luffaRow.link.shown and luffaRow.link.badgeState == "missing"
   and luffaRow.link.text.textColor[1] == .55)
 luffaRow.link.scripts.OnEnter(luffaRow.link)
 assert(GameTooltip.text == "Buff Rag link inactive" and GameTooltip.owner == luffaRow.link
-  and GameTooltip.lines:find("Install and enable Buff Rag", 1, true)
+  and GameTooltip.lines:find("Install Buff Rag to enable this integration.", 1, true)
   and GameTooltip.lines:find(TrinkCleanse.Get(19141).label, 1, true))
 luffaRow.link.scripts.OnLeave(luffaRow.link)
 local roseEntry, roseRow
@@ -2282,7 +2344,7 @@ end
 assert(roseEntry and roseEntry.mountedOnly and not roseRow.link.shown)
 assert(roseRow.ride and roseRow.ride.shown and roseRow.ride.text.text == "RG"
   and roseRow.ride.relative == roseRow.enabled and roseRow.ride.anchorX == 4
-  and roseRow.condition.text == "Desert (mounted)"
+  and not roseRow.kind and roseRow.condition.text == "Mounted in a desert"
   and not roseRow.ride.scripts.OnClick,
   "Enabled should precede the riding badge and the mounted condition")
 local realRidingStatus = Trink.RidingGearStatus
@@ -2296,7 +2358,7 @@ GameTooltip.AddLine = function(self, line)
   priorAddLine(self, line)
 end
 roseRow.ride.scripts.OnEnter(roseRow.ride)
-assert(GameTooltip.text == "Riding gear: 0/2 loaded"
+assert(GameTooltip.text == "Riding gear (0/2 found)"
   and capturedGearLines[1]:find("Enchant Gloves - Riding Skill\\n          Not found", 1, true)
   and capturedGearLines[3]:find("Mithril Spurs\\n          Not found", 1, true)
   and capturedGearLines[1]:find("spell_holy_greaterheal", 1, true)
@@ -2314,7 +2376,7 @@ assert(roseRow.ride.gearState == "some" and roseRow.ride.text.textColor[1] == 1
   and roseRow.ride.text.textColor[2] == .7,
   "some badge: " .. tostring(roseRow.ride.gearState) .. ", "
     .. tostring(roseRow.ride.text.textColor[2]))
-assert(GameTooltip.text == "Riding gear: 1/2 loaded",
+assert(GameTooltip.text == "Riding gear (1/2 found)",
   "some tooltip header: " .. tostring(GameTooltip.text))
 assert(table.concat(capturedGearLines, " | "):find("|cff1eff00Spurred Boots|r (in bags)", 1, true),
   "some tooltip lines: " .. table.concat(capturedGearLines, " | "))
@@ -2329,7 +2391,7 @@ Trink:RefreshPanel()
 capturedGearLines = {}
 roseRow.ride.scripts.OnEnter(roseRow.ride)
 assert(roseRow.ride.gearState == "all" and roseRow.ride.text.textColor[2] == .82
-  and GameTooltip.text == "Riding gear: 2/2 loaded"
+  and GameTooltip.text == "Riding gear (2/2 found)"
   and table.concat(capturedGearLines, " | "):find("|cff1eff00Riding Gloves|r (equipped)", 1, true))
 roseRow.ride.scripts.OnLeave(roseRow.ride)
 local oldDefaultForRiding = Trink.db.defaults[13]
@@ -2342,7 +2404,7 @@ Trink:RefreshPanel()
 assert(filledDefault.ride and filledDefault.ride.shown and filledDefault.ride.gearState == "all",
   "a mounted-speed default should also show the riding gear badge")
 filledDefault.ride.scripts.OnEnter(filledDefault.ride)
-assert(GameTooltip.shown and GameTooltip.text == "Riding gear: 2/2 loaded",
+assert(GameTooltip.shown and GameTooltip.text == "Riding gear (2/2 found)",
   "the default panel's riding badge should retain its own status tooltip")
 filledDefault.scripts.OnLeave(filledDefault)
 assert(GameTooltip.shown, "leaving a default panel must not close its badge tooltip")
@@ -2466,8 +2528,10 @@ carrotRow.item.scripts.OnEnter(carrotRow.item)
 assert(not carrotRow.hoverGlow.shown and not GameTooltip.shown,
   "disabled items should not preview an equipped pair")
 carrotRow.iconHit.scripts.OnEnter(carrotRow.iconHit)
-assert(GameTooltip.link == "item:11122" and GameTooltip.shown,
-  "a disabled row's icon should still show its item details")
+assert(not GameTooltip.link and GameTooltip.text == "item 11122" and GameTooltip.shown
+  and GameTooltip.lines:find("Use: Test effect 11122", 1, true)
+  and GameTooltip.lines:find("Disabled", 1, true) and not GameTooltip.lines:find("Right-click", 1, true),
+  "a disabled row's icon should show only its own details and status")
 carrotRow.iconHit.scripts.OnLeave(carrotRow.iconHit)
 TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
 carrotRow.item.scripts.OnLeave(carrotRow.item)
@@ -2477,7 +2541,7 @@ Trink:RefreshPanel()
 GameTooltip:Hide()
 filledDefault.scripts.OnEnter(filledDefault)
 assert(GameTooltip.shown and GameTooltip.owner == filledDefault
-  and GameTooltip.lines:find("Right click to unload", 1, true)
+  and GameTooltip.lines:find("Right-click to clear this slot.", 1, true)
   and not filledDefault.hoverGlow.shown
   and slot1.previewArt.shown,
   "a filled default panel should explain its actions and preview the pair")
@@ -2565,7 +2629,8 @@ assert(lastRow.number.text == tostring(#Trink.db.items) .. ".")
 assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text == "Auto",
   "new conditional trinkets should use automatic slot placement")
 lastRow.slot.scripts.OnEnter(lastRow.slot)
-assert(GameTooltip.text == "Auto slot" and GameTooltip.shown)
+assert(GameTooltip.text == "Auto slot" and GameTooltip.shown
+  and GameTooltip.lines:find("Uses either slot.", 1, true))
 lastRow.slot.scripts.OnLeave(lastRow.slot)
 lastRow.slot.scripts.OnClick(lastRow.slot)
 assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
@@ -2579,7 +2644,7 @@ itemHover.scripts.OnEnter(itemHover)
 assert(not GameTooltip.shown and lastRow.iconHit,
   "row/name hover should not open the item tooltip")
 lastRow.iconHit.scripts.OnEnter(lastRow.iconHit)
-assert(GameTooltip.link == "item:501" and GameTooltip.shown)
+assert(not GameTooltip.link and GameTooltip.text == "item 501" and GameTooltip.shown)
 lastRow.iconHit.scripts.OnLeave(lastRow.iconHit)
 itemHover.scripts.OnLeave(itemHover)
 assert(not GameTooltip.shown)
@@ -2598,27 +2663,41 @@ for _, widget in ipairs(widgets) do
   if widget.index == #Trink.db.items and widget:IsShown() then disabledRow = widget end
 end
 assert(disabledRow and disabledRow.bankLocation.text == "Missing"
-  and disabledRow.condition.text == "Select a rule type"
-  and disabledRow.kind.text == "Choose type"
+  and disabledRow.condition.text == "Configure rule..."
+  and disabledRow.rule.shown and not disabledRow.cog
   and disabledRow.autoBank.shown and disabledRow.autoBank.checked,
-  "disabled rows must retain their rule and show bank location and auto-store")
+  "disabled rows must retain their rule and show bank location and Auto-bank")
+disabledRow.bankLocationHit.scripts.OnEnter(disabledRow.bankLocationHit)
+assert(GameTooltip.text == "Missing" and GameTooltip.lines:find("bags, equipment or bank", 1, true))
+disabledRow.bankLocationHit.scripts.OnLeave(disabledRow.bankLocationHit)
+disabledRow.rule.scripts.OnEnter(disabledRow.rule)
+assert(GameTooltip.lines:find("Click to configure this rule.", 1, true))
+disabledRow.rule.scripts.OnLeave(disabledRow.rule)
+disabledRow.remove.scripts.OnEnter(disabledRow.remove)
+assert(GameTooltip.text == "Remove this trinket from Trink"
+  and GameTooltip.lines:find("Your item will not be deleted.", 1, true))
+disabledRow.remove.scripts.OnLeave(disabledRow.remove)
 disabledRow.enabled:SetChecked(true)
 disabledRow.enabled.scripts.OnClick(disabledRow.enabled)
 assert(not Trink.db.items[#Trink.db.items].enabled)
 bag[#bag + 1] = 501
 Trink:RefreshPanel()
 assert(disabledRow.bankLocation.text == "In bags"
-  and disabledRow.condition.text == "Select a rule type")
+  and disabledRow.condition.text == "Configure rule...")
 disabledRow.enabled:SetChecked(true)
 disabledRow.enabled.scripts.OnClick(disabledRow.enabled)
 assert(Trink.db.items[#Trink.db.items].enabled)
 TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
 assert(not disabledRow.autoBank.shown and not disabledRow.bankStore.shown)
 
--- A row keeps one Rule button and a plain condition; the editor owns location input.
-lastRow.kind.scripts.OnClick(lastRow.kind)
+-- A click anywhere in the summary opens the editor, including unconfigured rows.
+lastRow.rule.scripts.OnEnter(lastRow.rule)
+lastRow.rule.scripts.OnLeave(lastRow.rule)
+assert(lastRow.condition.textColor[1] < .5 and lastRow.condition.textColor[3] == 1
+  and lastRow.condition.anchorY == 0, "unconfigured rules return to blue after hovering")
+lastRow.rule.scripts.OnClick(lastRow.rule)
 local ruleEditor = TrinkOptions.ruleEditor
-assert(ruleEditor and ruleEditor.shown and lastRow.condition.text == "Select a rule type")
+assert(ruleEditor and ruleEditor.shown and lastRow.condition.text == "Configure rule...")
 assert(TrinkOptions.message.point == "BOTTOMLEFT"
   and TrinkOptions.message.anchorX == 24 and TrinkOptions.message.anchorY == 50
   and TrinkOptions.message.fadeDriver,
@@ -2629,11 +2708,13 @@ assert(TrinkOptions.message.point == "BOTTOMLEFT"
     .. tostring(TrinkOptions.message.fadeDriver))
 assert(ruleEditor.width == 492 and ruleEditor.height < 400
   and ruleEditor.backdropColor[1] == .07 and ruleEditor.CloseButton
-  and ruleEditor.tableScroll and ruleEditor.tabs.raid.selected.shown,
+  and ruleEditor.tableScroll and not ruleEditor.tabs.zone.shown and not ruleEditor.tabs.raid.shown
+  and not ruleEditor.extraHeading.shown and not ruleEditor.extraHere.shown and not ruleEditor.lowerDivider.shown,
   "the rule editor must size its settings window to its conditions")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "forest"
-  and lastRow.condition.text == "Forest & Grassland")
+  and lastRow.condition.text == "Forest & Grassland" and ruleEditor.tabs.zone.selected.shown
+  and ruleEditor.extraHeading.shown and ruleEditor.lowerDivider.shown)
 ruleEditor.biome.scripts.OnClick(ruleEditor.biome)
 assert(Trink.db.items[#Trink.db.items].environment == "marsh"
   and lastRow.condition.text == "Marsh & Swamp")
@@ -2643,18 +2724,20 @@ assert(Trink.db.items[#Trink.db.items].environment == "instance"
   "legacy instance rules must use a dropdown")
 ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
 assert(Trink.db.items[#Trink.db.items].instanceName == "Alcaz Prison"
-  and lastRow.condition.text == "Dungeons")
+  and ruleEditor.placeRows[1].category.text == "Dungeon"
+  and lastRow.condition.text == "Alcaz Prison")
 Trink.db.items[#Trink.db.items].instanceName = "Barrow Deeps"
 ruleEditor:Refresh()
 ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
 assert(Trink.db.items[#Trink.db.items].instanceName == "Hyjal Summit"
   and Trink.db.items[#Trink.db.items].instanceID == nil
-  and lastRow.condition.text == "Raids",
+  and ruleEditor.placeRows[1].category.text == "Raid"
+  and lastRow.condition.text == "Hyjal Summit",
   "the instance dropdown must offer raids")
 local uiSavedZone = zone
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "zone"
-  and lastRow.kind.text == "Zone")
+  and ruleEditor.kind.text == "Zone")
 local beforeInvalidHere = Trink.db.items[#Trink.db.items].zoneName
 ruleEditor.here.scripts.OnClick(ruleEditor.here)
 assert(Trink.db.items[#Trink.db.items].zoneName == beforeInvalidHere,
@@ -2662,29 +2745,36 @@ assert(Trink.db.items[#Trink.db.items].zoneName == beforeInvalidHere,
 zone, instanceName, instanceType, instanceID = "Western Plaguelands", "", "none", nil
 ruleEditor.here.scripts.OnClick(ruleEditor.here)
 assert(Trink.db.items[#Trink.db.items].zoneName == "Western Plaguelands"
-  and lastRow.condition.text == "Zones")
+  and lastRow.condition.text == "Western Plaguelands")
 ruleEditor.place:SetText("Eastern Plaguelands")
 ruleEditor.place.scripts.OnEditFocusLost(ruleEditor.place)
 assert(Trink.db.items[#Trink.db.items].zoneName == "Eastern Plaguelands"
-  and lastRow.condition.text == "Zones")
+  and lastRow.condition.text == "Eastern Plaguelands")
 zone, instanceName, instanceType, instanceID =
   uiSavedZone, "The Temple of Atal'Hakkar", "party", 109
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "argentdawn"
-  and lastRow.kind.text == "Argent Dawn" and lastRow.argentDawn.shown
+  and lastRow.rule.shown and not lastRow.detail.shown
   and lastRow.condition.text == "Argent Dawn areas" and not ruleEditor.place.shown)
-lastRow.argentDawn.scripts.OnEnter(lastRow.argentDawn)
+lastRow.rule.scripts.OnEnter(lastRow.rule)
 assert(GameTooltip.shown and GameTooltip.text == "Argent Dawn areas"
   and GameTooltip.lines:find("Western Plaguelands", 1, true)
   and GameTooltip.lines:find("Eastern Plaguelands", 1, true)
   and GameTooltip.lines:find("Scholomance", 1, true)
   and GameTooltip.lines:find("Stratholme", 1, true))
-lastRow.argentDawn.scripts.OnLeave(lastRow.argentDawn)
+lastRow.rule.scripts.OnLeave(lastRow.rule)
 assert(not GameTooltip.shown)
 local compactHeight = ruleEditor.height
 local mainFeedbackBefore = TrinkOptions.message.text
 ruleEditor.extraHere.scripts.OnClick(ruleEditor.extraHere)
-assert(ruleEditor.feedback.text == "Use Here while in a raid."
+assert(ruleEditor.extraCategoryValue == "dungeon" and ruleEditor.tabs.dungeon.selected.shown
+  and ruleEditor.extraPlace.text == "The Temple of Atal'Hakkar"
+  and ruleEditor.pendingInstanceID == 109 and #ruleEditor.configured == 1,
+  "Here should select the correct tab and wait for Add")
+ruleEditor.tabs.raid.scripts.OnClick(ruleEditor.tabs.raid)
+assert(ruleEditor.pendingInstanceID == nil and ruleEditor.extraPlace.text == "")
+ruleEditor.add.scripts.OnClick(ruleEditor.add)
+assert(ruleEditor.feedback.text == "Enter or choose a place first."
   and ruleEditor.feedback.point == "BOTTOMLEFT"
   and ruleEditor.feedback.anchorX == 12
   and TrinkOptions.message.text == mainFeedbackBefore,
@@ -2701,14 +2791,14 @@ assert(ruleEditor.feedback.text == "" and ruleEditor.feedback.alpha == 0
   "rule feedback must disappear after five seconds")
 setTestTime(feedbackStart)
 assert(ruleEditor.title.text == "item " .. Trink.db.items[#Trink.db.items].id
-    .. " conditional rules"
+    .. " — Equip rules"
   and ruleEditor.icon.texture == "item-icon-" .. Trink.db.items[#Trink.db.items].id
   and ruleEditor.icon.width == 28 and ruleEditor.icon.height == 28
-  and ruleEditor.ruleLabel.text == "Main rule"
+  and ruleEditor.ruleLabel.text == "Equip when"
   and ruleEditor.extraPlace.shown and ruleEditor.extraHere.shown
   and ruleEditor.extraHere.text == "Here"
   and ruleEditor.extraPlace.anchorX == 80 and ruleEditor.extraPick.anchorX == 304
-  and ruleEditor.add.anchorX == 340 and ruleEditor.extraNegative.anchorX == 406
+  and ruleEditor.add.anchorX == 422 and ruleEditor.extraNegative.anchorX == 338
   and ruleEditor.extraPlaceholder.text == "Select Raid..."
   and ruleEditor.extraPick.text == "v" and not ruleEditor.note
   and ruleEditor.tabs.raid.selected.shown
@@ -2736,7 +2826,7 @@ assert(ruleEditor.extraPlace.text == "Hyjal Summit"
   and #(Trink.db.items[#Trink.db.items].extraPlaces or {}) == 0)
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[1].name == "Hyjal Summit"
-  and lastRow.condition.text == "Argent Dawn areas, Raids"
+  and lastRow.condition.text == "Argent Dawn areas" and lastRow.detail.text == "Also in Hyjal Summit"
   and ruleEditor.placeRows[2].place.text == "Hyjal Summit"
   and ruleEditor.placeRows[2].remove.text == "X"
   and ruleEditor.height > compactHeight,
@@ -2748,7 +2838,7 @@ ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
 assert(#Trink.db.items[#Trink.db.items].extraPlaces == 1)
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[2].category == "dungeon"
-  and lastRow.condition.text == "Argent Dawn areas, Raids, Dungeons"
+  and lastRow.condition.text == "Argent Dawn areas" and lastRow.detail.text == "Also in 1 raid, 1 dungeon"
   and Trink.db.items[#Trink.db.items].extraPlaces[2].name == "Alcaz Prison",
   "the dungeon dropdown must include Forever dungeons")
 ruleEditor.extraPlace:SetText("Black")
@@ -2773,15 +2863,15 @@ ruleEditor.extraPlace:SetText("Stratholme")
 ruleEditor.extraPlace.scripts.OnTextChanged(ruleEditor.extraPlace, true)
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[4].negative
-  and ruleEditor.placeRows[5].negative.text == "Yes"
-  and lastRow.condition.text:find("excludes", 1, true)
+  and ruleEditor.placeRows[5].action.text == "Exclude"
+  and lastRow.detail.text:find("Excludes 1 dungeon", 1, true)
   and not ruleEditor.extraNegative:GetChecked(),
   "the Exclude checkbox must store and display a negative place")
-lastRow.argentDawn.scripts.OnEnter(lastRow.argentDawn)
+lastRow.rule.scripts.OnEnter(lastRow.rule)
 assert(GameTooltip.lines:find("Hyjal Summit", 1, true)
   and GameTooltip.lines:find("Except: Stratholme", 1, true),
   "the condition tooltip must distinguish included and excluded places")
-lastRow.argentDawn.scripts.OnLeave(lastRow.argentDawn)
+lastRow.rule.scripts.OnLeave(lastRow.rule)
 ruleEditor.tabs.battleground.scripts.OnClick(ruleEditor.tabs.battleground)
 assert(ruleEditor.tabs.battleground.selected.shown
   and ruleEditor.extraCategoryValue == "battleground"
@@ -2801,7 +2891,7 @@ ruleEditor.tabs.zone.scripts.OnClick(ruleEditor.tabs.zone)
 assert(ruleEditor.tabs.zone.selected.shown and ruleEditor.extraCategoryValue == "zone"
   and ruleEditor.extraPlace.shown and ruleEditor.extraHere.shown
   and ruleEditor.extraPick.shown and ruleEditor.extraPick.text == "v"
-  and ruleEditor.extraPlaceholder.text == "Type a zone...")
+  and ruleEditor.extraPlaceholder.text == "Select Zone...")
 ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
 assert(ruleEditor.extraPlace.text == "Alterac Mountains"
   and ruleEditor.extraPick.text == "X"
@@ -2872,8 +2962,8 @@ Trink:RefreshPanel(); ruleEditor:Refresh()
 assert(not ruleEditor.tableScroll.ScrollBar.shown)
 ruleEditor.placeRows[1].remove.scripts.OnClick(ruleEditor.placeRows[1].remove)
 assert(Trink.db.items[#Trink.db.items].environment == "places"
-  and lastRow.condition.text == "Raids, Dungeons"
-  and ruleEditor.placeRows[1].category.text == "Raids",
+  and lastRow.condition.text == "1 raid, 1 dungeon" and not lastRow.detail.shown
+  and ruleEditor.placeRows[1].category.text == "Raid",
   "removing the broad Argent Dawn condition must retain the selected places")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "water")
@@ -2921,19 +3011,23 @@ end
 assert(grip)
 cursorX, cursorY = 1000, 600
 grip.scripts.OnMouseDown(grip, "LeftButton")
+cursorX = 900
+grip.scripts.OnUpdate(grip)
+assert(TrinkOptions.width == 766 and lastRow.rule.width == 240,
+  "the resize grip must clamp to the new minimum width")
 cursorX, cursorY = 1090, 510
 grip.scripts.OnUpdate(grip)
-assert(Trink.db.windowWidth == 920 and Trink.db.windowHeight == 820)
+assert(Trink.db.windowWidth == 866 and Trink.db.windowHeight == 820)
 assert(not listScroll.ScrollBar.shown and listScroll.anchorX == -28)
-assert(dropHint.shown and dropHint.width == 853 and dropHint.height >= 30)
-assert(TrinkOptions.banner.width == 912)
-assert(filledDefault.width == 430 and otherDefault.width == 430 and otherDefault.anchorX == 466)
-assert(lastRow.item.width == 223 and lastRow.name.width == 161)
-assert(lastRow.enabled.anchorX == 225 and lastRow.kind.anchorX == 293
-  and lastRow.condition.anchorX == 398 and lastRow.condition.width == 309
-  and lastRow.argentDawn.width == 304 and lastRow.slot.anchorX == 717)
-assert(enabledHeading.anchorX == 250 and locationHeading.anchorX == 423,
-  "the table should expand between trinket names and Enabled, and between location and Slot")
+assert(dropHint.shown and dropHint.width == 799 and dropHint.height >= 30)
+assert(TrinkOptions.banner.width == 858)
+assert(filledDefault.width == 403 and otherDefault.width == 403 and otherDefault.anchorX == 439)
+assert(lastRow.item.width == 307 and lastRow.name.width == 245)
+assert(lastRow.enabled.anchorX == 309 and lastRow.rule.anchorX == 379
+  and lastRow.condition.anchorX == 0 and lastRow.condition.width == 266
+  and lastRow.rule.width == 274 and lastRow.slot.anchorX == 663)
+assert(enabledHeading.anchorX == 334 and locationHeading.anchorX == 404,
+  "the column headers must follow the larger share of extra width given to trinket names")
 grip.scripts.OnMouseUp(grip, "LeftButton")
 local liveItems = Trink.db.items
 Trink.db.items = {
@@ -2986,7 +3080,7 @@ assert(TrinkOptions:IsShown() and not Trink.savePrompt:IsShown())
 Trink:RequestPanelClose()
 Trink.savePrompt.discard.scripts.OnClick(Trink.savePrompt.discard)
 assert(not TrinkOptions:IsShown() and Trink.db == TrinkDB and not Trink.editingOptions)
-assert(TrinkDB.items[1].enabled == savedEnabled and TrinkDB.windowWidth == 920
+assert(TrinkDB.items[1].enabled == savedEnabled and TrinkDB.windowWidth == 866
   and TrinkDB.windowHeight == 820)
 
 -- The confirmation's Save path commits the draft and closes the panel.
@@ -3013,11 +3107,15 @@ launcher.OnClick(Trink.minimapButton, "RightButton")
 assert(TrinkDB.enabled == false and Trink.db.enabled == false
   and not TrinkOptions.autoToggle.checked and TrinkOptions.overrideBlocker.shown)
 launcher.OnTooltipShow(GameTooltip)
-assert(GameTooltip.text == "Trink" and GameTooltip.lines:find("Off", 1, true))
+assert(GameTooltip.text == "Trink" and GameTooltip.lines:find("Auto-equip rules: Off", 1, true)
+  and GameTooltip.lines:find("Left-click to open Trink.", 1, true)
+  and not GameTooltip.lines:find("Right-click", 1, true))
 Trink:RequestPanelClose()
 assert(not TrinkOptions:IsShown())
 SlashCmdList.TRINK("on")
 assert(TrinkDB.enabled and Trink.db.enabled)
+launcher.OnTooltipShow(GameTooltip)
+assert(GameTooltip.lines:find("Right-click to turn off auto-equip.", 1, true) and GameTooltip.allLinesWhite)
 launcher.OnClick(Trink.minimapButton, "MiddleButton")
 assert(TrinkDB.minimapEnabled == false and TrinkMinimapDB.hide
   and not Trink.minimapButton:IsShown())
@@ -3045,8 +3143,10 @@ assert(Trink:Choose(13, raid, "Naxxramas", nil) == rune
   or Trink:Choose(14, raid, "Naxxramas", nil) == rune,
   "Rune of the Dawn must support an exact raid rule")
 assert(Trink:AddItem(11122))
-assert(Trink.db.items[#Trink.db.items].environment == "mounted",
-  "Carrot on a Stick must suggest a Mounted rule")
+assert(Trink.db.items[#Trink.db.items].environment == "mounted" and Trink.db.items[#Trink.db.items].unequipOnTarget,
+  "Carrot on a Stick starts with enemy targeting enabled")
+assert(Trink:NormalizeItems({ { id = 274648, environment = "desert", unequipOnTarget = false } })[1].unequipOnTarget == false,
+  "preserve an explicit Rose opt-out")
 local savedMounted = Trink:NormalizeItems({
   { id = 999, environment = "forest", mountedOnly = true },
 })[1]
@@ -3079,8 +3179,26 @@ for _, widget in ipairs(widgets) do
   if widget.index == 1 and widget:IsShown() and widget.item then transferRow = widget end
 end
 assert(transferRow)
-assert(transferRow.scripts.OnDragStart and transferRow.argentDawn.scripts.OnDragStart,
+assert(transferRow.scripts.OnDragStart and transferRow.rule.scripts.OnDragStart,
   "blank row and condition summary must both support dragging")
+do
+  local rule = transferRow.rule
+  rule.scripts.OnMouseDown(rule, "LeftButton")
+  rule.scripts.OnDragStart(rule)
+  assert(filledDefault.dropOutline.shown)
+  cursorX = 1050
+  rule.scripts.OnDragStop(rule)
+  rule.scripts.OnMouseUp(rule, "LeftButton")
+  rule.scripts.OnClick(rule, "LeftButton")
+  assert(not TrinkOptions.ruleEditor:IsShown(), "a drag must not also open the editor")
+  rule.scripts.OnMouseDown(rule, "LeftButton")
+  rule.scripts.OnMouseUp(rule, "LeftButton")
+  rule.scripts.OnClick(rule, "LeftButton")
+  assert(TrinkOptions.ruleEditor:IsShown() and TrinkOptions.ruleEditor.itemID == 501,
+    "the next click after a drag must still open the correct rule")
+  TrinkOptions.ruleEditor:Hide()
+  cursorX = 135
+end
 transferRow.scripts.OnDragStart(transferRow)
 assert(filledDefault.dropOutline.shown and not otherDefault.dropOutline.shown,
   "dragging over Slot 1 must outline the entire default panel")
@@ -3168,11 +3286,23 @@ Trink:RefreshPanel()
 local bankRow = TrinkOptions.rows[1]
 assert(bankRow)
 assert(bankRow.autoBank.checked and bankRow.bankLocation.text == "In bank")
+assert(bankRow.bankLocationHit.shown and not bankRow.bankStore.shown)
+for _, hit in ipairs({ bankRow.bankLocationHit, bankRow.enabled }) do
+  hit.scripts.OnEnter(hit)
+  assert(GameTooltip.lines:find("Enable and retrieve this trinket from your bank.", 1, true))
+  hit.scripts.OnLeave(hit)
+end
+bankRow.autoBank.scripts.OnEnter(bankRow.autoBank)
+assert(GameTooltip.text == "Auto-bank" and GameTooltip.lines:find("visit your character bank", 1, true))
+bankRow.autoBank.scripts.OnLeave(bankRow.autoBank)
 Trink.db.items[1].environment = "forest"
 Trink:RefreshPanel()
-assert(bankRow.kind.text == "Biome" and bankRow.condition.text == "Forest & Grassland"
+assert(bankRow.rule.shown and bankRow.condition.text == "Forest & Grassland"
   and bankRow.bankLocation.text == "In bank",
-  "disabled items must retain their rule button and biome summary")
+  "disabled items must retain their clickable biome summary")
+bankRow.rule.scripts.OnClick(bankRow.rule)
+assert(TrinkOptions.ruleEditor:IsShown() and TrinkOptions.ruleEditor.itemID == 777)
+TrinkOptions.ruleEditor:Hide()
 Trink.db.items[1].environment = "off"
 Trink:RefreshPanel()
 bankRow.autoBank:SetChecked(false)
@@ -3219,6 +3349,9 @@ frame.script(frame, "BANKFRAME_CLOSED")
 TrinkOptions.overrideTabs.disabled.scripts.OnClick(TrinkOptions.overrideTabs.disabled)
 Trink:RefreshPanel()
 local queuedRow = TrinkOptions.rows[1]
+queuedRow.bankLocationHit.scripts.OnEnter(queuedRow.bankLocationHit)
+assert(GameTooltip.lines:find("Enable and save", 1, true))
+queuedRow.bankLocationHit.scripts.OnLeave(queuedRow.bankLocationHit)
 queuedRow.enabled:SetChecked(true)
 queuedRow.enabled.scripts.OnClick(queuedRow.enabled)
 assert(Trink.db.items[1].enabled and Trink.db.items[1].recoverOnBankOpen
@@ -3361,7 +3494,22 @@ assert(TrinkDB.defaults[13] == nil and TrinkDB.defaults[14] == nil
   "loading must clear conflicting defaults without deleting saved rules")
 end
 testStorage()
+do
+  local position = { point = "TOPLEFT", relativePoint = "BOTTOMLEFT", x = 40, y = 700 }
+  TrinkDB = { windowWidth = 820, windowHeight = 749, windowPosition = position }
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  assert(not TrinkDB.windowWidth and TrinkDB.windowHeight == 749 and TrinkDB.windowPosition == position,
+    "only the old saved default width should return to the new default")
+  TrinkDB.windowWidth = 820
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  assert(TrinkDB.windowWidth == 820, "a later explicit resize to 820 must persist")
+  TrinkDB = { windowWidth = 937, windowHeight = 800 }
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  assert(TrinkDB.windowWidth == 937 and TrinkDB.windowHeight == 800, "custom sizes must survive the upgrade")
+end
 `, 'Trink environment and equipment scenarios');
+run(state, fs.readFileSync(path.join(__dirname, 'setup.test.lua'), 'utf8'), '@setup.test.lua');
+console.log('First-open defaults, bulk bag loading and restricted character panel checks passed.');
 run(state, fs.readFileSync(path.join(__dirname, 'on-use.test.lua'), 'utf8'), '@on-use.test.lua');
 console.log('On-use trinket picker, cooldowns, PvP overrides and restoration passed.');
 run(state, fs.readFileSync(path.join(__dirname, 'fishing.test.lua'), 'utf8'), '@fishing.test.lua');

@@ -124,6 +124,9 @@ local function ActiveKey()
     if issecretvalue and issecretvalue(mounted) then return nil, true end
     if Trink.db.enabled == false then return nil end
     if mounted ~= true then return nil end
+    -- Riding gear is shared. Another speed trinket can still be equipped
+    -- while a Mounted rule has paused for a potential pull.
+    if Trink.movementState and Trink.movementState.pauseGear then return nil end
     local first = GetInventoryItemID("player", 13)
     local second = GetInventoryItemID("player", 14)
     if issecretvalue and (issecretvalue(first) or issecretvalue(second)) then return nil, true end
@@ -192,7 +195,11 @@ function Trink:VerifyRidingGearSwap()
     else
         self.ridingGearRetryAt = GetTime() + RETRY_DELAY
     end
-    self:EvaluateRidingGear()
+    if self.recheckAfterGear then
+        self.recheckAfterGear = nil
+        self:Evaluate()
+    end
+    self:EvaluateRidingGear(self.movementState and self.movementState.watchMounted)
 end
 
 -- Start with a verified bag slot and put any displaced item back in that slot.
@@ -237,9 +244,9 @@ local function TrySwap(slot, candidate, action, baselineLink)
     return true
 end
 
-function Trink:EvaluateRidingGear()
+function Trink:EvaluateRidingGear(continueSwap)
     local state = State()
-    if not state or self.ridingGearPending or self.pending or self.scheduled
+    if not state or self.ridingGearPending or self.pending or (self.scheduled and not continueSwap)
         or InCombatLockdown() or OnTaxi() or self:PlayerUnavailable() then return end
     if self.ridingGearRetryAt and GetTime() < self.ridingGearRetryAt then return end
     if not RecoverPending(state) then return end

@@ -163,7 +163,7 @@ local function Locked(item)
 end
 
 local function Plan(main, off)
-    if not main then return nil, "No main-hand weapon saved. Right-click to choose from your bags." end
+    if not main then return nil, "No main-hand weapon saved." end
     if off and main.equip == TWO_HAND then return nil, "A two-handed weapon needs both hands." end
     local list = BagWeapons(main.id, off and off.id)
     local first, reason = FindWeapon(main, MAIN, list)
@@ -186,17 +186,26 @@ function Trink:ShowFishingTooltip(owner, modifier)
     GameTooltip:ClearLines()
     GameTooltip:SetText(self:WeaponLabel(pole), 1, .82, 0)
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(TrinkDB.fishingMode == "specified" and "Specified weapons" or "Last equipped weapons", 1, .82, 0)
-    GameTooltip:AddDoubleLine("Main hand", self:WeaponLabel(main), 1, 1, 1, 1, 1, 1)
-    if not main or main.equip ~= TWO_HAND then
-        GameTooltip:AddDoubleLine("Off hand", self:WeaponLabel(off), 1, 1, 1, 1, 1, 1)
+    if main or off then
+        GameTooltip:AddLine(TrinkDB.fishingMode == "specified" and "Specified weapons" or "Last equipped weapons", 1, .82, 0)
+        GameTooltip:AddDoubleLine("Main hand", self:WeaponLabel(main), 1, 1, 1, 1, 1, 1)
+        if not main or main.equip ~= TWO_HAND then
+            GameTooltip:AddDoubleLine("Off hand", self:WeaponLabel(off), 1, 1, 1, 1, 1, 1)
+        end
+        GameTooltip:AddLine(" ")
     end
-    local _, problem = Plan(main, off)
-    if problem then GameTooltip:AddLine(problem, 1, .5, .35, true) end
-    GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Left-click to restore weapons.", .9, .9, .9)
-    GameTooltip:AddLine("Right-click to choose weapons from your bags.", .9, .9, .9)
-    if modifier then GameTooltip:AddLine("Hold " .. modifier .. " and drag to move this button.", .8, .8, .8) end
+    if InCombatLockdown() then
+        GameTooltip:AddLine("Change weapons after combat.", 1, 1, 1)
+    else
+        local _, problem = Plan(main, off)
+        if problem then
+            GameTooltip:AddLine(problem, 1, .5, .35, true)
+        else
+            GameTooltip:AddLine("Left-click to restore weapons.", 1, 1, 1)
+        end
+        GameTooltip:AddLine("Right-click to choose weapons from your bags.", 1, 1, 1)
+        if modifier then GameTooltip:AddLine(modifier .. "-drag to move this button.", 1, 1, 1) end
+    end
     GameTooltip:Show()
 end
 
@@ -314,7 +323,10 @@ function Trink:RestoreFishingWeapons(main, off)
     if not pole or not pole.pole or TrinkDB.fishingEnabled == false then return false end
     if Equipped(OFF) ~= false then Message("Wait for the off-hand slot to clear."); return false end
     local plan, problem = Plan(main, off)
-    if not plan then Message(problem); return false end
+    if not plan then
+        Message(main and problem or problem .. " Right-click to choose from your bags.")
+        return false
+    end
     plan.pole, plan.equipping = pole, true
     self.weaponPending = plan
     local ok = self:EquipFromBag(MAIN, plan[MAIN])

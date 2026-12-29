@@ -83,6 +83,9 @@ local function cooldown()
 end
 
 setup()
+first.scripts.OnEnter(first)
+assert(GameTooltip.lines:find("Right-click to choose an on-use trinket.", 1, true))
+first.scripts.OnLeave(first)
 first.scripts.PostClick(first, "LeftButton", true)
 assert(not menu and scans == 0, "left-click should not scan or open the picker")
 local oldCooldown = C_Item.GetItemCooldown
@@ -97,7 +100,8 @@ assert(m.buttons[2].label:find("1:15", 1, true), "remaining cooldown at menu ope
 assert(m.buttons[1].label:find("item 6201") and m.buttons[2].label:find("item 6202")
     and m.buttons[3].label:find("item 6205"), "only on-use trinkets in name order")
 m.buttons[1].tooltip(GameTooltip)
-assert(GameTooltip.link == "item:"..one)
+assert(not GameTooltip.link and GameTooltip.text == "item "..one
+    and GameTooltip.lines:find("Equip: A test", 1, true), "no equipped comparisons in the trinket picker")
 local stale = m.buttons[1]
 bag[4], bag[2] = bag[2], bag[4]
 stale.pick()
@@ -109,6 +113,9 @@ local target = option(first, one)
 combat = true
 target.pick()
 assert(not open(first) and not Trink.pending)
+first.scripts.OnEnter(first)
+assert(not GameTooltip.lines:find("Right-click", 1, true))
+first.scripts.OnLeave(first)
 combat = false
 local function blocked()
     target.pick()
@@ -128,9 +135,18 @@ advance(2)
 assert(not Trink:OnUsePick(13) and inventory[13] == 200, "failed equip must not pin the slot")
 C_Item.EquipItemByName = oldEquip
 choose(first, one)
+first.mouseOver = true
 first.scripts.OnEnter(first)
-assert(GameTooltip.lines:find("Equipped until used"))
+assert(GameTooltip.lines:find("Equipped until used")
+    and GameTooltip.lines:find("Right-click to change or cancel.", 1, true))
+combat = true
+barEvents.script(barEvents, "PLAYER_REGEN_DISABLED")
+assert(GameTooltip.lines:find("Equipped until used") and not GameTooltip.lines:find("Right-click", 1, true))
+combat = false
+barEvents.script(barEvents, "PLAYER_REGEN_ENABLED")
+assert(GameTooltip.lines:find("Right-click to change or cancel.", 1, true))
 first.scripts.OnLeave(first)
+first.mouseOver = false
 cooldowns[13] = { GetTime(), 30, 1 }
 cooldown()
 first.scripts.PreClick(first, "LeftButton")

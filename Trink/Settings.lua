@@ -31,7 +31,6 @@ local function SavedSettings()
     if modifier ~= "shift" and modifier ~= "alt" then modifier = "ctrl" end
     return {
         barSize = size,
-        movementDelay = Trink:MovementDelay(db.movementDelay),
         barLayout = layout,
         barFrameVisible = db.barFrameVisible ~= false,
         barDragModifier = modifier,
@@ -224,7 +223,6 @@ end
 
 local function SaveDraft()
     if not window or not window.draft or InCombatLockdown() then return end
-    local delayChanged = window.draft.movementDelay ~= Trink:MovementDelay(TrinkDB.movementDelay)
     CancelCapture()
     window.savingBindings = true
     local ok, reason = SaveBindingsDraft()
@@ -242,10 +240,6 @@ local function SaveDraft()
     window.draft = nil
     Trink.itemBadgesPreviewEnabled = nil
     window:Hide()
-    if delayChanged then
-        if Trink.RefreshPanel then Trink:RefreshPanel() end
-        Trink:Schedule(0)
-    end
     if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
     Print("Trink settings saved.")
 end
@@ -626,9 +620,6 @@ local function CreateSettingsWindow()
         end
     end)
     window.controls.layout = layoutMenu
-    local layoutHint = MakeText(barPage, "Hold Ctrl and drag a trinket icon to move the bar outside combat.",
-        "GameFontHighlightSmall", 0, -157, 460)
-    window.controls.layoutHint = layoutHint
     local frameCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     frameCheck:SetSize(22, 22)
     frameCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -124)
@@ -684,31 +675,11 @@ local function CreateSettingsWindow()
         end
     end)
     window.controls.dragModifier = modifierMenu
-    local delayName = "TrinkMovementDelaySlider"
-    local delay = CreateFrame("Slider", delayName, barPage, "OptionsSliderTemplate")
-    delay:SetPoint("TOPLEFT", barPage, "TOPLEFT", 260, -215)
-    delay:SetWidth(185)
-    delay:SetMinMaxValues(1, 30)
-    delay:SetValueStep(1)
-    delay:SetObeyStepOnDrag(true)
-    local low, high = _G[delayName .. "Low"], _G[delayName .. "High"]
-    if low then low:SetText("1s") end
-    if high then high:SetText("30s") end
-    local label = _G[delayName .. "Text"] or MakeText(barPage, "", "GameFontNormal", 250, -190, 210)
-    delay:SetScript("OnValueChanged", function(_, value)
-        if window.syncing or InCombatLockdown() or not window.draft then return end
-        window.draft.movementDelay = Trink:MovementDelay(value)
-        window:Sync()
-    end)
-    delay:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Movement delay")
-        GameTooltip:AddLine("How long to run or swim before Movement rules apply.", .9, .9, .9)
-        GameTooltip:AddLine("Trink swaps back after 1.5 seconds at rest.", .9, .9, .9)
-        GameTooltip:Show()
-    end)
-    delay:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    window.controls.movementDelay = { slider = delay, label = label }
+    local layoutHint = barPage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    layoutHint:SetPoint("LEFT", modifierMenu, "RIGHT", 32, 0)
+    layoutHint:SetWidth(220)
+    layoutHint:SetJustifyH("LEFT")
+    window.controls.layoutHint = layoutHint
     local speedCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     speedCheck:SetSize(22, 22)
     speedCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -265)
@@ -841,8 +812,6 @@ local function CreateSettingsWindow()
         Trink:RefreshMinimapSetting()
         slider:SetValue(self.draft.barSize)
         sliderText:SetText("Icon size (" .. self.draft.barSize .. " px)")
-        delay:SetValue(self.draft.movementDelay)
-        label:SetText("Movement delay (" .. self.draft.movementDelay .. "s)")
         modifierMenu:SetDefaultText(modifierLabel)
         if modifierMenu.GenerateMenu then modifierMenu:GenerateMenu() end
         for index, slot in ipairs(SLOTS) do
