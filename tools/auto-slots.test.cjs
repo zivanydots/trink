@@ -126,7 +126,7 @@ function check(actual, expected, message)
 end
 `, 'WoW mocks');
 
-for (const file of ['Environment.lua', 'Cleanse.lua', 'Movement.lua', 'Core.lua', 'OnUse.lua']) {
+for (const file of ['Environment.lua', 'Cleanse.lua', 'Movement.lua', 'Target.lua', 'Core.lua', 'OnUse.lua']) {
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   run(`assert(load(${JSON.stringify(source)}, ${JSON.stringify('@' + file)}))('Trink', Trink)`, file);
 }
@@ -257,5 +257,6 @@ check(Trink.pending, nil, 'default restoration verifies')
 
 run(fs.readFileSync(path.join(__dirname, 'cleanse.test.lua'), 'utf8'), '@cleanse.test.lua');
 run(fs.readFileSync(path.join(__dirname, 'movement.test.lua'), 'utf8'), '@movement.test.lua');
+run(fs.readFileSync(path.join(__dirname, 'target.test.lua'), 'utf8'), '@target.test.lua');
 assert.ok(true);
-process.stdout.write('Auto slot planner, Cleanse, Movement and Feign Death checks passed.\n');
+process.stdout.write('Auto slot planner, Cleanse, Movement, Feign Death and Target checks passed.\n');

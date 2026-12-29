@@ -10,6 +10,7 @@ local TYPE_CHOICES = {
     { value = "cleanse", label = "Cleanse" },
     { value = "movement", label = "Movement" },
     { value = "mounted", label = "Mounted" },
+    { value = "target", label = "Target" },
     { value = "off", label = "No rule" },
 }
 local SLOT_CHOICES = {
@@ -673,10 +674,9 @@ local function Button(parent, label, width, height, x, y, onClick)
     return button
 end
 
-local function OptionsTab(parent, label, width, height, x, y, onClick)
+local function OptionsTab(parent, label, onClick)
     local tab = CreateFrame("Button", nil, parent)
-    tab:SetSize(width, height)
-    tab:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    tab:SetSize(108, 22)
     tab.background = tab:CreateTexture(nil, "BACKGROUND")
     tab.background:SetAllPoints(tab)
     tab.background:SetColorTexture(.22, .21, .18, 1)
@@ -870,6 +870,7 @@ end
 
 local function RuleType(entry)
     if BIOME_LABELS[entry.environment] then return "biome" end
+    if Trink.TARGET_LABELS[entry.environment] then return "target" end
     if entry.environment == "instance" or entry.environment == "zone"
         or entry.environment == "argentdawn" or entry.environment == "places"
         or entry.environment == "water" or entry.environment == "cleanse"
@@ -940,7 +941,8 @@ local function RecommendedLabel(entry)
     if entry.environment == "mounted" then return "Mounted" end
     if entry.environment == "argentdawn" then return "Argent Dawn areas" end
     if entry.environment == "cleanse" then return "Removable debuff" end
-    return Trink.MOVEMENT_TRINKETS[entry.id] or BIOME_LABELS[entry.environment]
+    return Trink.TARGET_SUMMARIES[entry.environment] or Trink.MOVEMENT_TRINKETS[entry.id]
+        or BIOME_LABELS[entry.environment]
 end
 
 local function CanEditPlaces(entry)
@@ -1014,6 +1016,10 @@ local function SetRuleType(entry, mode)
         local biome = BIOME_LABELS[entry.environment] and entry.environment or "forest"
         if not CanSelectBiome(entry, biome) then return end
         entry.environment = biome
+    elseif mode == "target" then
+        local recommended = Trink:RecommendedEnvironment(entry.id)
+        entry.environment = Trink.TARGET_LABELS[entry.environment] and entry.environment
+            or Trink.TARGET_LABELS[recommended] and recommended or Trink.TARGET_TYPES[1].key
     elseif mode == "instance" then
         entry.environment = "instance"
         if not entry.instanceName or entry.instanceName == "" then
@@ -1126,6 +1132,7 @@ local function ConditionSummary(entry)
     elseif kind == "argentdawn" then title = "Argent Dawn areas"
     elseif mountedDesert then title = "Mounted in a desert"
     elseif kind == "biome" then title = BIOME_LABELS[entry.environment]
+    elseif kind == "target" then title = Trink.TARGET_SUMMARIES[entry.environment]
     elseif kind == "instance" then
         title = entry.instanceName
         if (not title or title == "") and entry.instanceID then title = "Instance #" .. entry.instanceID end
@@ -1187,6 +1194,7 @@ local function ShowConditionTooltip(owner, entry, editable)
     GameTooltip:SetText(kind == "water" and "Water" or kind == "cleanse" and "Cleanse"
         or mountedDesert and "Mounted"
         or kind == "movement" and "Movement" or kind == "biome" and "Biome"
+        or kind == "target" and "Target"
         or kind == "zone" and "Zone" or kind == "instance" and (PLACE_LABELS[InstanceCategory(entry)] or "Instance")
         or kind == "places" and "Specific places" or kind == "mounted" and "Mounted"
         or kind == "off" and "No rule selected" or "Argent Dawn areas", 1, .82, 0)
@@ -1202,6 +1210,13 @@ local function ShowConditionTooltip(owner, entry, editable)
         GameTooltip:AddLine(name and name ~= "" and prefix .. name .. "." or "Select a place.", 1, 1, 1, true)
     elseif kind == "water" then
         GameTooltip:AddLine("Equips while swimming or submerged.", 1, 1, 1)
+    elseif kind == "target" then
+        GameTooltip:AddLine(Trink.TARGET_SUMMARIES[entry.environment], 1, 1, 1)
+        GameTooltip:AddLine("Equips out of combat for living NPCs you can attack.", 1, 1, 1, true)
+        local spell = C_Item.GetItemSpell and C_Item.GetItemSpell(entry.id)
+        if not (issecretvalue and issecretvalue(spell)) and spell then
+            GameTooltip:AddLine("Click the trinket to use it.", 1, 1, 1)
+        end
     elseif kind == "movement" then
         local delay = Trink:MovementDelay(entry.movementDelay)
         local activity = entry.id == 260308 and "running or swimming" or "running"
@@ -1421,6 +1436,7 @@ local function OpenRuleEditor(row)
             for _, choice in ipairs(TYPE_CHOICES) do
                 if (choice.value ~= "mounted" or Trink:IsRidingTrinket(current.id)
                     or current.environment == "mounted")
+                    and (choice.value ~= "target" or not Trink:IsRidingTrinket(current.id))
                     and (choice.value ~= "movement" or Trink.MOVEMENT_TRINKETS[current.id])
                     and (choice.value ~= "cleanse" or current.environment == "cleanse"
                         or Trink:CleanseTypes(current.id)) then
@@ -1434,7 +1450,6 @@ local function OpenRuleEditor(row)
         end)
         local conditionLabel = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         conditionLabel:SetPoint("TOPLEFT", editor, "TOPLEFT", 244, -45)
-        conditionLabel:SetText("Selection")
         editor.conditionLabel = conditionLabel
         editor.movementDelay = CreateMovementSlider(editor)
         local targetCheck = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
@@ -1466,12 +1481,13 @@ local function OpenRuleEditor(row)
         editor.biome = Button(editor, "Forest & Grassland", 236, 24, 244, -62, function(self)
             local current = Trink.db.items[editor.index]
             if not current or InCombatLockdown() or Trink:UsesRecommendedRule(current) then return end
+            local targeting = RuleType(current) == "target"
             local choices = {}
-            for _, biome in ipairs(Trink.BIOMES) do
-                choices[#choices + 1] = { value = biome.key, label = biome.label }
+            for _, option in ipairs(targeting and Trink.TARGET_TYPES or Trink.BIOMES) do
+                choices[#choices + 1] = { value = option.key, label = option.label }
             end
-            ChooseFromMenu(self, "Biome", choices, current.environment, function(value)
-                if not CanSelectBiome(current, value) then return end
+            ChooseFromMenu(self, targeting and "Creature type" or "Biome", choices, current.environment, function(value)
+                if not targeting and not CanSelectBiome(current, value) then return end
                 current.environment = value
                 if Trink:RecommendedEnvironment(current.id) then current.customRule = true end
                 if Trink:IsRidingTrinket(current.id) then current.mountedOnly = true end
@@ -1765,7 +1781,6 @@ local function OpenRuleEditor(row)
         editor.categoryHeading = categoryHeading
         local placeHeading = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         placeHeading:SetPoint("TOPLEFT", editor, "TOPLEFT", 146, -320)
-        placeHeading:SetText("Location / Activity")
         editor.placeHeading = placeHeading
         editor.actionHeading = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         editor.actionHeading:SetPoint("TOPLEFT", editor, "TOPLEFT", 356, -320)
@@ -1804,6 +1819,7 @@ local function OpenRuleEditor(row)
             if kind ~= "off" and kind ~= "places" then
                 local category = kind == "argentdawn" and "Argent Dawn"
                     or kind == "biome" and "Biome"
+                    or kind == "target" and "Target"
                     or kind == "instance" and (PLACE_LABELS[InstanceCategory(current)] or "Instance")
                     or kind == "zone" and "Zone"
                     or kind == "cleanse" and "Cleanse"
@@ -1811,6 +1827,7 @@ local function OpenRuleEditor(row)
                     or kind == "water" and "Water" or "Mounted"
                 local value = kind == "argentdawn" and "Argent Dawn areas"
                     or kind == "biome" and BIOME_LABELS[current.environment]
+                    or kind == "target" and Trink.TARGET_LABELS[current.environment]
                     or kind == "instance" and current.instanceName
                     or kind == "zone" and current.zoneName
                     or kind == "cleanse" and "Removable debuff"
@@ -1930,12 +1947,16 @@ local function OpenRuleEditor(row)
                 or kind == "zone" and "Zone" or kind == "argentdawn" and "Argent Dawn"
                 or kind == "places" and "Specific places"
                 or kind == "cleanse" and "Cleanse"
+                or kind == "target" and "Target"
                 or kind == "movement" and "Movement"
                 or kind == "water" and "Water" or kind == "mounted" and "Mounted" or "No rule")
-            local selection = not recommended and (kind == "biome" or kind == "zone" or kind == "instance")
-            self.biome:SetShown(selection and kind == "biome")
-            if kind == "biome" then self.biome:SetText(BIOME_LABELS[current.environment]) end
+            local choice = BIOME_LABELS[current.environment] or Trink.TARGET_LABELS[current.environment]
+            local selection = not recommended and (choice ~= nil or kind == "zone" or kind == "instance")
+            self.biome:SetShown(selection and choice ~= nil)
+            if choice then self.biome:SetText(choice) end
+            self.conditionLabel:SetText(kind == "target" and "Creature type" or "Selection")
             self.conditionLabel:SetShown(selection)
+            self.placeHeading:SetText(kind == "target" and "Target / Location" or "Location / Activity")
             self.movementDelay:Sync(current)
             local riding = Trink:IsRidingRule(current)
             self.unequipOnTarget:SetShown(riding)
@@ -2625,8 +2646,6 @@ local function LayoutLowerSection(itemCount, hint)
         region:SetPoint(anchor or "TOPLEFT", panel, "TOPLEFT", x, y + saved)
     end
     move(overrideHeading, 24, -298 - HEADER_SHIFT)
-    move(overrideTabs.enabled, 202, -294 - HEADER_SHIFT)
-    move(overrideTabs.disabled, 318, -294 - HEADER_SHIFT)
     PositionSectionDivider(overrideDivider, 24, -326 - HEADER_SHIFT + saved)
     overrideBlocker:ClearAllPoints()
     overrideBlocker:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -328 - HEADER_SHIFT + saved)
@@ -2885,7 +2904,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.50"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.51"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -3012,9 +3031,9 @@ function Trink:CreatePanel()
         "More specific rules take priority. Drag rows to break ties. Dimmed trinkets are backups or unavailable.")
     overrideDivider = SectionDivider(panel, 24, -326 - HEADER_SHIFT)
     panel.overrideDivider = overrideDivider
-    for _, tab in ipairs({ { "enabled", "Enabled", 202 }, { "disabled", "Disabled", 318 } }) do
+    for _, tab in ipairs({ { "enabled", "Enabled" }, { "disabled", "Disabled" } }) do
         local view = tab[1]
-        local button = OptionsTab(panel, tab[2], 108, 22, tab[3], -294 - HEADER_SHIFT, function()
+        local button = OptionsTab(panel, tab[2], function()
             if InCombatLockdown() then return end
             listView = view
             scroll:SetVerticalScroll(0)
@@ -3022,6 +3041,8 @@ function Trink:CreatePanel()
         end)
         overrideTabs[view] = button
     end
+    overrideTabs.disabled:SetPoint("BOTTOMRIGHT", overrideDivider, "TOPRIGHT", 0, 10)
+    overrideTabs.enabled:SetPoint("RIGHT", overrideTabs.disabled, "LEFT", -8, 0)
     panel.overrideTabs = overrideTabs
     local function makeAutoToggle()
     local toggle = CreateFrame("CheckButton", nil, panel)
@@ -3054,7 +3075,7 @@ function Trink:CreatePanel()
     return toggle
     end
     autoToggle = makeAutoToggle()
-    autoToggle:SetPoint("RIGHT", overrideDivider, "RIGHT", 0, 21)
+    autoToggle:SetPoint("LEFT", overrideHeading, "RIGHT", 12, 0)
     autoToggle:SetScript("OnClick", function(self)
         if InCombatLockdown() then
             self:SetChecked(Trink.db.enabled)

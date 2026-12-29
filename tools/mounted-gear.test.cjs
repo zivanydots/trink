@@ -321,7 +321,7 @@ function C_Timer.NewTicker(interval, callback)
   if interval == .25 then travelTick = callback end
 end
 `, 'mounted target mocks');
-for (const file of ['Environment.lua', 'Movement.lua', 'Core.lua']) {
+for (const file of ['Environment.lua', 'Movement.lua', 'Target.lua', 'Core.lua']) {
   const code = fs.readFileSync(path.join(addon, file), 'utf8');
   run(`assert(load(${JSON.stringify(code)}, '@${file}'))('Trink', Trink)`, file);
 }
@@ -494,6 +494,28 @@ confirm(8)
 confirm(10)
 checkLoadout(true)
 assert(equipment[14] == rose)
+
+-- A pinned target item displaces the Rose. Its riding gear must still
+-- come off, even though the Carrot is set to stay equipped.
+function UnitCanAttack() return target == "hostile" end
+function UnitIsPlayer(unit) return unit == "player" end
+function UnitCreatureType() return "Undead", 6 end
+local lichbane = { id = 275347, link = "item:275347:0" }
+bags[#bags + 1] = lichbane
+Trink.db.items[1].unequipOnTarget = false
+Trink.db.items[3] = { id = lichbane.id, environment = "undead", slot = 14, enabled = true }
+selectTarget("hostile")
+assert(equipment[14] == lichbane and Trink.pending)
+confirm(14)
+confirm(8)
+confirm(10)
+assert(equipment[13] == carrot and equipment[8] == ordinaryBoots and equipment[10] == ordinaryGloves)
+selectTarget(nil)
+confirm(14)
+confirm(8)
+confirm(10)
+assert(equipment[14] == rose)
+checkLoadout(true)
 `, 'Mounted rule target and riding gear transitions');
 
 lua.lua_close(state);

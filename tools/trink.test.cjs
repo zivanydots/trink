@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.50\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.50');
+if (!/^## Version: 0\.2\.51\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.51');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -1878,7 +1878,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.50" then title = widget end
+  if widget.text == "Trink v0.2.51" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -2031,8 +2031,21 @@ Trink.db.items = beforeAvailabilityItems
 Trink.db.defaults[13] = beforeAvailabilityDefault
 Trink:RefreshPanel()
 
-local wordmark, credit, defaultHeading, overrideHeading, enabledHeading, locationHeading, dropHint
-local whereControl, dividers = nil, {}
+local overrideHeading, enabledHeading, locationHeading, dropHint
+local function checkOverrideHeader()
+  local toggle, tabs, divider = TrinkOptions.autoToggle, TrinkOptions.overrideTabs, TrinkOptions.overrideDivider
+  assert(toggle.point == "LEFT" and toggle.relative == overrideHeading and toggle.relativePoint == "RIGHT"
+    and toggle.anchorX == 12 and toggle.anchorY == 0, "the master switch follows the heading")
+  assert(tabs.disabled.point == "BOTTOMRIGHT" and tabs.disabled.relative == divider
+    and tabs.disabled.relativePoint == "TOPRIGHT" and tabs.disabled.anchorX == 0 and tabs.disabled.anchorY == 10
+    and divider.anchorX + divider.width == TrinkOptions.width - 24, "right-align the tabs on the divider")
+  assert(tabs.enabled.point == "RIGHT" and tabs.enabled.relative == tabs.disabled
+    and tabs.enabled.relativePoint == "LEFT" and tabs.enabled.anchorX == -8 and tabs.enabled.anchorY == 0,
+    "keep the tabs together as the panel changes size")
+end
+do
+local wordmark, credit, defaultHeading, whereControl
+local dividers = {}
 for _, widget in ipairs(widgets) do
   if widget.text == "Trink" then wordmark = widget end
   if widget.text == "By Zivany Dots" then credit = widget end
@@ -2082,18 +2095,11 @@ TrinkOptions.overrideHeadingHit.scripts.OnLeave(TrinkOptions.overrideHeadingHit)
 assert(not GameTooltip.shown and not TrinkOptions.planPreview)
 assert(TrinkOptions.overrideDivider == dividers[2] and TrinkOptions.overrideBlocker)
 assert(TrinkOptions.autoToggle.checked and TrinkOptions.autoToggle.stateLabel.text == "ON")
-assert(TrinkOptions.autoToggle.point == "RIGHT"
-  and TrinkOptions.autoToggle.relative == TrinkOptions.overrideDivider
-  and TrinkOptions.autoToggle.relativePoint == "RIGHT"
-  and TrinkOptions.autoToggle.anchorX == 0 and TrinkOptions.autoToggle.anchorY == 21)
-assert(TrinkOptions.overrideTabs.enabled.anchorX == 202
-  and TrinkOptions.overrideTabs.disabled.anchorX == 318
-  and TrinkOptions.overrideTabs.enabled.anchorY - TrinkOptions.overrideTabs.enabled.height
-    - TrinkOptions.overrideDivider.anchorY == 10,
-  "override tabs need space above the divider and alignment beside the heading")
+checkOverrideHeader()
 assert(TrinkOptions.autoToggle.fill and TrinkOptions.autoToggle.thumb)
 assert(not rawget(TrinkOptions, "autoLabel") and not TrinkOptions.overrideBlocker.shown)
 assert(whereControl.anchorX == 24 and whereControl.anchorY == 20)
+end
 assert(TrinkOptions.saveButton.text == "Save" and TrinkOptions.saveButton.point == "BOTTOMRIGHT"
   and TrinkOptions.saveButton.anchorY == 20 and not TrinkOptions.saveButton.enabled)
 for _, widget in ipairs(widgets) do assert(widget.text ~= "Changes wait until combat ends") end
@@ -2584,6 +2590,7 @@ assert(filledDefault.height == otherDefault.height and otherDefault.height > 110
   and otherDefault.height < 175,
   "the default panels should grow together to fit their visible details")
 assert(overrideHeading.anchorY == -187 - otherDefault.height)
+checkOverrideHeader()
 cursorKind, cursorID = "item", 505
 otherDrop.scripts.OnMouseUp(otherDrop)
 assert(Trink.db.defaults[14] == 505 and not otherDefault.scroll.ScrollBar.shown,
@@ -2968,6 +2975,13 @@ assert(Trink.db.items[#Trink.db.items].environment == "places"
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "water")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
+assert(Trink.db.items[#Trink.db.items].environment == "murloc" and ruleEditor.kind.text == "Target"
+  and ruleEditor.biome:IsShown() and ruleEditor.biome.text == "Murloc"
+  and ruleEditor.conditionLabel.text == "Creature type" and lastRow.condition.text == "Targeting a Murloc"
+  and ruleEditor.extraHeading.text == "Location restrictions (optional)"
+  and ruleEditor.placeRows[2].action.text == "Limit to",
+  "a generic trinket can use target rules with its existing places as limits")
+ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "off",
   "generic trinkets must not offer a redundant Mounted rule")
 Trink.db.items[#Trink.db.items].environment = "forest"
@@ -3018,6 +3032,7 @@ assert(TrinkOptions.width == 766 and lastRow.rule.width == 240,
 cursorX, cursorY = 1090, 510
 grip.scripts.OnUpdate(grip)
 assert(Trink.db.windowWidth == 866 and Trink.db.windowHeight == 820)
+checkOverrideHeader()
 assert(not listScroll.ScrollBar.shown and listScroll.anchorX == -28)
 assert(dropHint.shown and dropHint.width == 799 and dropHint.height >= 30)
 assert(TrinkOptions.banner.width == 858)
@@ -3511,7 +3526,7 @@ end
 run(state, fs.readFileSync(path.join(__dirname, 'setup.test.lua'), 'utf8'), '@setup.test.lua');
 console.log('First-open defaults, bulk bag loading and restricted character panel checks passed.');
 run(state, fs.readFileSync(path.join(__dirname, 'on-use.test.lua'), 'utf8'), '@on-use.test.lua');
-console.log('On-use trinket picker, cooldowns, PvP overrides and restoration passed.');
+console.log('On-use trinket picker, favourites, cooldowns, PvP overrides and restoration passed.');
 run(state, fs.readFileSync(path.join(__dirname, 'fishing.test.lua'), 'utf8'), '@fishing.test.lua');
 lua.lua_close(state);
 console.log('Fishing: pole detection, weapon memory, exact bag slots, restore safeguards, reminders and settings passed.');

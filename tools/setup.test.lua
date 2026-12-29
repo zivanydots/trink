@@ -792,6 +792,91 @@ click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[1].environment == iconBiome, "discard keeps the Icon's saved custom biome")
 
+-- Target recommendations use the normal editor and can be customised on any
+-- non-riding trinket. Test the menu a player sees as well as the fallback cycle.
+do
+    bags = { [0] = { 273840, 275347, 10455, 7080, 11122, 274648 } }
+    load(nil, 101, 102)
+    open()
+    click(button)
+    for index, key in ipairs({ "murloc", "undead", "troll" }) do
+        local caption = Trink.TARGET_SUMMARIES[key]
+        checkSummary(index, caption)
+        click(panel.rows[index].rule)
+        checkRecommended(caption, restrictedHeading)
+        assert(editor.placeHeading.text == "Target / Location"
+            and editor.placeRows[1].category.text == "Target"
+            and editor.placeRows[1].place.text == Trink.TARGET_LABELS[key]
+            and not targetCheck:IsShown() and not slider:IsShown())
+        checkHint(editor.placeRows[1], caption)
+        assert(GameTooltip.text == "Target" and GameTooltip.allLinesWhite)
+        click(editor.done)
+    end
+    local savedMenu = MenuUtil
+    local function menu(button)
+        local options = {}
+        MenuUtil = { CreateContextMenu = function(owner, build)
+            build(owner, {
+                CreateTitle = function() end,
+                CreateButton = function(_, label, choose) options[label] = choose end,
+            })
+        end }
+        click(button)
+        MenuUtil = savedMenu
+        return options
+    end
+    click(panel.rows[4].rule)
+    menu(editor.kind).Target()
+    local types = menu(editor.biome)
+    for _, option in ipairs(Trink.TARGET_TYPES) do assert(types[option.label]) end
+    types.Beast()
+    checkSummary(4, Trink.TARGET_SUMMARIES.beast)
+    assert(editor.biome.text == "Beast" and not editor.resetRule:IsShown())
+    click(editor.done)
+    for index = 5, 6 do
+        click(panel.rows[index].rule)
+        click(editor.recommendedRule)
+        assert(not menu(editor.kind).Target, "riding rules already have an enemy target option")
+        click(editor.done)
+    end
+    Trink:FinishOptions(true)
+    load(TrinkDB, 101, 102)
+    open()
+    checkSummary(4, Trink.TARGET_SUMMARIES.beast)
+    Trink:FinishOptions(false)
+
+    -- An existing Essence setup stays intact. An explicit reset turns its
+    -- selected raid and dungeon into limits without enabling or unbanking it.
+    load({ items = { { id = 10455, enabled = false, slot = 13, autoStoreInBank = false,
+        environment = "places", extraPlaces = {
+            { category = "raid", name = "Zul'Gurub", instanceID = 309 },
+            { category = "dungeon", name = "Zul'Farrak" },
+        } } } }, 101, 102)
+    open()
+    click(panel.overrideTabs.disabled)
+    checkSummary(1, "1 raid, 1 dungeon")
+    click(panel.rows[1].rule)
+    checkCustom()
+    assert(editor.kind.text == "Specific places" and not Trink:OptionsDirty())
+    click(editor.resetRule)
+    checkRecommended(Trink.TARGET_SUMMARIES.troll, restrictedHeading)
+    checkSummary(1, Trink.TARGET_SUMMARIES.troll, "Only in 1 raid, 1 dungeon")
+    checkAction(editor.placeRows[2], "Limit to")
+    checkAction(editor.placeRows[3], "Limit to")
+    click(editor.recommendedRule)
+    checkCustom()
+    assert(editor.biome.text == "Troll" and editor.conditionLabel.text == "Creature type")
+    click(editor.resetRule)
+    click(editor.done)
+    click(panel.overrideTabs.enabled)
+    Trink:FinishOptions(true)
+    load(TrinkDB, 101, 102)
+    local saved = TrinkDB.items[1]
+    assert(saved.environment == "troll" and not saved.enabled and not saved.autoStoreInBank
+        and not saved.recoverOnBankOpen and saved.slot == 13
+        and saved.extraPlaces[1].instanceID == 309 and saved.extraPlaces[2].name == "Zul'Farrak")
+end
+
 -- A new item needs only a required biome to inherit the matching tabs and limits.
 -- Snowy locations have a battleground but no matching raids or dungeons.
 Trink.REQUIRED_BIOMES[7080] = "snowy"

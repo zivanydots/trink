@@ -41,6 +41,10 @@ local function Choice(bag, index)
         spellID = type(spell) == "number" and spell or nil, bag = bag, index = index }
 end
 
+local function IsFavourite(id)
+    return TrinkDB.favourites[id] == true
+end
+
 -- No standing bag cache. A name appears once even if several copies are held.
 local function Choices()
     local byID, items = {}, {}
@@ -52,6 +56,8 @@ local function Choices()
     end
     for _, item in pairs(byID) do items[#items + 1] = item end
     table.sort(items, function(a, b)
+        local first, second = IsFavourite(a.id), IsFavourite(b.id)
+        if first ~= second then return first end
         if a.name == b.name then return a.id < b.id end
         return a.name < b.name
     end)
@@ -173,6 +179,54 @@ local function ItemLabel(item)
     return label
 end
 
+-- Use the menu's pooled child controls. The star handles its own click,
+-- leaving the rest of the row available for the normal equip action.
+local function AddStar(row, item)
+    local star = MenuTemplates.AttachBasicButton(row, 18, 18)
+    star:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+    star:SetEnabled(not item.locked)
+    local icon = star:AttachTexture()
+    icon:SetSize(16, 16)
+    icon:SetPoint("CENTER")
+    local function Update()
+        local favourite = IsFavourite(item.id)
+        local atlas = favourite and "auctionhouse-icon-favorite" or "auctionhouse-icon-favorite-off"
+        if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+            icon:SetAtlas(atlas)
+        else
+            -- The Forever friends list also provides a star on clients
+            -- without the auction house atlas pair.
+            icon.noRecurseHierarchy = true
+            icon:SetAtlas("friendslist-favorite")
+            icon:SetDesaturated(not favourite)
+            icon:SetAlpha(favourite and 1 or .6)
+        end
+    end
+    local function ShowTooltip()
+        GameTooltip:SetOwner(star, "ANCHOR_RIGHT")
+        GameTooltip:SetText(IsFavourite(item.id) and "Remove from Favourites" or "Add to Favourites", 1, .82, 0)
+        GameTooltip:AddLine("Favourites appear first in both slot menus.", 1, 1, 1)
+        GameTooltip:Show()
+    end
+    local function HideTooltip()
+        if GameTooltip:GetOwner() == star then GameTooltip:Hide() end
+    end
+    star:SetScript("OnEnter", ShowTooltip)
+    star:SetScript("OnLeave", HideTooltip)
+    star:SetScript("OnHide", HideTooltip)
+    star:SetScript("OnClick", function(_, mouseButton)
+        if mouseButton ~= "LeftButton" or InCombatLockdown() or item.locked then return end
+        -- Save independently of any open rules draft. Regroup on next
+        -- open so the player can still click this row without it moving.
+        TrinkDB.favourites[item.id] = not IsFavourite(item.id) or nil
+        Update()
+        if GameTooltip:GetOwner() == star then ShowTooltip() end
+        Trink:RefreshItemBadges()
+    end)
+    Update()
+    return math.ceil(row.fontString:GetUnboundedStringWidth()) + 28, 20
+end
+
 function Trink:OpenOnUseMenu(button)
     if InCombatLockdown() then Message("Equip trinkets outside combat."); return end
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
@@ -190,9 +244,19 @@ function Trink:OpenOnUseMenu(button)
             if root.CreateDivider then root:CreateDivider() end
         end
         if #items == 0 then root:CreateTitle("No on-use trinkets in bags") end
+        local favourites = items[1] and IsFavourite(items[1].id)
+        if favourites then root:CreateTitle("Favourites") end
         for _, item in ipairs(items) do
+            if favourites and not IsFavourite(item.id) then
+                favourites = false
+                if root.CreateDivider then root:CreateDivider() end
+                root:CreateTitle("Other trinkets")
+            end
             local option = root:CreateButton(ItemLabel(item), function() Select(slot, item) end)
             if option and option.SetEnabled and item.locked then option:SetEnabled(false) end
+            if option and option.AddInitializer and MenuTemplates and MenuTemplates.AttachBasicButton then
+                option:AddInitializer(function(row) return AddStar(row, item) end)
+            end
             if option and option.SetTooltip then
                 option:SetTooltip(function(tooltip)
                     Trink:SetTrinketDetails(tooltip, item.id, item.link)

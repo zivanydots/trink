@@ -9,10 +9,12 @@ for _, widget in ipairs(widgets) do
 end
 assert(barEvents and frame.events.UNIT_SPELLCAST_SUCCEEDED)
 local oldMenu, oldBags, oldTooltip = MenuUtil, C_Container, C_TooltipInfo
+local oldTemplates, oldTexture = MenuTemplates, C_Texture
 local oldItem, oldCursor, oldSpell = C_Item.GetItemInfoInstant, GetCursorInfo, C_Item.GetItemSpell
 local oldEquip = C_Item.EquipItemByName
 local menu, scans, locked, cursor
 local one, two, passive, weapon, unknown = 6201, 6202, 6203, 6204, 6205
+local talisman = 1490
 local function setup()
     advance(4)
     water, submerged, mounted, combat, taxi, deadOrGhost = false, false, false, false, false, false
@@ -37,18 +39,39 @@ C_Item.GetItemInfoInstant = function(id)
 end
 C_Item.GetItemSpell = function(id)
     scans = scans + 1
-    if id == one or id == two or id == weapon then return "Spell "..id, id + 100 end
+    if id == one or id == two or id == weapon or id == talisman then return "Spell "..id, id + 100 end
 end
 C_TooltipInfo = { GetItemByID = function(id)
     return { lines = { { leftText = "Item" }, { leftText = id == unknown and "Use: A test" or "Equip: A test" } } }
 end }
+MenuTemplates = { AttachBasicButton = function(row, width, height)
+    local star = CreateFrame("Button", nil, row)
+    star:SetSize(width, height)
+    function star:AttachTexture()
+        self.icon = self:CreateTexture()
+        function self.icon:SetDesaturated(value) self.desaturated = value end
+        return self.icon
+    end
+    row.star = star
+    return star
+end }
 MenuUtil = { CreateContextMenu = function(owner, build)
-    menu = { owner = owner, buttons = {}, titles = {} }
+    menu = { owner = owner, buttons = {}, titles = {}, dividers = {} }
     function menu:CreateTitle(label) table.insert(self.titles, label) end
+    function menu:CreateDivider() table.insert(self.dividers, #self.buttons) end
     function menu:CreateButton(label, pick)
         local option = { label = label, pick = pick, enabled = true }
         function option:SetTooltip(fn) self.tooltip = fn end
         function option:SetEnabled(value) self.enabled = value end
+        function option:AddInitializer(init)
+            local row = CreateFrame("Button")
+            row.fontString = row:CreateFontString()
+            row.fontString:SetText(label)
+            row.fontString.GetUnboundedStringWidth = row.fontString.GetStringWidth
+            local width, height = init(row, self, menu)
+            assert(width >= row.fontString:GetStringWidth() + 18 and height >= 18)
+            self.star = row.star
+        end
         self.buttons[#self.buttons+1] = option
         return option
     end
@@ -82,7 +105,73 @@ local function cooldown()
     advance(1)
 end
 
+-- Starring a bag item is independent of picking it, of the open options
+-- draft, and of the character's enabled/disabled rule list.
+do
+    setup()
+    local oldRefresh, refreshes = Trink.RefreshItemBadges, 0
+    Trink.RefreshItemBadges = function() refreshes = refreshes + 1 end
+    C_Texture = { GetAtlasInfo = function() return {} end }
+    bag = { two, one, talisman, talisman, passive }
+    local choices = open(first)
+    assert(#choices.buttons == 3 and #choices.titles == 1, "deduplicate on-use items before grouping")
+    local star = choices.buttons[3].star
+    assert(star.icon.atlas == "auctionhouse-icon-favorite-off")
+    star.scripts.OnEnter(star)
+    assert(GameTooltip.text == "Add to Favourites" and GameTooltip.allLinesWhite)
+    star.scripts.OnClick(star, "RightButton")
+    assert(not next(TrinkDB.favourites) and refreshes == 0)
+    star.scripts.OnClick(star, "LeftButton")
+    assert(star.icon.atlas == "auctionhouse-icon-favorite" and GameTooltip.text == "Remove from Favourites")
+    assert(TrinkDB.favourites[two] and refreshes == 1 and not Trink.pending
+        and not next(TrinkDB.onUseSlots) and inventory[13] == 200 and inventory[14] == 100)
+    star.scripts.OnLeave(star)
+    assert(not GameTooltip:IsShown())
+    choices = open(second)
+    assert(choices.titles[2] == "Favourites" and choices.titles[3] == "Other trinkets"
+        and choices.dividers[1] == 1 and choices.buttons[1].label:find("item "..two, 1, true))
+    assert(choices.buttons[1].star.icon.atlas == "auctionhouse-icon-favorite")
+    assert(choices.buttons[2].label:find("item "..talisman, 1, true))
+    Trink:BeginOptions()
+    C_Texture = nil
+    star = option(first, talisman).star
+    assert(star.icon.atlas == "friendslist-favorite" and star.icon.desaturated)
+    star.scripts.OnClick(star, "LeftButton")
+    assert(TrinkDB.favourites[talisman] and not star.icon.desaturated and not Trink:OptionsDirty())
+    assert(#TrinkDB.items == 0 and #Trink.db.items == 0 and TrinkDB.defaults[13] == 200)
+    Trink:FinishOptions(false)
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(2)
+    choices = open(first)
+    assert(choices.dividers[1] == 2 and choices.buttons[1].label:find("item "..talisman, 1, true)
+        and choices.buttons[2].label:find("item "..two, 1, true), "reload preserves sorted favourites")
+    -- Ignore a stale click if combat started while the menu was open.
+    combat = true
+    star = choices.buttons[1].star
+    star.scripts.OnClick(star, "LeftButton")
+    combat = false
+    assert(TrinkDB.favourites[talisman])
+    locked = talisman
+    assert(not option(first, talisman).star:IsEnabled())
+    locked = nil
+    bag = { two, one, talisman }
+    choose(second, talisman)
+    assert(not open(second).buttons[1].star and TrinkDB.favourites[talisman], "no star on Return to normal")
+    cast(talisman)
+    assert(inventory[14] == 100 and TrinkDB.favourites[talisman] and #TrinkDB.items == 0)
+    star = option(second, talisman).star
+    star.scripts.OnClick(star, "LeftButton")
+    assert(not TrinkDB.favourites[talisman] and TrinkDB.favourites[two] and not Trink.pending)
+    star = option(first, two).star
+    star.scripts.OnClick(star, "LeftButton")
+    assert(not next(TrinkDB.favourites) and #open(first).titles == 1 and #menu.dividers == 0)
+    star.scripts.OnClick(star, "LeftButton")
+    assert(TrinkDB.favourites[two])
+    Trink.RefreshItemBadges = oldRefresh
+end
+
 setup()
+assert(not next(TrinkDB.favourites), "a different character starts with no favourites")
 first.scripts.OnEnter(first)
 assert(GameTooltip.lines:find("Right-click to choose an on-use trinket.", 1, true))
 first.scripts.OnLeave(first)
@@ -235,4 +324,5 @@ bag = { passive, weapon }
 assert(#open(first).buttons == 0 and menu.titles[2]:find("No on%-use trinkets"))
 
 MenuUtil, C_Container, C_TooltipInfo = oldMenu, oldBags, oldTooltip
+MenuTemplates, C_Texture = oldTemplates, oldTexture
 C_Item.GetItemInfoInstant, GetCursorInfo, C_Item.GetItemSpell = oldItem, oldCursor, oldSpell

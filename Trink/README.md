@@ -1,6 +1,6 @@
-# Trink v0.2.50
+# Trink v0.2.51
 
-Trink is a standalone WoW Forever addon that swaps trinkets based on location, activity and removable debuffs. It works independently of Buff Rag.
+Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
 ## Set up
 
@@ -15,13 +15,13 @@ If **Load equipped trinket** finds that the equipped trinket already has a rule,
 On a flight path or while player status values are restricted, left-clicking a filled default toggles only your bags. You can still use your character key to open or close the character sheet yourself.
 
 1. Drop your usual trinkets onto either of the two side-by-side default panels. An empty panel has a **Load equipped trinket** button inside it. Once filled, it displays the item's in-game tooltip text and border, including its name, properties, and effects. Scroll inside a panel if the tooltip is long. Left-click a filled panel to open or close the character sheet and bags; right-click it to remove that default. Hover the panel for these controls. Drag a conditional list item onto a default panel to put it there; the former default moves into the Disabled tab without an active rule. Defaults are optional: with no default, Trink remembers the trinket it displaced and restores it later.
-2. Drag a trinket from your bags into **Auto-equip rules**. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana and Cleansed Vilebranch Icon start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp and Nifty Stopwatch start with **Movement**. Unconfigured rows show **Configure rule...**.
+2. Drag a trinket from your bags into **Auto-equip rules**. The switch beside the heading turns auto-equip on or off. The **Enabled** and **Disabled** tabs on the right change which rows you see. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana and Cleansed Vilebranch Icon start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp and Nifty Stopwatch start with **Movement**. Unconfigured rows show **Configure rule...**.
 3. The **Equip when** summary turns gold and shows details on hover. Extra places appear on a second line. Click the summary to open the editor. For a recommended rule, adjust the options beside the white text or click the text to unlock editing and enable its **X**. **Reset to recommended** brings the original rule back. For a new rule, click **Configure rule...** and click **No rule** under **Equip when** to choose a condition. Trink keeps your existing custom rules.
-4. For a rule based on places alone, choose locations under **Use in**. **Also use in** adds places to an existing rule. For example, Rune of the Dawn covers Western and Eastern Plaguelands, Scholomance and Stratholme. Add Naxxramas under **Raid** to include it too. Use **Location restrictions (optional)** to narrow a rule to selected places. Riding, Movement and Cleanse still require the relevant activity or debuff. Leave restrictions empty to use the rule everywhere it applies.
+4. For a rule based on places alone, choose locations under **Use in**. **Also use in** adds places to an existing rule. For example, Rune of the Dawn covers Western and Eastern Plaguelands, Scholomance and Stratholme. Add Naxxramas under **Raid** to include it too. Use **Location restrictions (optional)** to narrow a rule to selected places. Target, riding, Movement and Cleanse still require the matching enemy, activity or debuff. Leave restrictions empty to use the rule everywhere it applies.
 5. The location picker starts on **Zone**, followed by **Dungeon**, **Raid** and **Battleground**. Trink hides tabs with no places in a required biome. Type a name, use the dropdown or click **Here** to select the matching tab and fill in your current location. Tick **Exclude** to block the trinket there. Click **Add** to put the place on the list.
 6. Check **Active rules**. **Equip** shows when the trinket can equip, **Limit to** narrows where the rule applies and **Exclude** blocks a place. Exclusions take priority. The **X** beside a place removes it even when the recommended rule is locked. Click **Done** and **Save** to keep your changes.
 
-Exact dungeon, raid and battleground matches take priority, then exact outdoor zones and Argent Dawn areas, mounted, water, Movement and Cleanse conditions, and finally biomes. When several conditions on one row match, Trink uses the most specific match. Row order breaks ties between available trinkets. Drag the icon, name or rule summary, or use the **Priority** arrows to change that order. New rows use **Auto** slots. A winner already equipped keeps its physical slot when possible, and remaining winners fill Slot 1 then Slot 2. Use the Slot button to pin a row to Slot 1 or 2 if its button matters to you. Existing saved rows keep their prior slot pin. Two pinned rows for the same condition are balanced across the slots. Later rows in a condition remain dimmed backups and can win when an earlier item is missing.
+Exact battleground loadouts take priority. Otherwise Trink checks targets first, then dungeons and raids, outdoor zones and Argent Dawn areas, mounted, water, Movement and Cleanse conditions, and finally biomes. When several conditions on one row match, Trink uses the most specific match. Row order breaks ties between available trinkets. Drag the icon, name or rule summary, or use the **Priority** arrows to change that order. New rows use **Auto** slots. A winner already equipped keeps its physical slot when possible, and remaining winners fill Slot 1 then Slot 2. Use the Slot button to pin a row to Slot 1 or 2 if its button matters to you. Existing saved rows keep their prior slot pin. Two pinned rows for the same condition are balanced across the slots. Later rows in a condition remain dimmed backups and can win when an earlier item is missing.
 
 Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point in the list; a gold outline marks the default slot under the cursor.
 
@@ -35,7 +35,7 @@ Use the **Enabled** and **Disabled** tabs under **Auto-equip rules** to manage t
 
 On the **Enabled** tab and in the default slots, trinkets you aren't carrying appear dimmed. Trink skips them until you equip them or return them to your bags. You can still disable their rules. When a preferred item is unavailable, its carried backup appears at full brightness.
 
-A small gold **TR** badge with a soft dark edge appears at the top left of each configured trinket in Blizzard's bags and on the character sheet, including defaults, disabled rows and backups. When a mount-speed trinket is configured or equipped, boots with Mithril Spurs and gloves with the Riding Skill enchant receive the same badge. Trink checks the actual enchant: an unenhanced copy of those boots or gloves remains unmarked. The badge updates as items move or Trink settings change and does not block normal item clicks. **Show TR badges on bag and equipped items** in the Button Bar settings is on by default and can hide every badge. The badge marks items Trink may use; it does not prevent selling or disenchanting them.
+A small gold **TR** badge with a soft dark edge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet, including defaults, disabled rows, backups and favourites. The bank updates as you change pages, deposit items or retrieve them. When a mount-speed trinket is configured or equipped, boots with Mithril Spurs and gloves with the Riding Skill enchant receive the same badge. Trink checks the actual enchant: an unenhanced copy of those boots or gloves remains unmarked. The badge updates as items move or Trink settings change and does not block normal item clicks. **Show TR badges in bags, bank and equipment** in the Button Bar settings is on by default and can hide every badge. The badge is a reminder. It cannot prevent selling or disenchanting an item.
 
 Inside a battleground with at least one matching, enabled Battleground selection, Trink treats those battleground rows as the active loadout for both slots. A slot without an available battleground trinket uses its default or displaced trinket, or keeps its current item if neither is set. Mounting, swimming and biome changes cannot replace this loadout. A manual trinket change stays paused until you leave that battleground. Battlegrounds without an exact rule continue to use the usual conditions.
 
@@ -73,6 +73,14 @@ Outside combat, **right-click either Trink bar button** and choose an on-use tri
 
 To cancel early, right-click the slot and choose **Return to normal**. Manually replacing the item also clears your choice.
 
+### Favourites
+
+With Guardian Talisman or another on-use trinket in your bags, right-click either bar button and click the star beside its name. This saves the favourite for your character immediately. Click the item's name or icon when you want to equip it.
+
+Starred items appear first the next time you open either slot's menu. Each group is alphabetical. Only available bag items appear in the picker, so a banked favourite returns to the menu when you collect it.
+
+Favourites get the **TR** badge in your bags, bank and character sheet. Starring an item leaves your auto-equip rules and bank settings alone. Click the star again to remove it from Favourites. The badge stays if the item is also a default or has an enabled or disabled row.
+
 ## Mounted
 
 Carrot on a Stick starts with **Mounted**. The Desert Rose starts with **Mounted in a desert**. The Rose automatically covers desert dungeons and raids wherever you can ride. For example, you can ride through Zul'Farrak without adding it manually. Under **Location restrictions (optional)** you can choose a smaller set of desert locations. The Rose hides **Battleground** because Trink knows of no desert battlegrounds. Older custom Rose rules with additional places keep their original behaviour. Choosing **Reset to recommended** removes non-desert places from the draft. Discard your changes to undo the reset.
@@ -82,6 +90,29 @@ Carrot on a Stick starts with **Mounted**. The Desert Rose starts with **Mounted
 Targeting a living hostile or neutral unit pauses that rule while you stay mounted. Trink uses the next matching rule, default or previous trinket. Trink also restores your usual boots and gloves if the checked trinket would otherwise be equipped. If you tick only the Rose, targeting an enemy outside a desert leaves Carrot and its riding gear alone.
 
 Clear the target, select a friendly unit or let the target die to re-equip the trinket and riding gear while still mounted. Give the swaps time to finish before attacking. If combat starts, Trink checks the current mount and target again after combat.
+
+## Target
+
+Select a living NPC you can attack before you pull. Trink equips matching trinkets out of combat. When you switch targets, clear your target or the enemy dies, Trink returns to the applicable rules or defaults as soon as swapping is safe. Players and friendly NPCs are ignored. Allow for the equip cooldown and activate on-use trinkets yourself.
+
+Click **Equip when** on a trinket, choose **Target**, then pick a **Creature type**. If you see a recommendation, click the white text to edit it. You can limit a Target rule to certain places or exclude places. A Murloc or Troll rule takes priority over a general Humanoid rule.
+
+These items get a suggested target when you add them. Existing location rules are preserved. For example, on Chained Essence of Eranikus, **Reset to recommended** changes **Specific places** to **Targeting a Troll** and keeps the listed raids and dungeons as limits. Remove the limits to use it anywhere.
+
+| Target | Recommended trinkets |
+| --- | --- |
+| Murloc | [Cursed Murloc Eye](https://www.wowhead.com/forever/item=273840/cursed-murloc-eye) |
+| Undead | [Lichbane](https://www.wowhead.com/forever/item=275347/lichbane) |
+| Troll | [Chained Essence of Eranikus](https://www.wowhead.com/forever/item=10455/chained-essence-of-eranikus) |
+| Beast | [Wild God's Favor](https://www.wowhead.com/forever/item=278487/wild-gods-favor), [Wild God's Blessing](https://www.wowhead.com/forever/item=291869/wild-gods-blessing) |
+| Demon | [Left Tusk of Umbrinoth](https://www.wowhead.com/forever/item=278990/left-tusk-of-umbrinoth), [Right Tusk of Umbrinoth](https://www.wowhead.com/forever/item=280573/right-tusk-of-umbrinoth) |
+| Demon or Undead | Mark of the Champion ([attack power](https://www.wowhead.com/forever/item=23206/mark-of-the-champion) or [spell damage](https://www.wowhead.com/forever/item=23207/mark-of-the-champion)) |
+| Dragonkin | [Mark of the Red Flight](https://www.wowhead.com/forever/item=282778/mark-of-the-red-flight), [Draconic Infused Emblem](https://www.wowhead.com/forever/item=22268/draconic-infused-emblem) |
+| Elemental | [Old Gloomlurker Eye](https://www.wowhead.com/forever/item=278419/old-gloomlurker-eye) |
+| Humanoid | [Sayaad Charm](https://www.wowhead.com/forever/item=284231/sayaad-charm), [Royal Seal of Eldre'Thalas (Rogue)](https://www.wowhead.com/forever/item=18465/royal-seal-of-eldrethalas) |
+| Mechanical | [Gnomish Universal Remote](https://www.wowhead.com/forever/item=7506/gnomish-universal-remote), [Counterattack Lodestone](https://www.wowhead.com/forever/item=18537/counterattack-lodestone) |
+
+WoW often identifies Murlocs and Trolls as Humanoids. Trink checks known NPC IDs, creature family, race and English names to recognise them. Some named enemies may be missing. Select one out of combat and type `/trink where` to check its classification and NPC ID when available.
 
 ## Movement
 
@@ -125,7 +156,7 @@ The red border pulses when you target an enemy. Entering combat with the pole eq
 Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Show equipment swap updates in chat** in Button Bar settings to hide these reports.
 
 - `/trink`: open or close the list, asking about unsaved changes when closing.
-- `/trink status` or `/trink where`: print the detected zone, subzone, instance, biome matches, and trinket state.
+- `/trink status` or `/trink where`: print the detected zone, subzone, instance, biome matches, target type and trinket state.
 - `/trink on` or `/trink off`: enable or disable environment rules. Off restores defaults or displaced trinkets.
 - `/trink forget`: leave the current gear equipped and stop managing it until the environment changes.
 

@@ -1,6 +1,6 @@
 # Trink
 
-**The right trinkets for where you are.** Trink is a standalone addon for World of Warcraft: Forever that equips your chosen trinkets as your location and activity change. Keep your usual pair as defaults, then add rules for the places and situations where another trinket is more useful.
+**The right trinkets for where you are.** Trink is a standalone addon for World of Warcraft: Forever that equips your chosen trinkets as your location, activity and target change. Keep your usual pair as defaults, then add rules for the places and situations where another trinket is more useful.
 
 ![Trink main window showing default trinkets and conditional rules](docs/screenshots/main-window.png)
 
@@ -10,12 +10,13 @@
 
 - **First setup.** Trink uses your equipped trinkets as defaults. Choose **Load all trinkets from bags** to add the remaining trinkets at once, or drag them in individually.
 - **Choose your defaults.** Drop a trinket into either default slot. When no rule applies, Trink returns to your defaults or restores the trinkets it displaced.
-- **Auto-equip rules.** The **Equip when** summary turns gold and shows details on hover. Extra places appear on a second line. Click the summary or **Configure rule...** to open the editor.
+- **Auto-equip rules.** The **Equip when** summary turns gold and shows details on hover. Extra places appear on a second line. Click the summary or **Configure rule...** to open the editor. The switch beside the heading controls auto-equip. The tabs on the right filter the list.
 - **Edit recommendations.** Recognised trinkets start with a recommended rule. Click its white text in the editor to change it. **Reset to recommended** brings it back.
 - **Choose locations.** Trink hides tabs with no places in the required biome. Click **Here** to select the right tab and fill in your location, then click **Add**. Check **Active rules** to see where the trinket can equip.
 - **Movement.** Trink equips Hyjal Postal Clasp while running or swimming and Nifty Stopwatch while running on land. Set each delay from 1 to 10 seconds under **Equip when**. Both default to 2 seconds. Trink swaps back after 1 second at rest or immediately when you target a living hostile or neutral unit.
 - **Cleanse.** Equip Luffa for bleeds anywhere, or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket.
-- **Control priority.** Exact battleground selections take precedence in that battleground. Otherwise, more specific places win and row order breaks ties. Drag rows or use the **Priority** arrows to reorder them. Choose **Auto**, Slot 1 or Slot 2. Dimmed trinkets are backups or unavailable.
+- **Target.** Select an enemy before combat to equip Cursed Murloc Eye for Murlocs, Lichbane for Undead or Chained Essence of Eranikus for Trolls. Choose **Target** and a creature type to set up other trinkets. You activate on-use effects yourself.
+- **Control priority.** Exact battleground selections come first, followed by matching targets and then places. Row order breaks ties. Drag rows or use the **Priority** arrows to reorder them. Choose **Auto**, Slot 1 or Slot 2. Dimmed trinkets are backups or unavailable.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
 - **Manage spare trinkets.** Drag a rule onto a default slot to move the previous default to **Disabled**. The **Location** column shows where each disabled trinket is.
 - **Free up bag space.** Opening your character bank deposits disabled trinkets from your bags by default. Clear **Auto-bank** and click **Save** for any you want to carry. Enable a banked trinket and save to pick it up on your next bank visit.
@@ -29,6 +30,8 @@
 The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot, or assign keys in WoW's **Key Bindings → Trink** category. Hovering a rule previews the pair Trink would choose without changing the bar's actual button actions.
 
 **Equip until used.** Outside combat, right-click either button to pick an on-use trinket from your bags. It stays in that slot across zone changes and battlegrounds. Activate it with a left-click or keybinding. Trink returns to your current rules or defaults when safe. To cancel, right-click and select **Return to normal**.
+
+**Favourites.** Click the star beside an on-use trinket to give it a **TR** badge without creating a rule. Favourites appear first the next time you open either slot’s menu. Each character has their own list.
 
 Trinket icons in the rule list, button bar and on-use menu show just the hovered item, without equipped-item comparisons. With Carrot on a Stick or The Desert Rose equipped, the tooltip explains active speed bonuses and an optional percentage on the icon shows your measured speed. It animates as speed changes, fades after you stop, and stays hidden on flight paths and abnormal transport readings.
 
@@ -44,7 +47,7 @@ Equipping a pole adds a temporary button. Left-click it to restore your weapons 
 
 ## Riding gear and optional Buff Rag support
 
-With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. Trink also marks configured items with a **TR** badge in bags and on the character sheet.
+With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. A **TR** badge marks defaults, favourites and trinkets with enabled or disabled rules in Blizzard's bags, bank and character sheet.
 
 Carrot on a Stick works while mounted. The Desert Rose requires a mount and a desert area. Both start with **Unequip when targeting enemy** enabled, so targeting an enemy restores your usual gear without dismounting. Clear the target to re-equip your riding gear wherever the rule applies. You can turn this off for each trinket.
 
@@ -54,7 +57,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.50 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.50/Trink-0.2.50-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.51 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.51/Trink-0.2.51-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into **Auto-equip rules**, configure their rules, and click **Save**.
 
@@ -65,13 +68,13 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 | Command | Action |
 | --- | --- |
 | `/trink` | Open or close Trink's settings. |
-| `/trink status` or `/trink where` | Show the detected location, biome, and trinket state. |
+| `/trink status` or `/trink where` | Show location, biome, target type and trinket state. |
 | `/trink on` or `/trink off` | Turn conditional swaps on or off. |
 | `/trink forget` | Leave the current gear equipped and stop managing it until conditions change. |
 
 ## Compatibility and development
 
-Trink v0.2.50 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.51 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

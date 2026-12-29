@@ -1,7 +1,7 @@
 local addonName, Trink = ...
 
--- Mark the actual bag and character-sheet items Trink may use. In particular,
--- riding gear is matched by its enchant, so a plain copy stays unmarked.
+-- Mark configured trinkets and favourites in bags, the bank and on the character sheet.
+-- Riding gear is matched by its enchant, so a plain copy stays unmarked.
 local ICON = "Interface\\AddOns\\Trink\\Media\\BagBadge.tga"
 local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local EQUIPMENT_BUTTONS = {
@@ -55,6 +55,13 @@ local function TrackedItems()
             if type(entry) == "table" then add(entry.id) end
         end
     end
+    -- Stars save immediately, independently of the open rule editor's draft.
+    local favourites = (TrinkDB or db).favourites
+    if type(favourites) == "table" then
+        for id, starred in pairs(favourites) do
+            if starred == true and type(id) == "number" then ids[id] = true end
+        end
+    end
     -- Riding gear is also used when a speed trinket was equipped manually.
     if GetInventoryItemID then
         riding = riding or SPEED_TRINKETS[Public(GetInventoryItemID("player", 13))]
@@ -76,6 +83,10 @@ local function TrackedItems()
 end
 
 local function BagAndSlot(button)
+    -- A single bank page can contain slots from several bank bags.
+    if button.GetBankTabID and button.GetContainerSlotID then
+        return Public(button:GetBankTabID()), Public(button:GetContainerSlotID())
+    end
     local bag = button.GetBagID and Public(button:GetBagID())
     if bag == nil then
         local parent = button:GetParent()
@@ -101,12 +112,15 @@ end
 
 local function PaintFrame(frame, ids, ridingBags)
     if not frame or not frame.IsShown or not frame:IsShown() then return end
+    if frame.IsVisible and not frame:IsVisible() then return end
     local iterator, state, first
     if frame.EnumerateValidItems then
         iterator, state, first = frame:EnumerateValidItems()
     end
     if type(iterator) == "function" then
-        for _, button in iterator, state, first do
+        for key, value in iterator, state, first do
+            -- Bags return index, button. The bank's active pool uses the button as its key.
+            local button = type(key) == "number" and value or key
             PaintBagButton(button, ids, ridingBags)
         end
     elseif type(frame.Items) == "table" then
@@ -134,15 +148,18 @@ local function BagFrames()
     return frames
 end
 
-local function HookFrames()
-    for _, frame in ipairs(BagFrames()) do
-        if not watchedFrames[frame] then
-            watchedFrames[frame] = true
-            frame:HookScript("OnShow", function() Trink:RefreshItemBadges() end)
-            if hooksecurefunc and type(frame.UpdateItems) == "function" then
-                hooksecurefunc(frame, "UpdateItems", function() Trink:RefreshItemBadges() end)
-            end
-        end
+local function QueueRefresh()
+    Trink:RefreshItemBadges()
+end
+
+local function WatchFrame(frame, ...)
+    if watchedFrames[frame] then return end
+    watchedFrames[frame] = true
+    frame:HookScript("OnShow", QueueRefresh)
+    if not hooksecurefunc then return end
+    for index = 1, select("#", ...) do
+        local method = select(index, ...)
+        if type(frame[method]) == "function" then hooksecurefunc(frame, method, QueueRefresh) end
     end
 end
 
@@ -153,10 +170,15 @@ local function Refresh()
         return
     end
     refreshAfterCombat = false
-    HookFrames()
     local ids, ridingBags, ridingEquipped = TrackedItems()
     for _, frame in ipairs(BagFrames()) do
+        WatchFrame(frame, "UpdateItems")
         PaintFrame(frame, ids, ridingBags)
+    end
+    local bank = BankFrame and BankFrame.BankPanel or _G.BankPanel
+    if bank then
+        WatchFrame(bank, "GenerateItemSlotsForSelectedTab", "RefreshAllItemsForSelectedTab")
+        PaintFrame(bank, ids, ridingBags)
     end
     for slot, name in pairs(EQUIPMENT_BUTTONS) do
         local button = _G[name]
@@ -177,26 +199,27 @@ local function HookBagActions()
     if not hooksecurefunc then return end
     for _, name in ipairs({ "OpenAllBags", "ToggleAllBags", "OpenBackpack", "ToggleBackpack" }) do
         if type(_G[name]) == "function" then
-            hooksecurefunc(name, function() Trink:RefreshItemBadges() end)
+            hooksecurefunc(name, QueueRefresh)
         end
     end
     if type(ContainerFrame_Update) == "function" then
-        hooksecurefunc("ContainerFrame_Update", function() Trink:RefreshItemBadges() end)
+        hooksecurefunc("ContainerFrame_Update", QueueRefresh)
     end
     if type(PaperDollItemSlotButton_Update) == "function" then
-        hooksecurefunc("PaperDollItemSlotButton_Update", function() Trink:RefreshItemBadges() end)
+        hooksecurefunc("PaperDollItemSlotButton_Update", QueueRefresh)
     end
 end
 
 local events = CreateFrame("Frame")
 for _, name in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED",
+    "BANKFRAME_OPENED", "BANK_TABS_CHANGED", "PLAYERBANKSLOTS_CHANGED",
     "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED" }) do
     events:RegisterEvent(name)
 end
 events:SetScript("OnEvent", function(_, event, loaded)
     if event == "ADDON_LOADED" then
         if loaded == addonName then HookBagActions() end
-        -- The character sheet and bag frames can be loaded after Trink.
+        -- The character sheet, bank and bag frames can be loaded after Trink.
     elseif event == "PLAYER_REGEN_ENABLED" and not refreshAfterCombat then
         return
     end

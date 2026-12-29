@@ -44,7 +44,17 @@ function CreateFrame()
   if not badgeEvents then badgeEvents = frame end
   return frame
 end
-function hooksecurefunc() end
+function hooksecurefunc(frame, method, callback)
+  if type(frame) ~= "table" then return end
+  frame.methodHooks = frame.methodHooks or {}
+  assert(not frame.methodHooks[method], "duplicate badge hook on " .. method)
+  frame.methodHooks[method] = callback
+  local original = frame[method]
+  frame[method] = function(...)
+    original(...)
+    callback(...)
+  end
+end
 
 local function item(id, enchant) return { id = id, enchant = enchant or 0 } end
 bags = {
@@ -72,6 +82,24 @@ TrinkDB = {
   items = { { id = 200, enabled = false }, { id = 11122, enabled = true } },
 }
 Trink = { db = TrinkDB }
+function newBankButton(tab, slot)
+  local button = setmetatable({ tab = tab, slot = slot, id = 0 }, Widget)
+  function button:GetBankTabID() return self.tab end
+  function button:GetContainerSlotID() return self.slot end
+  return button
+end
+function createBank()
+  local panel = setmetatable({ active = {}, pagesRead = 0 }, Widget)
+  BankFrame = setmetatable({ BankPanel = panel, shown = true }, Widget)
+  function panel:IsVisible() return BankFrame:IsShown() and self:IsShown() end
+  function panel:GenerateItemSlotsForSelectedTab() end
+  function panel:RefreshAllItemsForSelectedTab() end
+  function panel:EnumerateValidItems()
+    self.pagesRead = self.pagesRead + 1
+    return pairs(self.active)
+  end
+  return panel
+end
 function Trink:RidingGearCandidates(slot)
   local required = slot == 8 and 464 or 930
   local result = {}
@@ -145,11 +173,83 @@ flush()
 assert(not marked(ContainerFrame1Item1), "badge remained after bag slot changed")
 assert(marked(ContainerFrame1Item2), "moved default trinket lost its badge")
 
+-- Bank slots are pooled frame keys, not array values. The same page can
+-- display multiple container IDs with the same slot number.
+local panel = createBank()
+local disabled, default, active, unrelated, empty =
+  newBankButton(6, 1), newBankButton(7, 1), newBankButton(7, 2), newBankButton(7, 3), newBankButton(7, 4)
+panel.active = { [disabled] = true, [default] = true, [active] = true, [unrelated] = true, [empty] = true }
+bags[6] = { { id = 200 } }
+bags[7] = { { id = 100 }, { id = 11122 }, { id = 300 } }
+assert(badgeEvents.events.BANKFRAME_OPENED and badgeEvents.events.BANK_TABS_CHANGED
+  and badgeEvents.events.PLAYERBANKSLOTS_CHANGED)
+badgeEvents.scripts.OnEvent(badgeEvents, "BANKFRAME_OPENED")
+flush()
+assert(marked(disabled) and marked(default) and marked(active), "configured bank trinkets need badges")
+assert(not marked(unrelated) and not marked(empty), "unconfigured and empty bank slots must stay clear")
+assert(disabled.trinkItemBadge.texture == ContainerFrame1Item2.trinkItemBadge.texture)
+local icon = disabled.trinkItemBadge
+disabled.tab, disabled.slot = 7, 3
+panel:GenerateItemSlotsForSelectedTab()
+flush()
+assert(not marked(disabled), "a reused bank button kept its previous badge")
+disabled.tab, disabled.slot = 6, 1
+panel:GenerateItemSlotsForSelectedTab()
+panel:RefreshAllItemsForSelectedTab()
+badgeEvents.scripts.OnEvent(badgeEvents, "BANK_TABS_CHANGED")
+assert(#timers == 1, "a bank refresh burst must schedule just one update")
+flush()
+assert(marked(disabled) and icon == disabled.trinkItemBadge, "reuse the existing texture")
+
+bags[7][4], bags[6][1] = bags[6][1], nil
+panel:RefreshAllItemsForSelectedTab()
+flush()
+assert(not marked(disabled) and marked(empty), "badge did not follow a bank move")
+bags[0][1], bags[7][4] = bags[7][4], nil
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYERBANKSLOTS_CHANGED")
+flush()
+assert(marked(ContainerFrame1Item1) and not marked(empty), "badge did not follow a withdrawal")
+bags[6][1], bags[0][1] = bags[0][1], nil
+TrinkDB.enabled = false
+badgeEvents.scripts.OnEvent(badgeEvents, "BAG_UPDATE_DELAYED")
+flush()
+assert(marked(disabled) and not marked(ContainerFrame1Item1), "badge must survive a deposit with auto-equip off")
+TrinkDB.enabled = true
+Trink.itemBadgesPreviewEnabled = false
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(disabled) and not marked(default) and not marked(active), "bank ignored badge preview")
+Trink.itemBadgesPreviewEnabled = nil
+Trink:RefreshItemBadges()
+flush()
+assert(marked(disabled), "cancelling the preview should restore badges")
+
+local before = panel.pagesRead
+BankFrame:SetShown(false)
+Trink:RefreshItemBadges()
+flush()
+assert(panel.pagesRead == before, "a closed bank should not be scanned")
+BankFrame:SetShown(true)
+combat = true
+bags[6][1] = nil
+panel.hooks.OnShow(panel)
+flush()
+assert(panel.pagesRead == before and marked(disabled), "bank refresh should defer during combat")
+combat = false
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_REGEN_ENABLED")
+flush()
+assert(not marked(disabled), "deferred refresh must clear the stale badge")
+bags[6][1] = { id = 200 }
+panel.hooks.OnShow(panel)
+flush()
+assert(marked(disabled))
+
 TrinkDB.showItemBadges = false
 Trink:RefreshItemBadges()
 flush()
 assert(not marked(ContainerFrame1Item2) and not marked(ContainerFrame1Item4)
-  and not marked(CharacterFeetSlot) and not marked(CharacterTrinket0Slot),
+  and not marked(CharacterFeetSlot) and not marked(CharacterTrinket0Slot)
+  and not marked(disabled) and not marked(default) and not marked(active),
   "turning off bag badges did not clear existing markers")
 
 TrinkDB.showItemBadges = true
@@ -162,6 +262,48 @@ bags[0][2] = { id = 200, enchant = 0 }
 Trink:RefreshItemBadges()
 flush()
 assert(marked(ContainerFrame1Item2), "disabled draft rule should be protected")
+assert(marked(disabled) and not marked(default) and not marked(active), "bank must reflect the draft list")
+Trink.db.items = {}
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(disabled) and not marked(ContainerFrame1Item2), "removed trinket still marked")
+Trink.db = TrinkDB
+Trink:RefreshItemBadges()
+flush()
+assert(marked(disabled) and marked(default) and marked(active), "discarded edits left missing badges")
+
+-- Favourites save immediately even with an older options draft open.
+local talisman = { id = 1490, enchant = 0 }
+bags[0][1], bags[7][3], equipment[14] = talisman, talisman, talisman
+Trink.db = { defaults = TrinkDB.defaults, items = TrinkDB.items, enabled = false }
+TrinkDB.favourites = { [1490] = true, [100] = true, [200] = true, [11122] = true }
+Trink:RefreshItemBadges()
+flush()
+assert(marked(ContainerFrame1Item1) and marked(unrelated) and marked(CharacterTrinket1Slot),
+  "a favourite without a rule should be marked in bags, bank and equipment")
+Trink.itemBadgesPreviewEnabled = false
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked(CharacterTrinket1Slot),
+  "a favourite must respect the badge preview")
+Trink.itemBadgesPreviewEnabled = nil
+Trink.db = TrinkDB
+TrinkDB.showItemBadges = false
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked(CharacterTrinket1Slot),
+  "a favourite must respect disabled badges")
+TrinkDB.showItemBadges = true
+Trink:RefreshItemBadges()
+flush()
+assert(marked(unrelated) and marked(default) and marked(disabled) and marked(active))
+TrinkDB.favourites = {}
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked(CharacterTrinket1Slot),
+  "removing a standalone favourite should clear all its badges")
+assert(marked(default) and marked(disabled) and marked(active),
+  "removing favourites must keep badges from defaults and enabled or disabled rules")
 `, 'badge scenarios');
 
-process.stdout.write('Item badges: bag, combined-bag, equipped, exact-enchant, movement and disable checks passed.\n');
+process.stdout.write('Item badges: favourites, bags, equipment, bank pages, transfers, deferred updates and settings passed.\n');

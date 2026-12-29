@@ -712,7 +712,7 @@ local function CreateSettingsWindow()
     local badgesCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
     badgesCheck:SetSize(22, 22)
     badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -310)
-    MakeText(barPage, "Show TR badges on bag and equipped items",
+    MakeText(barPage, "Show TR badges in bags, bank and equipment",
         "GameFontHighlightSmall", 30, -313, 190)
     badgesCheck:SetScript("OnClick", function(self)
         if InCombatLockdown() or not window.draft then return end
