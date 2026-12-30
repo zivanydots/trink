@@ -17,7 +17,7 @@
 - **Cleanse.** Equip Luffa for bleeds anywhere, or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket.
 - **Target.** Select an enemy before combat to equip Cursed Murloc Eye for Murlocs, Lichbane for Undead or Chained Essence of Eranikus for Trolls. Choose **Target** and a creature type to set up other trinkets. You activate on-use effects yourself.
 - **Control priority.** Exact battleground selections come first, followed by matching targets and then places. Drag rows or use the **Priority** arrows to break ties. Click **Save** to apply the new order. Dimmed trinkets are backups or unavailable.
-- **Choose a slot.** Pin a rule to Slot 1 or Slot 2, or choose **Auto**. When swapping one trinket, Auto prefers to replace a passive item so your on-use trinket stays ready.
+- **Choose a slot.** Pin a rule to Slot 1 or Slot 2, or choose **Auto**. When swapping one trinket, Auto prefers to replace a passive item so your on-use trinket stays ready. If both have a Use ability or neither does, Auto replaces Slot 2.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
 - **Manage spare trinkets.** Drag a rule onto a default slot to move the previous default to **Disabled**. The **Location** column shows where each disabled trinket is.
 - **Free up bag space.** Opening your character bank deposits disabled trinkets from your bags by default. Clear **Auto-bank** and click **Save** for any you want to carry. Enable a banked trinket and save to pick it up on your next bank visit.
@@ -28,17 +28,21 @@
 
 ## A bar for the trinkets you are wearing
 
-The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot, or assign keys in WoW's **Key Bindings → Trink** category. Hovering a rule previews the pair Trink would choose without changing the bar's actual button actions.
+The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot. Hover over a rule to preview the pair Trink would choose without changing what the buttons do.
+
+In **Settings → Keybindings**, click the key or **Unbound** beside a trinket, press a key combination and click **Save**. Use **X** to clear a binding. Keys stay with their slots when trinkets change.
 
 **Equip until used.** Outside combat, right-click either button to pick an on-use trinket from your bags. It stays in that slot across zone changes and battlegrounds. Activate it with a left-click or keybinding. Trink returns to your current rules or defaults when safe. To cancel, right-click and select **Return to normal**.
 
 **Favourites.** Click the star beside an on-use trinket to give it a **TR** badge without creating a rule. Favourites appear first the next time you open either slot’s menu. Each character has their own list.
 
-Trinket icons in the rule list, button bar and on-use menu show just the hovered item, without equipped-item comparisons. With Carrot on a Stick or The Desert Rose equipped, the tooltip explains active speed bonuses and an optional percentage on the icon shows your measured speed. It animates as speed changes, fades after you stop, and stays hidden on flight paths and abnormal transport readings.
+Trinket tooltips show just the hovered item. Mount trinkets also show a breakdown of your speed bonuses.
+
+Click **Equip when** for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick or The Desert Rose to toggle **Show movement speed** for that trinket. The percentage on the icon follows your speed, fades after you stop and stays hidden on flight paths.
 
 ![Trink's two-slot button bar beside the player frame](docs/screenshots/two-slot-button-bar.png)
 
-Arrange the buttons horizontally, vertically, or separately. Button Bar settings put the layout dropdown beside the icon size slider and include options for dragging, the frame, minimap icon, item badges, and chat updates.
+Arrange the buttons horizontally, vertically or separately. For grouped buttons, click a picture under **Bar frame** to preview your icons with or without the frame. **Button Bar → General** includes the minimap icon, item badges and chat updates.
 
 ![Trink Button Bar settings with layout and icon options](docs/screenshots/button-bar-settings.png)
 
@@ -58,7 +62,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.52 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.52/Trink-0.2.52-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.53 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.53/Trink-0.2.53-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into **Auto-equip rules**, configure their rules, and click **Save**.
 
@@ -76,7 +80,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility and development
 
-Trink v0.2.52 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.53 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

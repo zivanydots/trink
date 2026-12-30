@@ -390,10 +390,16 @@ local controls = settings.controls.fishing
 assert(settings.pages[3].shown and not settings.pages[1].shown)
 assert(controls.checks.fishingEnabled.checked and controls.checks.fishingWarning.checked
     and controls.checks.fishingFlash.checked and not controls.checks.fishingSound.checked)
-assert(controls.mode.defaultText == "Restore last equipped weapons")
+local reminder = controls.checks.fishingEnabled
+assert(reminder.stateLabel.text == "ON" and reminder.relative.text == "Fishing pole reminder")
+assert(controls.checks.fishingFlash.caption.text == "Flash on enemy target"
+    and controls.checks.fishingWarning.caption.text == "Show combat warning"
+    and controls.checks.fishingSound.caption.text == "Play sound on combat entry")
+local compactHeight = settings.height
+assert(compactHeight < 400 and controls.mode.defaultText == "Last equipped weapons")
 assert(not controls.slots[16].shown and not controls.slots[17].shown
     and not controls.slots[16].caption.shown and not controls.status.shown)
-assert(controls.placement.defaultText == "Right of Slot 2" and controls.dragHint.text:find("Ctrl"))
+assert(controls.placement.defaultText == "Right of Slot 2" and not controls.dragHint.shown)
 controls.placement.radios[1].select()
 assert(holder.anchorX < Trink.barHolders[13].anchorX and not TrinkDB.fishingPlacement)
 settings.controls.layout.radios[2].select()
@@ -401,6 +407,8 @@ assert(controls.placement.defaultText == "Above Slot 1" and holder.anchorY > Tri
 controls.placement.radios[2].select()
 assert(controls.placement.defaultText == "Below Slot 2" and holder.anchorY < Trink.barHolders[14].anchorY)
 controls.placement.radios[3].select()
+assert(controls.dragHint.shown and controls.dragHint.text:find("Ctrl") and settings.height > compactHeight,
+    "the drag hint needs space only with custom placement")
 dragPole(-91, 113)
 assert(settings.draft.fishingPosition.x == -91 and not TrinkDB.barButtonPositions)
 click(settings.controls.cancel)
@@ -416,6 +424,7 @@ click(settings.controls.cancel)
 assert(holder.anchorX == 213 and holder.anchorY == 104)
 Trink:OpenBarSettings()
 controls.placement.radios[1].select()
+assert(not controls.dragHint.shown and settings.height == compactHeight)
 click(settings.controls.save)
 assert(TrinkDB.fishingPlacement == "before" and holder.relative == Trink.bar and firstX() == -42)
 Trink:OpenBarSettings()
@@ -434,6 +443,15 @@ cursor = nil
 controls.mode.radios[2].select()
 assert(controls.slots[16].shown and controls.slots[17].shown
     and controls.slots[17].caption.shown and controls.status.shown)
+local specifiedHeight = settings.height
+assert(controls.mode.defaultText == "Specified weapons" and specifiedHeight > compactHeight
+    and controls.checks.fishingSound.parent.relative == controls.mode.parent
+    and controls.checks.fishingSound.parent.relativePoint == "BOTTOMLEFT",
+    "alerts must follow the expanded weapon controls")
+controls.placement.radios[3].select()
+assert(controls.dragHint.shown and settings.height > specifiedHeight)
+controls.placement.radios[1].select()
+assert(settings.height == specifiedHeight)
 drop(16, pole)
 assert(not settings.draft.fishingMain and not cursor)
 drop(16, shield)
@@ -449,7 +467,7 @@ assert(not settings.draft.fishingOff)
 drop(16, sword)
 drop(17, twin)
 controls.mode.radios[1].select()
-assert(not controls.slots[16].shown and not controls.slots[17].shown)
+assert(not controls.slots[16].shown and not controls.slots[17].shown and settings.height == compactHeight)
 controls.mode.radios[2].select()
 assert(controls.slots[16].item.guid == sword.guid and controls.slots[17].item.guid == twin.guid)
 click(settings.controls.cancel)
@@ -478,6 +496,19 @@ restore()
 assert(hands[16] == sword and hands[17] == twin and not cursor)
 wear(pole)
 Trink:OpenBarSettings()
+toggle("fishingEnabled", false)
+assert(reminder.stateLabel.text == "OFF" and not controls.mode:IsEnabled()
+    and not controls.placement:IsEnabled() and not controls.checks.fishingFlash:IsEnabled()
+    and not controls.checks.fishingWarning:IsEnabled() and not controls.checks.fishingSound:IsEnabled()
+    and not controls.slots[16]:IsEnabled() and not controls.slots[17]:IsEnabled())
+drop(16, staff)
+assert(cursor == staff and settings.draft.fishingMain.guid == "A", "disabled slots ignore drops")
+cursor = nil
+toggle("fishingEnabled", true)
+assert(reminder.stateLabel.text == "ON" and controls.mode:IsEnabled() and controls.placement:IsEnabled()
+    and controls.slots[16]:IsEnabled() and controls.slots[17]:IsEnabled()
+    and controls.checks.fishingSound:IsEnabled() and controls.checks.fishingSound.checked
+    and not controls.checks.fishingWarning.checked, "reenabling preserves chosen weapons and alerts")
 toggle("fishingEnabled", false)
 click(settings.controls.save)
 assert(not holder:IsShown())

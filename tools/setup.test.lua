@@ -116,6 +116,30 @@ load(nil, 101, 101)
 open()
 assert(Trink.db.defaults[13] == 101 and not Trink.db.defaults[14], "avoid duplicate defaults")
 
+-- A lone matching rule at the bottom of the list uses the same tie-break on hover.
+do
+    local pouch, shard, clasp = 276744, 20534, 260308
+    local items = {}
+    bags = { [0] = { clasp } }
+    for index = 1, 7 do
+        items[index] = { id = 8100 + index, enabled = true, environment = "water", slotMode = "auto" }
+        table.insert(bags[0], items[index].id)
+    end
+    items[8] = { id = clasp, enabled = true, environment = "movement", slotMode = "auto" }
+    load({ defaults = { [13] = pouch, [14] = shard }, items = items }, pouch, shard)
+    open()
+    local item = panel.rows[8].item
+    item.scripts.OnEnter(item)
+    local first, second = Trink.barButtons[13], Trink.barButtons[14]
+    assert(preview[13].hoverGlow.shown and not preview[14].hoverGlow.shown
+        and first.previewIcon.texture == "item-icon-276744" and second.previewIcon.texture == "item-icon-260308",
+        "hover the Clasp to highlight the Pouch and preview the Clasp in Slot 2")
+    item.scripts.OnLeave(item)
+    assert(not first.previewArt.shown and not second.previewArt.shown
+        and inventory[13] == pouch and inventory[14] == shard, "hover must leave both defaults equipped")
+    bags = {}
+end
+
 -- An equipped Golden Banana can be a live Forest override. Loading a default
 -- must not silently take it out of the rule list.
 local banana = 270226
@@ -344,7 +368,7 @@ end
 
 -- Retire the old five-second setting even on characters with disabled rules.
 bags = { [0] = { 260308, 2820 } }
-load({ movementDelay = 5, items = {
+load({ movementDelay = 5, showSpeedOnBar = false, items = {
     { id = 260308, environment = "movement", slotMode = "auto" },
     { id = 2820, environment = "movement", slotMode = "auto", enabled = false },
 } }, 101, 102)
@@ -356,6 +380,10 @@ checkSummary(1, "Running or swimming (2s)")
 click(panel.rows[1].rule)
 local editor = panel.ruleEditor
 local slider = editor.movementDelay
+local speedCheck = editor.showMovementSpeed
+assert(TrinkDB.showSpeedOnBar == nil and TrinkDB.hiddenSpeedItems[260308] and TrinkDB.hiddenSpeedItems[2820]
+    and TrinkDB.hiddenSpeedItems[11122] and TrinkDB.hiddenSpeedItems[274648],
+    "the old opt-out applies to every supported item, even those without a rule")
 local restrictedHeading = "Location restrictions (optional)"
 local function checkHint(widget, line)
     widget.scripts.OnEnter(widget)
@@ -428,6 +456,15 @@ assert(slider.minValue == 1 and slider.maxValue == 10 and slider.valueStep == 1
     and TrinkMovementDelaySliderLow.text == "1s" and TrinkMovementDelaySliderHigh.text == "10s"
     and slider.value == 2 and TrinkMovementDelaySliderText.text == "Movement delay (2s)")
 assert(not Trink:OptionsDirty(), "opening the editor must not change a rule")
+assert(speedCheck:IsShown() and not speedCheck:GetChecked() and speedCheck.caption.text == "Show movement speed")
+assert(speedCheck.anchorY < slider.anchorY - slider.height
+    and speedCheck.anchorY - speedCheck.height > editor.topDivider.anchorY)
+checkHint(speedCheck, "percentage on this trinket's icon")
+speedCheck:SetChecked(true)
+click(speedCheck)
+assert(Trink:OptionsDirty() and panel.saveButton.enabled and not Trink.db.hiddenSpeedItems[260308]
+    and TrinkDB.hiddenSpeedItems[260308] and Trink.db.hiddenSpeedItems[2820],
+    "editing the Clasp previews only that item in the draft")
 slider:SetValue(1)
 checkHint(editor.placeRows[1], "Equips after 1 second of running or swimming.")
 slider:SetValue(5)
@@ -444,6 +481,7 @@ click(panel.overrideTabs.disabled)
 assert(not hint:IsShown() and scroll.anchorY == 70, "disabled rows use the full list height")
 click(panel.rows[1].rule)
 checkRecommended("Running", restrictedHeading)
+assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
 assert(slider.value == 2 and editor.placeRows[1].place.text == "Running (2s)")
 click(editor.recommendedRule)
 checkCustom()
@@ -462,12 +500,18 @@ click(panel.overrideTabs.enabled)
 click(panel.rows[1].rule)
 assert(slider.value == 5 and Trink.db.items[2].movementDelay == 8,
     "each rule retains its chosen delay across reloads, even a deliberate five seconds")
+assert(speedCheck:GetChecked() and not TrinkDB.hiddenSpeedItems[260308] and TrinkDB.hiddenSpeedItems[2820]
+    and not Trink:OptionsDirty(), "speed preferences survive save and reload")
+speedCheck:SetChecked(false)
+click(speedCheck)
 click(editor.recommendedRule)
 checkCustom()
 click(editor.placeRows[1].remove)
 assert(Trink.db.items[1].environment == "off", "unlocked main rule can be removed")
 click(editor.kind) -- Biome
 assert(not slider:IsShown() and editor.biome:IsShown())
+assert(speedCheck:IsShown() and not speedCheck:GetChecked() and speedCheck.anchorY < editor.biome.anchorY,
+    "custom rules still allow changing the badge without covering the biome control")
 click(editor.resetRule)
 checkRecommended("Running and swimming", restrictedHeading)
 assert(slider:IsShown() and slider.value == 5 and not editor.biome:IsShown())
@@ -476,6 +520,7 @@ click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[1].movementDelay == 5 and TrinkDB.items[2].movementDelay == 8,
     "discard must leave both saved delays alone")
+assert(not TrinkDB.hiddenSpeedItems[260308], "discard leaves the saved badge visible")
 
 bags = { [0] = { 11122, 274648, 260308 } }
 load({ items = {
@@ -496,6 +541,13 @@ open()
 click(panel.rows[1].rule)
 local targetCheck = editor.unequipOnTarget
 checkRecommended("Mounted", restrictedHeading)
+assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY < targetCheck.anchorY - targetCheck.height,
+    "the speed checkbox starts on below the targeting option for Carrot")
+speedCheck:SetChecked(false)
+click(speedCheck)
+assert(Trink.db.hiddenSpeedItems[11122] and not Trink.db.hiddenSpeedItems[274648])
+speedCheck:SetChecked(true)
+click(speedCheck)
 assert(targetCheck:IsShown() and targetCheck:GetChecked() and not slider:IsShown()
     and targetCheck.anchorX > editor.kind.anchorX + editor.kind.width
     and not editor.conditionLabel:IsShown() and not Trink:OptionsDirty())
@@ -554,6 +606,8 @@ local function addZone(name, exclude, expectedAction)
 end
 click(panel.rows[1].rule)
 checkRecommended("Mounted in a desert", restrictedHeading)
+assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY < targetCheck.anchorY,
+    "the recommended Desert Rose rule also has its own speed option")
 editor.extraHeadingHit.scripts.OnEnter(editor.extraHeadingHit)
 assert(GameTooltip:GetOwner() == editor.extraHeadingHit and GameTooltip.text == restrictedHeading
     and GameTooltip.lines:find("Leave empty", 1, true) and GameTooltip.lines:find("Add locations", 1, true))
@@ -640,6 +694,7 @@ for index, spec in ipairs({
     checkRecommended(spec[1], spec[2])
     checkTabs(true)
     assert(not targetCheck:IsShown() and not slider:IsShown())
+    assert(not speedCheck:IsShown(), "unrelated trinkets do not offer speed settings")
     if spec[2] == "Also use in" then addZone("Tanaris", false, "Equip") end
     click(editor.done)
 end
@@ -671,6 +726,9 @@ click(editor.recommendedRule)
 checkCustom()
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 assert(editor.biome:IsShown())
+assert(speedCheck:IsShown() and speedCheck.anchorY == targetCheck.anchorY
+    and speedCheck.anchorX < targetCheck.anchorX and speedCheck.anchorY < editor.biome.anchorY,
+    "custom Rose speed and enemy targeting controls fit side by side below the biome")
 click(editor.biome)
 local customBiome = Trink.db.items[1].environment
 assert(customBiome ~= "desert" and Trink:OptionsDirty())
@@ -919,7 +977,7 @@ click(editor.add)
 checkAction(editor.placeRows[2], "Limit to")
 local snowBG = { snowy = true, instanceType = "pvp", zoneName = "Alterac Valley" }
 assert(Trink:HasBattlegroundRule(snowBG, "Alterac Valley", 30)
-    and Trink:PlanRules(snowBG, "Alterac Valley", 30, true)[13].id == 7080)
+    and Trink:PlanRules(snowBG, "Alterac Valley", 30, true)[14].id == 7080)
 snowBG.snowy = false
 assert(not Trink:HasBattlegroundRule(snowBG, "Alterac Valley", 30)
     and not next(Trink:PlanRules(snowBG, "Alterac Valley", 30, false)),

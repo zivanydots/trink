@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.52\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.52');
+if (!/^## Version: 0\.2\.53\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.53');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -436,9 +436,11 @@ for (const scenario of ['event', 'bag', 'late', 'early', 'silent', 'unconfirmed'
   try {
     run(movement, `
 local scenario = "${scenario}"
-local clasp = 260308
+local clasp, pouch, shard = 260308, 276744, 20534
+inventory[13], inventory[14] = pouch, shard
 bag, speedCurrent = { clasp }, 0
-TrinkDB = { items = { { id = clasp, environment = "movement", slotMode = "auto",
+TrinkDB = { defaults = { [13] = pouch, [14] = shard },
+  items = { { id = clasp, environment = "movement", slotMode = "auto",
     enabled = true, movementDelay = 2 } } }
 frame.script(frame, "ADDON_LOADED", "Trink")
 local barEvents
@@ -449,28 +451,33 @@ for _, widget in ipairs(widgets) do
   end
 end
 advance(1.25)
+local plan, preview = Trink:PreviewRulePair(Trink.db.items[1])
+assert(not plan[13] and plan[14] == Trink.db.items[1] and preview[13] == pouch and preview[14] == clasp,
+  "Clasp preview keeps Zarla's Snack Pouch and replaces Abyss Shard when both defaults have Use")
 SlashCmdList.TRINK("timing")
 assert(#messages == 1 and messages[1]:find("No Movement swap requested"))
 messages = {}
-local slot1, equip, requests = Trink.barButtons[13], C_Item.EquipItemByName, 0
+local slot1, slot2 = Trink.barButtons[13], Trink.barButtons[14]
+local equip, requests = C_Item.EquipItemByName, 0
 local function equipmentEvent()
-  frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", 13)
-  barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
+  frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", 14)
+  barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 14)
 end
 local function unchanged()
-  assert(slot1.itemID == 200 and slot1.icon.texture == "icon-200" and not Trink.db.managed[13],
+  assert(slot2.itemID == shard and slot2.icon.texture == "icon-20534" and Trink.db.managed[14] == shard,
     "never show or record a requested Clasp until inventory confirms it")
   assert(#messages == 0, "never announce an unconfirmed swap")
 end
 local function confirmed()
-  assert(slot1.itemID == clasp and slot1.icon.texture == "icon-260308"
-    and not Trink.pending and Trink.db.managed[13] == clasp,
+  assert(inventory[13] == pouch and slot1.itemID == pouch and slot1.icon.texture == "icon-276744")
+  assert(slot2.itemID == clasp and slot2.icon.texture == "icon-260308"
+    and not Trink.pending and Trink.db.managed[14] == clasp,
     scenario .. ": confirmed Clasp should already be visible on the bar")
 end
 local start = GetTime()
 C_Item.EquipItemByName = function(id, slot)
   requests = requests + 1
-  assert(id == clasp and slot == 13 and GetTime() - start == 2, "Clasp request at the configured delay")
+  assert(id == clasp and slot == 14 and GetTime() - start == 2, "Clasp request at the configured delay")
 end
 speedCurrent = 7
 frame.script(frame, "PLAYER_STARTED_MOVING")
@@ -479,7 +486,7 @@ assert(requests == 1 and Trink.pending)
 if scenario == "early" then equipmentEvent() end
 unchanged()
 advance(.08)
-if scenario ~= "unconfirmed" then equip(clasp, 13) end
+if scenario ~= "unconfirmed" then equip(clasp, 14) end
 local delayed = scenario == "silent" or scenario == "early"
 if scenario == "event" then equipmentEvent()
 elseif not delayed then frame.script(frame, "BAG_UPDATE_DELAYED") end
@@ -507,7 +514,7 @@ else
   C_Item.EquipItemByName, speedCurrent = equip, 0
   frame.script(frame, "PLAYER_STOPPED_MOVING")
   advance(1.1)
-  assert(slot1.itemID == 200 and slot1.icon.texture == "icon-200" and not Trink.pending,
+  assert(slot1.itemID == pouch and slot2.itemID == shard and slot2.icon.texture == "icon-20534" and not Trink.pending,
     scenario .. ": restore the original artwork without depending on another equipment event")
   SlashCmdList.TRINK("timing")
   assert(messages[#messages] == messages[2], "timing remains available after stopping")
@@ -729,9 +736,17 @@ assert(speedLine("Base movement speed") == "100%" and speedLine("Mount") == "60%
   and speedLine("Mithril Spurs") == "4%" and speedLine("Riding gloves") == "2%"
   and speedLine("Total") == "176%")
 slot1.scripts.OnLeave(slot1)
+Trink.db.hiddenSpeedItems[11122] = true
+Trink:UpdateBarSpeed()
+assert(slot1.speedFrame.shown and not slot2.speedFrame.shown, "hide only Carrot's percentage")
 slot2.scripts.OnEnter(slot2)
-assert(GameTooltip.text == "item 11122" and speedLine("Total") == "176%")
+assert(GameTooltip.text == "item 11122" and speedLine("Total") == "176%"
+  and speedLine("Desert Rose") == "7%" and speedLine("Carrot on a Stick") == "3%",
+  "hiding a badge must not remove the tooltip or change the speed breakdown")
 slot2.scripts.OnLeave(slot2)
+Trink.db.hiddenSpeedItems[11122] = nil
+Trink:UpdateBarSpeed()
+assert(slot2.speedFrame.shown and slot2.speedBadge.text == "176%")
 speedCurrent = 2.5
 tick()
 assert(finishSpeedCount() == 8)
@@ -791,8 +806,10 @@ slot1.scripts.OnEnter(slot1)
 assert(speedLine("Carrot on a Stick") == nil and speedLine("Desert Rose") == "7%"
   and speedLine("Total") == "169%")
 slot1.scripts.OnLeave(slot1)
-Trink:ApplyBarSettings({ showSpeedOnBar = false })
+Trink.db.hiddenSpeedItems[274648] = true
+Trink:ApplyBarSettings({ barFrameVisible = false })
 assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown)
+Trink.db.hiddenSpeedItems[274648] = nil
 Trink:ApplyBarSettings(TrinkDB)
 assert(finishSpeedCount() == 8)
 assert(slot1.speedFrame.shown and slot1.speedBadge.text == "169%")
@@ -843,6 +860,15 @@ Trink:UpdateBarSpeed()
 finishSpeedCount()
 assert(slot1.speedBadge.text == "105%" and slot2.speedBadge.text == "105%"
   and slot1.speedFrame.shown and slot2.speedFrame.shown, "movement badges use actual speed")
+Trink.db.hiddenSpeedItems[260308] = true
+Trink:UpdateBarSpeed()
+assert(not slot1.speedFrame.shown and slot2.speedFrame.shown)
+inventory[13], inventory[14] = 2820, 260308
+Trink:UpdateBarSpeed()
+assert(slot1.speedFrame.shown and not slot2.speedFrame.shown, "the badge preference follows the trinket")
+inventory[13], inventory[14] = 260308, 2820
+Trink.db.hiddenSpeedItems[260308] = nil
+Trink:UpdateBarSpeed()
 slot2.scripts.OnEnter(slot2)
 assert(speedLine("Mount") == nil and speedLine("Total") == nil,
   "the Stopwatch must not display a mount breakdown")
@@ -850,8 +876,10 @@ slot2.scripts.OnLeave(slot2)
 inventory[13] = nil
 Trink:UpdateBarSpeed()
 assert(not slot1.speedFrame.shown and slot2.speedFrame.shown, "empty slot got a movement badge")
-Trink:ApplyBarSettings({ showSpeedOnBar = false })
+Trink.db.hiddenSpeedItems[2820] = true
+Trink:UpdateBarSpeed()
 assert(not slot2.speedFrame.shown)
+Trink.db.hiddenSpeedItems[2820] = nil
 Trink:ApplyBarSettings(TrinkDB)
 finishSpeedCount()
 inventory[13], inventory[14] = 274648, 100
@@ -1000,8 +1028,8 @@ assert(Trink.addonOptionsOpenButton and Trink.addonOptionsOpenButton.text == "Op
 assert(Trink.addonKeybindingsOpenButton and Trink.addonKeybindingsOpenButton.text == "Open Trink settings")
 Trink:OpenBarSettings()
 local settings = Trink.barSettingsWindow
-assert(settings and settings:IsShown() and settings.width == 492 and settings.height == 480
-  and settings.template == "BackdropTemplate")
+assert(settings and settings:IsShown() and settings.width == 492 and settings.height < 480
+  and settings.point == "TOP" and settings.template == "BackdropTemplate")
 assert(settings.backdrop and settings.backdropColor[1] == .07
   and settings.backdropBorderColor[1] == .44)
 assert(settings.heading and settings.heading.text == "Trink Settings"
@@ -1014,21 +1042,73 @@ assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybi
 local controls = settings.controls
 assert(controls and controls.layout and controls.layout.template == "WowStyle1DropdownTemplate"
     and controls.frame and controls.size and controls.dragModifier
-    and controls.speed and controls.reports
+    and not controls.speed and settings.draft.showSpeedOnBar == nil and controls.reports
   and controls.keybinds[13] and controls.keybinds[14]
   and controls.save and controls.cancel)
-assert(controls.frameLabel and controls.frameLabel.text == "Show Trink frame around icons")
+assert(controls.frame.label.text == "Bar frame")
+assert(controls.cancel.point == "BOTTOMLEFT" and controls.save.point == "BOTTOMRIGHT"
+  and controls.cancel.anchorY == controls.save.anchorY, "the footer follows the active page height")
 assert(not controls.movementDelay and settings.draft.movementDelay == nil
   and controls.layoutHint.relative == controls.dragModifier, "Movement delay belongs in the rule editor")
 assert(controls.size.slider and controls.size.slider.template == "OptionsSliderTemplate"
   and controls.size.slider.minValue == 24 and controls.size.slider.maxValue == 64
   and controls.size.slider.valueStep == 1
-  and controls.size.slider.anchorX == 260 and controls.size.slider.anchorY == -93
-  and controls.layout.anchorX == 4 and controls.layout.anchorY == -87)
-assert(controls.speed.anchorX == 0 and controls.minimap.anchorX == 236
-  and controls.speed.anchorY == controls.minimap.anchorY
-  and controls.badges.anchorX == 0 and controls.reports.anchorX == 236
-  and controls.badges.anchorY == controls.reports.anchorY)
+  and controls.size.slider.anchorX == 260 and controls.size.slider.anchorY == -25
+  and controls.layout.anchorX == 4 and controls.layout.anchorY == -19)
+do
+  local frame = controls.frame
+  local on, off = frame.on, frame.off
+  assert(on.caption.text == "On" and off.caption.text == "Off" and on.anchorX < off.anchorX
+    and on.anchorY == off.anchorY and on.check.shown and not off.check.shown)
+  assert(on.sample.title.text == "Trink" and on.sample.backdropBorderColor[4] == 1
+    and not off.sample.title and not off.sample.backdrop, "only On gets the shared Trink frame")
+  for _, option in ipairs({on, off}) do
+    assert(not option.sample.mouseEnabled and option.sample.width > option.sample.height
+      and option.borders[13].anchorX < option.borders[14].anchorX
+      and option.borders[13].anchorY == option.borders[14].anchorY)
+    assert(option.icons[13].texture == "icon-202" and option.icons[14].texture == "icon-100")
+    for _, slot in ipairs({13,14}) do
+      assert(option.icons[slot].relative == option.borders[slot] and option.borders[slot].color[4] == 1,
+        "each sample retains both individual slot borders")
+    end
+  end
+  assert(settings.events.PLAYER_EQUIPMENT_CHANGED and not settings.events.GET_ITEM_INFO_RECEIVED)
+  local oldTexture, oldIcon = GetInventoryItemTexture, C_Item.GetItemIconByID
+  GetInventoryItemTexture = function() return nil end
+  settings.scripts.OnEvent(settings, "PLAYER_EQUIPMENT_CHANGED", 13)
+  assert(on.icons[13].texture == "item-icon-202" and off.icons[13].texture == "item-icon-202")
+  C_Item.GetItemIconByID = function() return nil end
+  settings.scripts.OnEvent(settings, "PLAYER_EQUIPMENT_CHANGED", 13)
+  assert(on.icons[13].texture:find("Slot-Trinket", 1, true) and settings.events.GET_ITEM_INFO_RECEIVED)
+  GetInventoryItemTexture, C_Item.GetItemIconByID = oldTexture, oldIcon
+  settings.scripts.OnEvent(settings, "GET_ITEM_INFO_RECEIVED", 202, true)
+  assert(on.icons[13].texture == "icon-202" and off.icons[13].texture == "icon-202"
+    and not settings.events.GET_ITEM_INFO_RECEIVED, "both samples refresh with the equipped artwork")
+  assert(controls.dragModifier.parent.relative == frame and controls.dragModifier.parent.relativePoint == "BOTTOMLEFT")
+  assert(not controls.save.enabled and not frame.note.shown)
+end
+do
+  local general
+  for _, widget in ipairs(widgets) do
+    if widget.parent == controls.minimap.parent and widget.text == "General" then general = widget end
+    assert(widget.parent ~= settings.pages[1] or widget.text ~= "Button layout",
+      "do not repeat the tab title above the layout controls")
+  end
+  assert(general and general.anchorY < controls.dragModifier.anchorY
+    and general.anchorY > controls.minimap.anchorY and controls.minimap.anchorX == 0
+    and controls.badges.anchorX == 238 and controls.badges.anchorY == controls.minimap.anchorY
+    and controls.reports.anchorX == 0 and controls.reports.anchorY < controls.badges.anchorY,
+    "General groups minimap, badges and chat below the bar controls")
+  local function checkHint(check, label, detail)
+    check.scripts.OnEnter(check)
+    assert(check.caption.text == label and GameTooltip:GetOwner() == check
+      and GameTooltip.allLinesWhite and GameTooltip.lines:find(detail, 1, true))
+    check.scripts.OnLeave(check)
+    assert(not GameTooltip:IsShown())
+  end
+  checkHint(controls.badges, "Show TR item badges", "bank")
+  checkHint(controls.reports, "Report swaps in chat", "riding gear")
+end
 function chooseLayout(label)
   controls.layout:GenerateMenu()
   for _, radio in ipairs(controls.layout.radios) do
@@ -1050,11 +1130,6 @@ end
     error("Missing drag modifier option: " .. label)
   end
 assert(controls.minimap and controls.minimap.checked)
-assert(controls.speed.checked and settings.draft.showSpeedOnBar
-  and TrinkDB.showSpeedOnBar == nil)
-controls.speed:SetChecked(false)
-controls.speed.scripts.OnClick(controls.speed)
-assert(settings.draft.showSpeedOnBar == false and TrinkDB.showSpeedOnBar == nil)
 assert(controls.badges and controls.badges.checked and settings.draft.showItemBadges
   and TrinkDB.showItemBadges == nil)
 controls.badges:SetChecked(false)
@@ -1077,8 +1152,16 @@ assert(TrinkDB.minimapEnabled and not TrinkMinimapDB.hide
 assert(controls.save.enabled)
 chooseLayout("Vertical")
 assert(Trink.bar.height > Trink.bar.width and TrinkDB.barLayout == nil)
-controls.frame:SetChecked(false)
-controls.frame.scripts.OnClick(controls.frame)
+do
+  local on, off = controls.frame.on, controls.frame.off
+  for _, option in ipairs({on, off}) do
+    assert(option.sample.height > option.sample.width and option.height >= option.sample.height
+        and option.borders[13].anchorX == option.borders[14].anchorX
+        and option.borders[13].anchorY > option.borders[14].anchorY, "match vertical bar layout")
+  end
+  off.scripts.OnClick(off)
+  assert(not on.check.shown and off.check.shown and not settings.draft.barFrameVisible)
+end
 assert(slot1.border.shown and slot2.border.shown and Trink.bar.backdropColor[4] == 0
   and TrinkDB.barFrameVisible == nil)
 controls.size.slider:SetValue(48)
@@ -1097,28 +1180,68 @@ assert(slot1.width == 48 and controls.size.label.text == "Icon size (48 px)"
   assert(slot1.dragCover.mouseEnabled and slot2.dragCover.mouseEnabled)
   shiftHeld = false
   barEvents.scripts.OnEvent(barEvents, "MODIFIER_STATE_CHANGED", "LSHIFT", 0)
-settings:SelectPage(2)
-assert(not settings.pages[1].shown and settings.pages[2].shown
-  and settings.tabs[2].selected.shown)
+do
+  local barHeight, top = settings.height, settings.anchorY
+  settings:SelectPage(2)
+  assert(not settings.pages[1].shown and settings.pages[2].shown
+    and settings.tabs[2].selected.shown and settings.height < barHeight
+    and settings.width == 492 and settings.point == "TOP" and settings.anchorY == top,
+    "Keybindings shortens the window without moving its header")
+  local first, second = controls.keybinds[13], controls.keybinds[14]
+  assert(first.label.text == "Use Slot 1" and first.name.text == "item 202" and first.icon.texture == "icon-202"
+    and second.label.text == "Use Slot 2" and second.name.text == "item 100" and second.icon.texture == "icon-100")
+  assert(first.set.text == "CTRL-1" and second.set.text == "CTRL-2"
+    and first.clear.text == "X" and second.clear.text == "X")
+  assert(settings.events.PLAYER_EQUIPMENT_CHANGED)
+  local function equip(id)
+    inventory[13] = id
+    settings.scripts.OnEvent(settings, "PLAYER_EQUIPMENT_CHANGED", 13)
+    assert(first.set.text == "CTRL-1" and first.label.text == "Use Slot 1" and second.set.text == "CTRL-2",
+      "bindings must stay on their slots across equipment changes")
+  end
+  equip(260308)
+  assert(first.name.text == "item 260308" and first.icon.texture == "icon-260308")
+  equip(nil)
+  assert(first.name.text == "Empty slot" and first.icon.texture ~= "icon-260308")
+  local getName = C_Item.GetItemNameByID
+  C_Item.GetItemNameByID = function() return nil end
+  equip(20534)
+  assert(first.name.text == "Item #20534" and settings.events.GET_ITEM_INFO_RECEIVED)
+  C_Item.GetItemNameByID = getName
+  settings.scripts.OnEvent(settings, "GET_ITEM_INFO_RECEIVED", 260308, true)
+  assert(first.name.text == "Item #20534", "ignore unrelated item loads")
+  settings.scripts.OnEvent(settings, "GET_ITEM_INFO_RECEIVED", 20534, true)
+  assert(first.name.text == "item 20534" and not settings.events.GET_ITEM_INFO_RECEIVED,
+    "stop listening for item data once the equipped trinkets are known")
+  equip(202)
+  assert(first.name.text == "item 202" and first.icon.texture == "icon-202")
+end
 bindings.R = "JUMP"
 local set2 = controls.keybinds[14].set
 set2.scripts.OnClick(set2)
+assert(set2.text == "Press a key..." and set2.keyboardEnabled)
 set2.scripts.OnKeyDown(set2, "R")
 assert(bindings.R == "JUMP" and settings.draft.keys[14][1] == "CTRL-2"
   and controls.status.text:find("bound", 1, true))
 set2.scripts.OnKeyDown(set2, "ESCAPE")
+assert(set2.text == "CTRL-2" and not set2.keyboardEnabled and not settings.capturing,
+  "Escape restores the existing binding after a conflict")
 local set1 = controls.keybinds[13].set
 set1.scripts.OnClick(set1)
 assert(set1.keyboardEnabled and set1.capturing)
+set1.scripts.OnKeyDown(set1, "CTRL-2")
+assert(set1.capturing and settings.draft.keys[13][1] == "CTRL-1"
+  and controls.status.text:find("other Trink slot", 1, true), "keep both keys after rejecting a duplicate")
 set1.scripts.OnKeyDown(set1, "Q")
 assert(settings.draft.keys[13][1] == "Q" and bindings.Q == nil
-  and controls.keybinds[13].label.text == "Slot 1: Q")
+  and set1.text == "Q" and not set1.keyboardEnabled and controls.keybinds[13].label.text == "Use Slot 1")
 controls.save.scripts.OnClick(controls.save)
 assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
+    and not settings.events.PLAYER_EQUIPMENT_CHANGED
     and TrinkDB.movementDelay == nil
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
-    and TrinkDB.showSpeedOnBar == false and TrinkDB.showSwapReports == false
+    and TrinkDB.showSwapReports == false
     and Trink.itemBadgesPreviewEnabled == nil)
 local quietCount = #messages
 Trink:QueueSwapReport("equip", 13, 200)
@@ -1134,8 +1257,13 @@ for _, widget in ipairs(widgets) do
   end
 end
 assert(keyPageLabel)
+settings:SelectPage(1)
 Trink.addonKeybindingsOpenButton.scripts.OnClick(Trink.addonKeybindingsOpenButton)
-assert(Trink.barSettingsWindow:IsShown())
+assert(settings:IsShown() and settings.selectedPage == 2, "open Keybindings directly from WoW's bindings page")
+settings:SelectPage(1)
+controls.frame.on.scripts.OnClick(controls.frame.on)
+assert(controls.frame.on.check.shown and not controls.frame.off.check.shown
+    and Trink.bar.title.shown and TrinkDB.barFrameVisible == false)
 controls.badges:SetChecked(true)
 controls.badges.scripts.OnClick(controls.badges)
 assert(Trink.itemBadgesPreviewEnabled == true and TrinkDB.showItemBadges == false)
@@ -1144,14 +1272,24 @@ controls.reports.scripts.OnClick(controls.reports)
 assert(settings.draft.showSwapReports and TrinkDB.showSwapReports == false)
 Trink.barSettingsWindow.controls.cancel.scripts.OnClick(Trink.barSettingsWindow.controls.cancel)
 assert(Trink.itemBadgesPreviewEnabled == nil and TrinkDB.showItemBadges == false
-  and TrinkDB.showSwapReports == false)
+  and TrinkDB.showSwapReports == false and not Trink.bar.title.shown and not settings.events.PLAYER_EQUIPMENT_CHANGED)
 Trink.addonKeybindingsPage:Hide()
 Trink:OpenBarSettings()
 assert(settings:IsShown() and not settings.controls.save.enabled)
 settings:SelectPage(1)
 chooseLayout("Separate")
 assert(not Trink.bar.shown and TrinkDB.barLayout == "vertical")
-assert(not controls.frame.enabled and slot1.border.shown and slot2.border.shown)
+assert(not controls.frame.on.shown and not controls.frame.off.shown and controls.frame.note.shown
+  and slot1.border.shown and slot2.border.shown and not settings.events.PLAYER_EQUIPMENT_CHANGED)
+do
+  local height = settings.height
+  controls.frame.on.scripts.OnClick(controls.frame.on)
+  assert(not settings.draft.barFrameVisible, "Separate cannot overwrite the grouped frame preference")
+  chooseLayout("Horizontal")
+  assert(settings.height > height and controls.frame.off.check.shown and controls.frame.off.shown
+    and not controls.frame.note.shown and not Trink.bar.title.shown and settings.events.PLAYER_EQUIPMENT_CHANGED)
+  chooseLayout("Separate")
+end
   chooseDragModifier("Alt")
   assert(settings.draft.barDragModifier == "alt" and TrinkDB.barDragModifier == "shift"
     and controls.layoutHint.text:find("Alt", 1, true))
@@ -1164,8 +1302,15 @@ assert(not controls.frame.enabled and slot1.border.shown and slot2.border.shown)
   slot1.dragCover.scripts.OnDragStop(slot1.dragCover)
   altHeld = false
   barEvents.scripts.OnEvent(barEvents, "MODIFIER_STATE_CHANGED", "LALT", 0)
+settings:SelectPage(2)
 controls.keybinds[13].clear.scripts.OnClick(controls.keybinds[13].clear)
-assert(#settings.draft.keys[13] == 0 and bindings.Q == "CLICK TrinkSlot1Button:LeftButton")
+assert(#settings.draft.keys[13] == 0 and bindings.Q == "CLICK TrinkSlot1Button:LeftButton"
+  and set1.text == "Unbound" and not controls.keybinds[13].clear.enabled)
+set1.scripts.OnClick(set1)
+settings:SelectPage(1)
+assert(not set1.keyboardEnabled and not settings.capturing and set1.text == "Unbound"
+  and not settings.events.PLAYER_EQUIPMENT_CHANGED,
+  "leaving the tab stops key capture without discarding the draft")
 controls.cancel.scripts.OnClick(controls.cancel)
 assert(not settings:IsShown() and Trink.bar.shown and slot1.width == 48
     and TrinkDB.barLayout == "vertical" and TrinkDB.barDragModifier == "shift"
@@ -1186,6 +1331,31 @@ for _, widget in ipairs(widgets) do
 end
 assert(settingsEvents)
 Trink:OpenBarSettings()
+do
+  -- WoW may change the anchor to the nearest edge on drag stop.
+  local top = settings.height + 60
+  settings.scripts.OnDragStart(settings)
+  settings:ClearAllPoints()
+  settings:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -100, 60)
+  settings.scripts.OnDragStop(settings)
+  settings:SelectPage(2)
+  assert(settings.point == "TOPRIGHT" and settings.relativePoint == "BOTTOMRIGHT"
+    and settings.anchorX == -100 and settings.anchorY == top,
+    "changing tabs after a drag must keep the title bar at its screen position")
+  -- Even if WoW has two bindings for a slot, opening the tab cannot clear one.
+  bindings["SHIFT-Q"] = bindings.Q
+  settingsEvents.scripts.OnEvent(settingsEvents, "UPDATE_BINDINGS")
+  assert(set1.text == "Q / SHIFT-Q" and not controls.save.enabled,
+    "display both existing bindings without staging any changes")
+  set1.scripts.OnEnter(set1)
+  assert(GameTooltip.lines:find("replace both bindings", 1, true))
+  set1.scripts.OnLeave(set1)
+  bindings["SHIFT-Q"] = nil
+  settingsEvents.scripts.OnEvent(settingsEvents, "UPDATE_BINDINGS")
+  assert(set1.text == "Q" and not controls.save.enabled)
+  settings:SelectPage(1)
+  assert(settings.anchorY == top and settings.height + 60 == top)
+end
 chooseLayout("Horizontal")
 assert(settings.draft.barLayout == "horizontal")
 combat = true
@@ -1982,7 +2152,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.52" then title = widget end
+  if widget.text == "Trink v0.2.53" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -2742,7 +2912,8 @@ assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text 
 lastRow.slot.scripts.OnEnter(lastRow.slot)
 assert(GameTooltip.text == "Auto slot" and GameTooltip.shown
   and GameTooltip.lines:find("Uses either slot.", 1, true)
-  and GameTooltip.lines:find("replace a passive trinket", 1, true))
+  and GameTooltip.lines:find("replace a passive trinket", 1, true)
+  and GameTooltip.lines:find("Ties go to Slot 2.", 1, true))
 lastRow.slot.scripts.OnLeave(lastRow.slot)
 lastRow.slot.scripts.OnClick(lastRow.slot)
 assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"

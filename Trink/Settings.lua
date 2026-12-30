@@ -16,6 +16,8 @@ local DRAG_MODIFIERS = {
     { key = "alt", label = "Alt" },
 }
 local window
+local Hint = Trink.AddActionHint
+local PAGE_TOP, FOOTER_HEIGHT = 75, 47
 
 local function Print(message)
     DEFAULT_CHAT_FRAME:AddMessage("|cffedc867Trink:|r " .. message)
@@ -34,7 +36,6 @@ local function SavedSettings()
         barLayout = layout,
         barFrameVisible = db.barFrameVisible ~= false,
         barDragModifier = modifier,
-        showSpeedOnBar = db.showSpeedOnBar ~= false,
         showItemBadges = db.showItemBadges ~= false,
         showSwapReports = db.showSwapReports ~= false,
         fishingEnabled = db.fishingEnabled ~= false,
@@ -78,7 +79,7 @@ local function DisplayKeys(keys)
     for _, key in ipairs(keys) do
         labels[#labels + 1] = GetBindingText and GetBindingText(key) or key
     end
-    return #labels > 0 and table.concat(labels, " / ") or "Not bound"
+    return #labels > 0 and table.concat(labels, " / ") or "Unbound"
 end
 
 local function MakeText(parent, value, font, x, y, width)
@@ -97,6 +98,17 @@ local function MakeButton(parent, value, width, x, y, onClick)
     button:SetText(value)
     button:SetScript("OnClick", onClick)
     return button
+end
+
+local function MakeCheck(page, label, x, y, onClick, help)
+    local check = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+    check:SetSize(22, 22)
+    check:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+    check.caption = MakeText(page, label, "GameFontHighlightSmall", x + 27, y - 4, 202)
+    check:SetHitRectInsets(0, -math.min(207, 5 + check.caption:GetStringWidth()), 0, 0)
+    check:SetScript("OnClick", onClick)
+    if help then Hint(check, label, help) end
+    return check
 end
 
 local function Divider(parent, y, x, width)
@@ -143,7 +155,7 @@ local function CancelCapture()
     button.conflictKey = nil
     button.conflictAction = nil
     window.capturing = nil
-    window.controls.status:SetText("")
+    window:BindingStatus()
     window:Sync()
 end
 
@@ -227,7 +239,11 @@ local function SaveDraft()
     window.savingBindings = true
     local ok, reason = SaveBindingsDraft()
     window.savingBindings = nil
-    if not ok then window.controls.status:SetText(reason); return end
+    if not ok then
+        window:SelectPage(2)
+        window:BindingStatus(reason)
+        return
+    end
     for key in pairs(SavedSettings()) do
         TrinkDB[key] = window.draft[key]
         if Trink.db and Trink.db ~= TrinkDB then Trink.db[key] = window.draft[key] end
@@ -251,8 +267,8 @@ function Trink:RefreshMinimapSetting()
 end
 
 local MODES = {
-    { key = "last", label = "Restore last equipped weapons" },
-    { key = "specified", label = "Restore specified weapons" },
+    { key = "last", label = "Last equipped weapons" },
+    { key = "specified", label = "Specified weapons" },
 }
 local HANDS = {
     { slot = 16, label = "Main hand", key = "fishingMain", other = "fishingOff" },
@@ -262,28 +278,24 @@ local HANDS = {
 local function CreateFishingPage(page)
     local controls = { slots = {}, checks = {} }
     window.controls.fishing = controls
-    MakeText(page, "Fishing pole reminder", "GameFontNormal", 0, 0)
-    Divider(page, -18, 0, 468)
-    local function Checkbox(key, label, x, y)
-        local check = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
-        check:SetSize(22, 22)
-        check:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
-        check.caption = MakeText(page, label, "GameFontHighlightSmall", x + 27, y - 4, 202)
-        check:SetScript("OnClick", function(self)
-            if InCombatLockdown() or not window.draft then return end
-            window.draft[key] = self:GetChecked() == true
-            window:Sync()
-        end)
-        controls.checks[key] = check
-    end
-    Checkbox("fishingEnabled", "Enable fishing pole reminder", 0, -32)
-    Checkbox("fishingFlash", "Flash when targeting an enemy", 238, -32)
-    Checkbox("fishingWarning", "Show warning when entering combat", 0, -72)
-    Checkbox("fishingSound", "Play warning sound", 238, -72)
-    Divider(page, -112, 0, 468)
-    MakeText(page, "Button position", "GameFontNormal", 0, -133)
-    local placement = CreateFrame("DropdownButton", "TrinkFishingPlacement", page, "WowStyle1DropdownTemplate")
-    placement:SetPoint("TOPLEFT", page, "TOPLEFT", 174, -126)
+    local heading = MakeText(page, "Fishing pole reminder", "GameFontNormal", 0, -4)
+    local switch = Trink:CreateSwitch(page)
+    switch:SetPoint("LEFT", heading, "RIGHT", 12, 0)
+    switch:SetScript("OnClick", function(self)
+        if InCombatLockdown() or not window.draft then return end
+        window.draft.fishingEnabled = self:GetChecked() == true
+        window:Sync()
+    end)
+    Hint(switch, "Fishing pole reminder", "Show the pole button and alerts while a fishing pole is equipped.")
+    controls.checks.fishingEnabled = switch
+    Divider(page, -26, 0, 468)
+
+    local body = CreateFrame("Frame", nil, page)
+    body:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -38)
+    body:SetWidth(468)
+    MakeText(body, "Button position", "GameFontNormal", 0, -6)
+    local placement = CreateFrame("DropdownButton", "TrinkFishingPlacement", body, "WowStyle1DropdownTemplate")
+    placement:SetPoint("TOPLEFT", body, "TOPLEFT", 174, 0)
     placement:SetSize(290, 25)
     local function PlacementLabel(key)
         local vertical = window.draft and window.draft.barLayout == "vertical"
@@ -296,7 +308,7 @@ local function CreateFishingPage(page)
             root:CreateRadio(PlacementLabel(key), function()
                 return window.draft and window.draft.fishingPlacement == key
             end, function()
-                if InCombatLockdown() or not window.draft then return end
+                if InCombatLockdown() or not window.draft or not window.draft.fishingEnabled then return end
                 window.draft.fishingPlacement = key
                 Preview()
                 window:Sync()
@@ -304,33 +316,34 @@ local function CreateFishingPage(page)
         end
     end)
     controls.placement = placement
-    controls.dragHint = MakeText(page, "", "GameFontHighlightSmall", 0, -163, 466)
-    Divider(page, -194, 0, 468)
-    MakeText(page, "Weapon restoration", "GameFontNormal", 0, -215)
-    local menu = CreateFrame("DropdownButton", "TrinkFishingMode", page, "WowStyle1DropdownTemplate")
-    menu:SetPoint("TOPLEFT", page, "TOPLEFT", 174, -208)
+    controls.dragHint = MakeText(body, "", "GameFontHighlightSmall", 0, -32, 466)
+
+    local restoration = CreateFrame("Frame", nil, body)
+    MakeText(restoration, "Weapon restoration", "GameFontNormal", 0, -6)
+    local menu = CreateFrame("DropdownButton", "TrinkFishingMode", restoration, "WowStyle1DropdownTemplate")
+    menu:SetPoint("TOPLEFT", restoration, "TOPLEFT", 174, 0)
     menu:SetSize(290, 25)
     menu:SetupMenu(function(_, root)
         for _, mode in ipairs(MODES) do
             root:CreateRadio(mode.label, function()
                 return window.draft and window.draft.fishingMode == mode.key
             end, function()
-                if InCombatLockdown() or not window.draft then return end
+                if InCombatLockdown() or not window.draft or not window.draft.fishingEnabled then return end
                 window.draft.fishingMode = mode.key
                 window:Sync()
             end)
         end
     end)
     controls.mode = menu
-    local status = MakeText(page, "", "GameFontHighlightSmall", 0, -245, 466)
+    local status = MakeText(restoration, "", "GameFontHighlightSmall", 0, -33, 466)
     controls.status = status
     for index, hand in ipairs(HANDS) do
         local x = (index - 1) * 238
-        local slot = CreateFrame("Button", nil, page, "BackdropTemplate")
+        local slot = CreateFrame("Button", nil, restoration, "BackdropTemplate")
         slot.weaponKey = hand.key
-        slot.caption = MakeText(page, hand.label, "GameFontNormalSmall", x, -272)
+        slot.caption = MakeText(restoration, hand.label, "GameFontNormalSmall", x, -54)
         slot:SetSize(228, 54)
-        slot:SetPoint("TOPLEFT", page, "TOPLEFT", x, -290)
+        slot:SetPoint("TOPLEFT", restoration, "TOPLEFT", x, -72)
         slot:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
             edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
         slot:SetBackdropColor(.035, .035, .04, 1)
@@ -345,7 +358,7 @@ local function CreateFishingPage(page)
         slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         local function Drop(_, mouse)
             local draft = window.draft
-            if not draft or draft.fishingMode ~= "specified" or InCombatLockdown() then return end
+            if not draft or not draft.fishingEnabled or draft.fishingMode ~= "specified" or InCombatLockdown() then return end
             if mouse == "RightButton" then
                 draft[hand.key] = false
             elseif GetCursorInfo() == "item" then
@@ -374,28 +387,60 @@ local function CreateFishingPage(page)
         controls.slots[hand.slot] = slot
     end
 
+    local alerts = CreateFrame("Frame", nil, body)
+    alerts:SetPoint("TOPLEFT", restoration, "BOTTOMLEFT", 0, -14)
+    alerts:SetSize(468, 94)
+    MakeText(alerts, "Alerts", "GameFontNormal", 0, 0)
+    Divider(alerts, -18, 0, 468)
+    local function Alert(key, label, x, y, help)
+        controls.checks[key] = MakeCheck(alerts, label, x, y, function(self)
+            local draft = window.draft
+            if InCombatLockdown() or not draft or not draft.fishingEnabled then return end
+            draft[key] = self:GetChecked() == true
+            window:Sync()
+        end, help)
+    end
+    Alert("fishingFlash", "Flash on enemy target", 0, -28,
+        "Pulse the pole button red when you target an enemy.")
+    Alert("fishingWarning", "Show combat warning", 238, -28,
+        "Show “Fishing pole equipped!” when combat starts.")
+    Alert("fishingSound", "Play sound on combat entry", 0, -60,
+        "Play a sound once per fight, even if the warning text is off.")
+
     function window:SyncFishing()
         local draft = self.draft
+        local enabled = draft.fishingEnabled
+        switch:SetState(enabled)
+        body:SetAlpha(enabled and 1 or .5)
         for key, check in pairs(controls.checks) do
-            local enabled = key == "fishingEnabled" or draft.fishingEnabled
-            check:SetChecked(draft[key])
-            check:SetEnabled(enabled)
-            check.caption:SetAlpha(enabled and 1 or .5)
+            if check ~= switch then
+                check:SetChecked(draft[key])
+                check:SetEnabled(enabled)
+            end
         end
+        placement:SetEnabled(enabled)
         placement:SetDefaultText(PlacementLabel(draft.fishingPlacement))
         placement:GenerateMenu()
+        local custom = draft.fishingPlacement == "custom"
         local modifier = draft.barDragModifier == "shift" and "Shift"
             or draft.barDragModifier == "alt" and "Alt" or "Ctrl"
-        controls.dragHint:SetText("Hold " .. modifier .. " and drag the fishing pole button to place it anywhere.")
+        controls.dragHint:SetText("Hold " .. modifier .. " and drag the pole button to move it.")
+        controls.dragHint:SetShown(custom)
         local manual = draft.fishingMode == "specified"
+        local offset = custom and 58 or 38
+        restoration:ClearAllPoints()
+        restoration:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -offset)
+        restoration:SetSize(468, manual and 126 or 25)
+        menu:SetEnabled(enabled)
         menu:SetDefaultText(MODES[manual and 2 or 1].label)
         menu:GenerateMenu()
         status:SetShown(manual)
         status:SetTextColor(1, 1, 1)
-        status:SetText("Drag items into the slots below. Right-click a slot to clear it.")
+        status:SetText("Drag items into the slots. Right-click to clear.")
         for hand, slot in pairs(controls.slots) do
             slot.caption:SetShown(manual)
             slot:SetShown(manual)
+            slot:SetEnabled(enabled and manual)
             local item = manual and draft[slot.weaponKey]
             local blocked = hand == 17 and draft.fishingMain and draft.fishingMain.equip == "INVTYPE_2HWEAPON"
             slot.item = item
@@ -404,6 +449,8 @@ local function CreateFishingPage(page)
             slot.label:SetText(item and Trink:WeaponLabel(item) or blocked and "Two-handed weapon" or "Drop item here")
             slot:SetAlpha(blocked and .5 or 1)
         end
+        body:SetHeight(offset + restoration:GetHeight() + 14 + alerts:GetHeight())
+        page:SetHeight(38 + body:GetHeight())
     end
 end
 
@@ -484,13 +531,409 @@ function Trink:ToggleFishingPicker(owner)
     picker:Show()
 end
 
+local function CreateFrameOptions(page)
+    local row = CreateFrame("Frame", nil, page)
+    row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -60)
+    row:SetWidth(468)
+    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.label:SetPoint("LEFT", row, "LEFT")
+    row.label:SetText("Bar frame")
+    row.note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.note:SetPoint("LEFT", row, "LEFT", 100, 0)
+    row.note:SetText("Separate icons have no shared frame.")
+    local backdrop = { bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 }
+    local function Choice(framed, x)
+        local choice = CreateFrame("Button", nil, row, "BackdropTemplate")
+        choice:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
+        choice:SetSize(178, 62)
+        choice:SetBackdrop(backdrop)
+        choice.check = choice:CreateTexture(nil, "OVERLAY")
+        choice.check:SetSize(20, 20)
+        choice.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        choice.check:SetPoint("LEFT", choice, "LEFT", 10, 0)
+        choice.caption = choice:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        choice.caption:SetPoint("LEFT", choice, "LEFT", 35, 0)
+        choice.caption:SetText(framed and "On" or "Off")
+        local highlight = choice:CreateTexture(nil, "HIGHLIGHT")
+        highlight:SetAllPoints(choice)
+        highlight:SetColorTexture(1, .82, .2, .08)
+
+        -- Only artwork. The whole choice is one click target with no item action.
+        local sample = CreateFrame("Frame", nil, choice, "BackdropTemplate")
+        sample:SetSize(72, 48)
+        sample:SetPoint("CENTER", choice, "CENTER", 30, 0)
+        sample:EnableMouse(false)
+        if framed then
+            sample:SetBackdrop(backdrop)
+            sample:SetBackdropColor(.055, .055, .055, .94)
+            sample:SetBackdropBorderColor(.57, .44, .1, 1)
+            sample.title = sample:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            sample.title:SetPoint("TOP", sample, "TOP", 0, -2)
+            sample.title:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "")
+            sample.title:SetText("Trink")
+        end
+        choice.sample, choice.icons, choice.borders = sample, {}, {}
+        for _, slot in ipairs(SLOTS) do
+            local border = sample:CreateTexture(nil, "ARTWORK")
+            border:SetColorTexture(.57, .44, .1, 1)
+            local icon = sample:CreateTexture(nil, "OVERLAY")
+            icon:SetPoint("TOPLEFT", border, "TOPLEFT", 1, -1)
+            icon:SetPoint("BOTTOMRIGHT", border, "BOTTOMRIGHT", -1, 1)
+            icon:SetTexCoord(.055, .945, .055, .945)
+            choice.icons[slot], choice.borders[slot] = icon, border
+        end
+        choice:SetScript("OnClick", function()
+            local draft = window.draft
+            if not draft or InCombatLockdown() or draft.barLayout == "separate"
+                or draft.barFrameVisible == framed then return end
+            draft.barFrameVisible = framed
+            Preview()
+            window:Sync()
+        end)
+        function choice:Arrange(vertical)
+            local size = vertical and 24 or 30
+            local step = size + (vertical and not framed and 12 or 4)
+            local width = size + (vertical and 0 or step)
+            local height = size + (vertical and step or 0)
+            self:SetHeight(row:GetHeight())
+            sample:SetSize(width + (framed and 8 or 0), height + (framed and 18 or 0))
+            for index, slot in ipairs(SLOTS) do
+                local border = self.borders[slot]
+                local offset = (index - 1) * step
+                border:SetSize(size, size)
+                border:ClearAllPoints()
+                border:SetPoint("TOPLEFT", sample, "TOPLEFT", (framed and 4 or 0) + (vertical and 0 or offset),
+                    (framed and -14 or 0) - (vertical and offset or 0))
+            end
+        end
+        function choice:Select(selected)
+            self.check:SetShown(selected)
+            if selected then
+                self:SetBackdropColor(.18, .145, .065, 1)
+                self:SetBackdropBorderColor(1, .82, 0, 1)
+                self.caption:SetTextColor(1, .82, 0)
+            else
+                self:SetBackdropColor(.11, .105, .095, 1)
+                self:SetBackdropBorderColor(.32, .29, .24, 1)
+                self.caption:SetTextColor(1, 1, 1)
+            end
+        end
+        return choice
+    end
+    row.on, row.off = Choice(true, 100), Choice(false, 288)
+    function row:Sync(layout, visible)
+        if self.layout ~= layout then
+            self.layout = layout
+            local separate, vertical = layout == "separate", layout == "vertical"
+            self:SetHeight(separate and 20 or vertical and 82 or 62)
+            self.note:SetShown(separate)
+            self.on:SetShown(not separate)
+            self.off:SetShown(not separate)
+            if not separate then
+                self.on:Arrange(vertical)
+                self.off:Arrange(vertical)
+            end
+        end
+        if self.frameVisible ~= visible then
+            self.frameVisible = visible
+            self.on:Select(visible)
+            self.off:Select(not visible)
+        end
+    end
+    return row
+end
+
+local function CreateBarPage(barPage)
+    barPage:SetHeight(300)
+    MakeText(barPage, "Layout", "GameFontNormal", 0, 0)
+    local layoutMenu = CreateFrame("DropdownButton", "TrinkBarLayout", barPage,
+        "WowStyle1DropdownTemplate")
+    layoutMenu:SetSize(204, 24)
+    layoutMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -19)
+    layoutMenu:SetupMenu(function(_, root)
+        for _, choice in ipairs(LAYOUTS) do
+            local value = choice.key
+            root:CreateRadio(choice.label,
+                function() return window.draft and window.draft.barLayout == value end,
+                function()
+                    if InCombatLockdown() or not window.draft then return end
+                    window.draft.barLayout = value
+                    Preview()
+                    window:Sync()
+                end)
+        end
+    end)
+    window.controls.layout = layoutMenu
+
+    local sliderName = "TrinkIconSizeSlider"
+    local slider = CreateFrame("Slider", sliderName, barPage, "OptionsSliderTemplate")
+    slider:SetPoint("TOPLEFT", barPage, "TOPLEFT", 260, -25)
+    slider:SetWidth(185)
+    slider:SetMinMaxValues(24, 64)
+    slider:SetValueStep(1)
+    slider:SetObeyStepOnDrag(true)
+    local sliderLow, sliderHigh = _G[sliderName .. "Low"], _G[sliderName .. "High"]
+    if sliderLow then sliderLow:SetText("24") end
+    if sliderHigh then sliderHigh:SetText("64") end
+    local sliderText = _G[sliderName .. "Text"]
+    if not sliderText then sliderText = MakeText(barPage, "", "GameFontNormal", 260, 0, 185) end
+    sliderText:ClearAllPoints()
+    sliderText:SetPoint("TOP", slider, "TOP", 0, 25)
+    sliderText:SetJustifyH("CENTER")
+    sliderText:SetTextColor(1, .82, 0)
+    slider:SetScript("OnValueChanged", function(_, value)
+        if window.syncing or InCombatLockdown() or not window.draft then return end
+        value = math.max(24, math.min(64, math.floor(value + .5)))
+        if window.draft.barSize == value then return end
+        window.draft.barSize = value
+        Preview()
+        window:Sync()
+    end)
+    window.controls.size = { slider = slider, label = sliderText,
+        low = sliderLow, high = sliderHigh }
+
+    local function ChangeDisplay(key, preview)
+        return function(self)
+            if InCombatLockdown() or not window.draft then return end
+            window.draft[key] = self:GetChecked() == true
+            if preview then preview() end
+            window:Sync()
+        end
+    end
+    local frame = CreateFrameOptions(barPage)
+    window.controls.frame = frame
+    local lower = CreateFrame("Frame", nil, barPage)
+    lower:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -12)
+    lower:SetSize(468, 166)
+    Divider(lower, 0, 0)
+    MakeText(lower, "Drag modifier", "GameFontNormal", 0, -13)
+    local modifierMenu = CreateFrame("DropdownButton", "TrinkDragModifier", lower,
+        "WowStyle1DropdownTemplate")
+    modifierMenu:SetSize(204, 24)
+    modifierMenu:SetPoint("TOPLEFT", lower, "TOPLEFT", 4, -32)
+    modifierMenu:SetupMenu(function(_, root)
+        for _, choice in ipairs(DRAG_MODIFIERS) do
+            local value = choice.key
+            root:CreateRadio(choice.label,
+                function() return window.draft and window.draft.barDragModifier == value end,
+                function()
+                    if InCombatLockdown() or not window.draft then return end
+                    window.draft.barDragModifier = value
+                    Preview()
+                    window:Sync()
+                end)
+        end
+    end)
+    window.controls.dragModifier = modifierMenu
+    local layoutHint = lower:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    layoutHint:SetPoint("LEFT", modifierMenu, "RIGHT", 32, 0)
+    layoutHint:SetWidth(220)
+    layoutHint:SetJustifyH("LEFT")
+    window.controls.layoutHint = layoutHint
+
+    MakeText(lower, "General", "GameFontNormal", 0, -75)
+    Divider(lower, -93, 0)
+    window.controls.minimap = MakeCheck(lower, "Show minimap icon", 0, -103, function(self)
+        if not InCombatLockdown() and Trink.SetMinimapIconVisible then
+            Trink:SetMinimapIconVisible(self:GetChecked() == true)
+        end
+        Trink:RefreshMinimapSetting()
+    end, "Show the Trink shortcut on your minimap. This takes effect immediately.")
+    local function PreviewBadges()
+        Trink.itemBadgesPreviewEnabled = window.draft.showItemBadges
+        if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
+    end
+    local badgesCheck = MakeCheck(lower, "Show TR item badges", 238, -103, ChangeDisplay("showItemBadges", PreviewBadges),
+        "Mark configured items in your bags, bank and character sheet.")
+    local reportCheck = MakeCheck(lower, "Report swaps in chat", 0, -133, ChangeDisplay("showSwapReports"),
+        "Show a private chat message when Trink swaps trinkets or riding gear.")
+    window.controls.badges, window.controls.reports = badgesCheck, reportCheck
+
+    function window:SyncBar()
+        local layoutLabel = "Horizontal"
+        for _, choice in ipairs(LAYOUTS) do
+            if choice.key == self.draft.barLayout then layoutLabel = choice.label; break end
+        end
+        layoutMenu:SetDefaultText(layoutLabel)
+        if layoutMenu.GenerateMenu then layoutMenu:GenerateMenu() end
+        local separate = self.draft.barLayout == "separate"
+        local modifierLabel = "Ctrl"
+        for _, choice in ipairs(DRAG_MODIFIERS) do
+            if choice.key == self.draft.barDragModifier then modifierLabel = choice.label; break end
+        end
+        layoutHint:SetText("Hold " .. modifierLabel .. " and drag an icon to move "
+            .. (separate and "it" or "the bar") .. " outside combat.")
+        frame:Sync(self.draft.barLayout, self.draft.barFrameVisible)
+        barPage:SetHeight(60 + frame:GetHeight() + 12 + lower:GetHeight())
+        badgesCheck:SetChecked(self.draft.showItemBadges)
+        reportCheck:SetChecked(self.draft.showSwapReports)
+        Trink:RefreshMinimapSetting()
+        slider:SetValue(self.draft.barSize)
+        sliderText:SetText("Icon size (" .. self.draft.barSize .. " px)")
+        modifierMenu:SetDefaultText(modifierLabel)
+        if modifierMenu.GenerateMenu then modifierMenu:GenerateMenu() end
+    end
+end
+
+local function Public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+local function RefreshEquippedItem(slot)
+    local controls = window.controls.keybinds[slot]
+    local id = Public(GetInventoryItemID("player", slot))
+    local texture = Public(GetInventoryItemTexture("player", slot))
+    if not texture and id and C_Item.GetItemIconByID then texture = Public(C_Item.GetItemIconByID(id)) end
+    local name = id and Public(C_Item.GetItemNameByID(id))
+    local quality = id and GetInventoryItemQuality and Public(GetInventoryItemQuality("player", slot))
+    local color = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+    controls.waitingFor = id and (not name or not texture) and id or nil
+    texture = texture or "Interface\\PaperDoll\\UI-PaperDoll-Slot-Trinket"
+    controls.icon:SetTexture(texture)
+    window.controls.frame.on.icons[slot]:SetTexture(texture)
+    window.controls.frame.off.icons[slot]:SetTexture(texture)
+    controls.name:SetText(name or (id and "Item #" .. id or "Empty slot"))
+    if color then controls.name:SetTextColor(color.r, color.g, color.b)
+    else controls.name:SetTextColor(.8, .8, .8) end
+end
+
+local function CreateKeyPage(page)
+    local buttons = window.controls.keybinds
+    MakeText(page, "Trinket slot", "GameFontNormal", 12, 0)
+    local keyHeading = MakeText(page, "Keybinding", "GameFontNormal", 273, 0, 150)
+    keyHeading:SetJustifyH("CENTER")
+    for index, slot in ipairs(SLOTS) do
+        local row = CreateFrame("Frame", nil, page, "BackdropTemplate")
+        row:SetSize(468, 58)
+        row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -21 - (index - 1) * 57)
+        row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+        if index == 1 then row:SetBackdropColor(.06, .06, .06, 1)
+        else row:SetBackdropColor(.125, .12, .075, 1) end
+        row:SetBackdropBorderColor(.27, .24, .19, 1)
+        local icon = row:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(36, 36)
+        icon:SetPoint("LEFT", row, "LEFT", 12, 0)
+        local label = MakeText(row, "Use Slot " .. index, "GameFontHighlight", 58, -10)
+        local name = MakeText(row, "", "GameFontHighlightSmall", 58, -28, 207)
+        name:SetHeight(26)
+        name:SetJustifyV("TOP")
+        local set = MakeButton(row, "", 150, 273, -15, function(self)
+            if InCombatLockdown() or not window.draft then return end
+            if self.capturing then CancelCapture(); return end
+            CancelCapture()
+            if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+            self.capturing = true
+            self:EnableKeyboard(true)
+            self:SetPropagateKeyboardInput(false)
+            window.capturing = slot
+            window:BindingStatus("Press a key for Slot " .. index .. ". Esc cancels.")
+            window:Sync()
+        end)
+        set:SetHeight(28)
+        Hint(set, "Use Slot " .. index, function()
+            local keys = window.draft.keys[slot]
+            return DisplayKeys(keys) .. "\nClick, then press a key to " ..
+                (#keys > 1 and "replace both bindings." or "set the binding.")
+        end)
+        set:EnableKeyboard(false)
+        set:SetScript("OnKeyDown", function(self, key)
+            if not self.capturing then return end
+            if InCombatLockdown() or key == "ESCAPE" then CancelCapture(); return end
+            if IsKeyPressIgnoredForBinding and IsKeyPressIgnoredForBinding(key) then return end
+            local chord = CreateKeyChordStringUsingMetaKeyState
+                and CreateKeyChordStringUsingMetaKeyState(key) or key
+            local confirmed = self.conflictKey == chord and self.conflictAction or nil
+            local ok, reason, conflict = StageKey(slot, chord, confirmed)
+            if ok then CancelCapture()
+            else
+                self.conflictKey, self.conflictAction = conflict and chord or nil, conflict
+                window:BindingStatus(reason)
+            end
+        end)
+        local clear = MakeButton(row, "X", 22, 434, -18, function()
+            if InCombatLockdown() or not window.draft then return end
+            CancelCapture()
+            window.draft.keys[slot] = {}
+            window.draft.confirmed[slot] = nil
+            window:Sync()
+        end)
+        clear:SetHeight(22)
+        Hint(clear, "Clear Slot " .. index, "Remove this slot's keybindings when you save.")
+        buttons[slot] = { label = label, icon = icon, name = name, set = set, clear = clear }
+    end
+
+    local status = MakeText(page, "", "GameFontHighlightSmall", 0, -149, 468)
+    window.controls.status = status
+    function window:BindingStatus(message)
+        status:SetText(message or "Keys stay with their slots when Trink swaps trinkets.")
+        if not message then status:SetTextColor(1, 1, 1)
+        elseif self.capturing and not buttons[self.capturing].set.conflictKey then status:SetTextColor(1, .82, 0)
+        else status:SetTextColor(1, .6, .42) end
+        page:SetHeight(162 + math.max(14, status:GetStringHeight()))
+        if self.selectedPage == 2 then self:FitPage() end
+    end
+end
+
+local function SetupEquipmentPreview()
+    local buttons = window.controls.keybinds
+    function window:WatchEquipment()
+        local active = self:IsShown() and self.draft and (self.selectedPage == 2
+            or (self.selectedPage == 1 and self.draft.barLayout ~= "separate"))
+        if self.watchingEquipment == active then return end
+        self.watchingEquipment = active
+        if active then
+            self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+            for _, slot in ipairs(SLOTS) do RefreshEquippedItem(slot) end
+            self:WatchItemData()
+        else
+            self:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
+            self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+        end
+    end
+    function window:WatchItemData()
+        if buttons[13].waitingFor or buttons[14].waitingFor then
+            self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        else
+            self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+        end
+    end
+    window:SetScript("OnEvent", function(_, event, arg, success)
+        if InCombatLockdown() or not Public(arg) then return end
+        if event == "PLAYER_EQUIPMENT_CHANGED" then
+            if not buttons[arg] then return end
+            RefreshEquippedItem(arg)
+        elseif event == "GET_ITEM_INFO_RECEIVED" and Public(success) then
+            if buttons[13].waitingFor ~= arg and buttons[14].waitingFor ~= arg then return end
+            for _, slot in ipairs(SLOTS) do
+                if buttons[slot].waitingFor == arg then RefreshEquippedItem(slot) end
+            end
+        end
+        window:WatchItemData()
+    end)
+end
+
+-- WoW can reanchor the window to any edge after a drag. Keep the top still
+-- when switching pages, including positions saved by older versions.
+local function AnchorTop(frame, point, relativePoint, x, y)
+    if not point:find("TOP") then
+        y = y + frame:GetHeight() * (point:find("BOTTOM") and 1 or .5)
+        point = point:find("LEFT") and "TOPLEFT" or point:find("RIGHT") and "TOPRIGHT" or "TOP"
+    end
+    frame:ClearAllPoints()
+    frame:SetPoint(point, UIParent, relativePoint, x, y)
+    return point, y
+end
+
 local function CreateSettingsWindow()
     if window then return window end
     -- Match Buff Rag's compact floating Global Settings frame.
     window = CreateFrame("Frame", "TrinkBarSettings", UIParent, "BackdropTemplate")
-    window:SetSize(492, 480)
+    window:SetWidth(492)
     window:SetScale(.9)
-    window:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    window:SetPoint("TOP", UIParent, "CENTER", 0, 211)
     window:SetClampedToScreen(true)
     window:SetFrameStrata("DIALOG")
     window:SetToplevel(true)
@@ -522,6 +965,8 @@ local function CreateSettingsWindow()
         self:StopMovingOrSizing()
         local point, _, relativePoint, x, y = self:GetPoint()
         if type(point) == "string" and type(x) == "number" and type(y) == "number" then
+            relativePoint = relativePoint or point
+            point, y = AnchorTop(self, point, relativePoint, x, y)
             local position = { point = point, relativePoint = relativePoint, x = x, y = y }
             TrinkDB.barSettingsPosition = position
             if Trink.db and Trink.db ~= TrinkDB then Trink.db.barSettingsPosition = position end
@@ -529,6 +974,7 @@ local function CreateSettingsWindow()
     end)
     window:SetScript("OnHide", function(self)
         self:StopMovingOrSizing()
+        self:WatchEquipment()
         CancelCapture()
         if not self.combatHidden then
             if self.draft and Trink.ApplyBarSettings and not InCombatLockdown() then
@@ -551,10 +997,15 @@ local function CreateSettingsWindow()
                 self.draft.keys[slot] = CopyKeys(self.baseKeys[slot])
             end
             self.bindingSet = CurrentBindingSet()
+            self:BindingStatus()
         end
         self:Sync()
     end)
     local tabs, pages = {}, {}
+    function window:FitPage()
+        local page = pages[self.selectedPage]
+        if page then self:SetHeight(PAGE_TOP + page:GetHeight() + FOOTER_HEIGHT) end
+    end
     local function SelectPage(index)
         CancelCapture()
         window.selectedPage = index
@@ -565,6 +1016,8 @@ local function CreateSettingsWindow()
             tabs[i]:SetEnabled(not selected)
             tabs[i].label:SetTextColor(1, selected and .82 or 1, selected and 0 or 1)
         end
+        window:WatchEquipment()
+        window:FitPage()
     end
     function window:SelectPage(index) SelectPage(index) end
     for index, label in ipairs({ "Button Bar", "Keybindings", "Fishing" }) do
@@ -588,239 +1041,44 @@ local function CreateSettingsWindow()
         tab:SetScript("OnClick", function() SelectPage(index) end)
         tabs[index] = tab
         local page = CreateFrame("Frame", nil, window)
-        page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -75)
-        page:SetSize(468, 350)
+        page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -PAGE_TOP)
+        page:SetWidth(468)
         pages[index] = page
     end
     window.tabs, window.pages = tabs, pages
     Divider(window, -61)
-    local barPage, keyPage = pages[1], pages[2]
+    CreateBarPage(pages[1])
+    CreateKeyPage(pages[2])
     CreateFishingPage(pages[3])
+    SetupEquipmentPreview()
 
-    MakeText(barPage, "Button layout", "GameFontNormal", 0, 0)
-    Divider(barPage, -18, 0, 468)
-    MakeText(barPage, "Choose how the equipped trinkets appear on your screen.",
-        "GameFontHighlightSmall", 0, -30, 460)
-    MakeText(barPage, "Layout", "GameFontNormal", 0, -68)
-    local layoutMenu = CreateFrame("DropdownButton", "TrinkBarLayout", barPage,
-        "WowStyle1DropdownTemplate")
-    layoutMenu:SetSize(204, 24)
-    layoutMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -87)
-    layoutMenu:SetupMenu(function(_, root)
-        for _, choice in ipairs(LAYOUTS) do
-            local value = choice.key
-            root:CreateRadio(choice.label,
-                function() return window.draft and window.draft.barLayout == value end,
-                function()
-                    if InCombatLockdown() or not window.draft then return end
-                    window.draft.barLayout = value
-                    Preview()
-                    window:Sync()
-                end)
-        end
-    end)
-    window.controls.layout = layoutMenu
-    local frameCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
-    frameCheck:SetSize(22, 22)
-    frameCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -124)
-    local frameLabel = MakeText(barPage, "Show Trink frame around icons",
-        "GameFontHighlightSmall", 30, -127, 420)
-    frameCheck:SetScript("OnClick", function(self)
-        if InCombatLockdown() or not window.draft then return end
-        window.draft.barFrameVisible = self:GetChecked() == true
-        Preview()
-        window:Sync()
-    end)
-    window.controls.frame = frameCheck
-    window.controls.frameLabel = frameLabel
-
-    local sliderName = "TrinkIconSizeSlider"
-    local slider = CreateFrame("Slider", sliderName, barPage, "OptionsSliderTemplate")
-    slider:SetPoint("TOPLEFT", barPage, "TOPLEFT", 260, -93)
-    slider:SetWidth(185)
-    slider:SetMinMaxValues(24, 64)
-    slider:SetValueStep(1)
-    slider:SetObeyStepOnDrag(true)
-    local sliderLow, sliderHigh = _G[sliderName .. "Low"], _G[sliderName .. "High"]
-    if sliderLow then sliderLow:SetText("24") end
-    if sliderHigh then sliderHigh:SetText("64") end
-    local sliderText = _G[sliderName .. "Text"]
-    if not sliderText then sliderText = MakeText(barPage, "", "GameFontNormal", 250, -68, 210) end
-    slider:SetScript("OnValueChanged", function(_, value)
-        if window.syncing or InCombatLockdown() or not window.draft then return end
-        value = math.max(24, math.min(64, math.floor(value + .5)))
-        if window.draft.barSize == value then return end
-        window.draft.barSize = value
-        Preview()
-        window:Sync()
-    end)
-    window.controls.size = { slider = slider, label = sliderText,
-        low = sliderLow, high = sliderHigh }
-    MakeText(barPage, "Drag modifier", "GameFontNormal", 0, -190)
-    local modifierMenu = CreateFrame("DropdownButton", "TrinkDragModifier", barPage,
-        "WowStyle1DropdownTemplate")
-    modifierMenu:SetSize(204, 24)
-    modifierMenu:SetPoint("TOPLEFT", barPage, "TOPLEFT", 4, -209)
-    modifierMenu:SetupMenu(function(_, root)
-        for _, choice in ipairs(DRAG_MODIFIERS) do
-            local value = choice.key
-            root:CreateRadio(choice.label,
-                function() return window.draft and window.draft.barDragModifier == value end,
-                function()
-                    if InCombatLockdown() or not window.draft then return end
-                    window.draft.barDragModifier = value
-                    Preview()
-                    window:Sync()
-                end)
-        end
-    end)
-    window.controls.dragModifier = modifierMenu
-    local layoutHint = barPage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    layoutHint:SetPoint("LEFT", modifierMenu, "RIGHT", 32, 0)
-    layoutHint:SetWidth(220)
-    layoutHint:SetJustifyH("LEFT")
-    window.controls.layoutHint = layoutHint
-    local speedCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
-    speedCheck:SetSize(22, 22)
-    speedCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -265)
-    MakeText(barPage, "Show speed % on mount and movement trinkets",
-        "GameFontHighlightSmall", 30, -268, 190)
-    speedCheck:SetScript("OnClick", function(self)
-        if InCombatLockdown() or not window.draft then return end
-        window.draft.showSpeedOnBar = self:GetChecked() == true
-        Preview()
-        window:Sync()
-    end)
-    window.controls.speed = speedCheck
-
-    local minimapCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
-    minimapCheck:SetSize(22, 22)
-    minimapCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 236, -265)
-    MakeText(barPage, "Show minimap icon", "GameFontHighlightSmall", 266, -268, 190)
-    minimapCheck:SetScript("OnClick", function(self)
-        if InCombatLockdown() then
-            Trink:RefreshMinimapSetting()
-            return
-        end
-        if Trink.SetMinimapIconVisible then
-            Trink:SetMinimapIconVisible(self:GetChecked() == true)
-        end
-        Trink:RefreshMinimapSetting()
-    end)
-    window.controls.minimap = minimapCheck
-
-    local badgesCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
-    badgesCheck:SetSize(22, 22)
-    badgesCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 0, -310)
-    MakeText(barPage, "Show TR badges in bags, bank and equipment",
-        "GameFontHighlightSmall", 30, -313, 190)
-    badgesCheck:SetScript("OnClick", function(self)
-        if InCombatLockdown() or not window.draft then return end
-        window.draft.showItemBadges = self:GetChecked() == true
-        Trink.itemBadgesPreviewEnabled = window.draft.showItemBadges
-        if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
-        window:Sync()
-    end)
-    window.controls.badges = badgesCheck
-
-    local reportCheck = CreateFrame("CheckButton", nil, barPage, "UICheckButtonTemplate")
-    reportCheck:SetSize(22, 22)
-    reportCheck:SetPoint("TOPLEFT", barPage, "TOPLEFT", 236, -310)
-    MakeText(barPage, "Show equipment swap updates in chat",
-        "GameFontHighlightSmall", 266, -313, 190)
-    reportCheck:SetScript("OnClick", function(self)
-        if InCombatLockdown() or not window.draft then return end
-        window.draft.showSwapReports = self:GetChecked() == true
-        window:Sync()
-    end)
-    window.controls.reports = reportCheck
-
-    MakeText(keyPage, "Trinket keybindings", "GameFontNormal", 0, 0)
-    Divider(keyPage, -18, 0, 468)
-    MakeText(keyPage, "Click Set, then press a key. You can also use WoW's Key Bindings menu.",
-        "GameFontHighlightSmall", 0, -30, 460)
-    for index, slot in ipairs(SLOTS) do
-        local y = -82 - (index - 1) * 76
-        local label = MakeText(keyPage, "Slot " .. index .. ": Not bound",
-            "GameFontHighlightSmall", 0, y, 460)
-        local set = MakeButton(keyPage, "Set binding", 145, 0, y - 24, function(self)
-            if InCombatLockdown() or not window.draft then return end
-            CancelCapture()
-            self.capturing = true
-            self:EnableKeyboard(true)
-            self:SetPropagateKeyboardInput(false)
-            window.capturing = slot
-            window.controls.status:SetText("Press a key with optional Shift, Ctrl or Alt. Escape cancels.")
-            window:Sync()
-        end)
-        set:EnableKeyboard(false)
-        set:SetScript("OnKeyDown", function(self, key)
-            if not self.capturing then return end
-            if InCombatLockdown() or key == "ESCAPE" then CancelCapture(); return end
-            if IsKeyPressIgnoredForBinding and IsKeyPressIgnoredForBinding(key) then return end
-            local chord = CreateKeyChordStringUsingMetaKeyState
-                and CreateKeyChordStringUsingMetaKeyState(key) or key
-            local confirmed = self.conflictKey == chord and self.conflictAction or nil
-            local ok, reason, conflict = StageKey(slot, chord, confirmed)
-            if ok then CancelCapture()
-            else
-                self.conflictKey, self.conflictAction = conflict and chord or nil, conflict
-                window.controls.status:SetText(reason)
-            end
-        end)
-        local clear = MakeButton(keyPage, "Clear binding", 145, 160, y - 24, function()
-            if InCombatLockdown() or not window.draft then return end
-            CancelCapture()
-            window.draft.keys[slot] = {}
-            window.draft.confirmed[slot] = nil
-            window:Sync()
-        end)
-        window.controls.keybinds[slot] = { label = label, set = set, clear = clear }
-    end
-    local status = MakeText(keyPage, "", "GameFontHighlightSmall", 0, -254, 460)
-    status:SetTextColor(1, .6, .42)
-    window.controls.status = status
-    local cancel = MakeButton(window, "Cancel", 92, 12, -443, function() window:Hide() end)
-    cancel:SetHeight(22)
-    local save = MakeButton(window, "Save", 92, 388, -443, SaveDraft)
-    save:SetHeight(22)
+    local line = Divider(window, 0)
+    line:ClearAllPoints()
+    line:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 12, FOOTER_HEIGHT)
+    local cancel = MakeButton(window, "Cancel", 92, 0, 0, function() window:Hide() end)
+    cancel:ClearAllPoints()
+    cancel:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 12, 12)
+    cancel:SetHeight(23)
+    local save = MakeButton(window, "Save", 92, 0, 0, SaveDraft)
+    save:ClearAllPoints()
+    save:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -12, 12)
+    save:SetHeight(23)
     window.controls.cancel, window.controls.save = cancel, save
 
     function window:Sync()
         if not self.draft then return end
         self.syncing = true
         self:SyncFishing()
-        local layoutLabel = "Horizontal"
-        for _, choice in ipairs(LAYOUTS) do
-            if choice.key == self.draft.barLayout then layoutLabel = choice.label; break end
-        end
-        layoutMenu:SetDefaultText(layoutLabel)
-        if layoutMenu.GenerateMenu then layoutMenu:GenerateMenu() end
-        local separate = self.draft.barLayout == "separate"
-        local modifierLabel = "Ctrl"
-        for _, choice in ipairs(DRAG_MODIFIERS) do
-            if choice.key == self.draft.barDragModifier then modifierLabel = choice.label; break end
-        end
-        layoutHint:SetText("Hold " .. modifierLabel .. " and drag a trinket icon to move "
-            .. (separate and "that icon" or "the bar") .. " outside combat.")
-        frameCheck:SetChecked(self.draft.barFrameVisible)
-        speedCheck:SetChecked(self.draft.showSpeedOnBar)
-        badgesCheck:SetChecked(self.draft.showItemBadges)
-        reportCheck:SetChecked(self.draft.showSwapReports)
-        frameCheck:SetEnabled(not separate)
-        frameLabel:SetAlpha(separate and .5 or 1)
-        Trink:RefreshMinimapSetting()
-        slider:SetValue(self.draft.barSize)
-        sliderText:SetText("Icon size (" .. self.draft.barSize .. " px)")
-        modifierMenu:SetDefaultText(modifierLabel)
-        if modifierMenu.GenerateMenu then modifierMenu:GenerateMenu() end
-        for index, slot in ipairs(SLOTS) do
+        self:SyncBar()
+        for _, slot in ipairs(SLOTS) do
             local controls = self.controls.keybinds[slot]
-            controls.label:SetText("Slot " .. index .. ": " .. DisplayKeys(self.draft.keys[slot]))
-            controls.set:SetText(self.capturing == slot and "Press key..." or "Set binding")
-            controls.clear:SetEnabled(#self.draft.keys[slot] > 0)
+            local keys = self.draft.keys[slot]
+            controls.set:SetText(self.capturing == slot and "Press a key..." or DisplayKeys(keys))
+            controls.clear:SetEnabled(#keys > 0)
         end
-        save:SetEnabled(SettingsDraftChanged())
+        save:SetEnabled(not self.capturing and SettingsDraftChanged())
+        self:WatchEquipment()
+        self:FitPage()
         self.syncing = false
     end
     SelectPage(1)
@@ -834,8 +1092,7 @@ function Trink:OpenBarSettings()
         local position = type(TrinkDB) == "table" and TrinkDB.barSettingsPosition
         if type(position) == "table" and type(position.point) == "string"
             and type(position.x) == "number" and type(position.y) == "number" then
-            settings:ClearAllPoints()
-            settings:SetPoint(position.point, UIParent, position.relativePoint or position.point,
+            AnchorTop(settings, position.point, position.relativePoint or position.point,
                 position.x, position.y)
         end
         settings:Show()
@@ -912,7 +1169,10 @@ function Trink:RegisterAddonOptions()
     keySettings:SetSize(180, 30)
     keySettings:SetPoint("TOPLEFT", bindingsPage, "TOPLEFT", 24, -195)
     keySettings:SetText("Open Trink settings")
-    keySettings:SetScript("OnClick", function() Trink:OpenBarSettings() end)
+    keySettings:SetScript("OnClick", function()
+        Trink:OpenBarSettings()
+        if window and window:IsShown() then window:SelectPage(2) end
+    end)
     self.addonKeybindingsPage = bindingsPage
     self.addonKeybindingsOpenButton = keySettings
 
@@ -969,7 +1229,7 @@ events:SetScript("OnEvent", function(_, event, ...)
                 end
                 window.bindingSet = CurrentBindingSet()
             elseif changed then
-                window.controls.status:SetText("WoW keybinds changed. Reopen Trink settings before saving.")
+                window:BindingStatus("WoW keybinds changed. Reopen Trink settings before saving.")
             end
             window:Sync()
         end

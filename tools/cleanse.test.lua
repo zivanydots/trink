@@ -71,17 +71,20 @@ do
     end
     single(useA, passiveB, 14)
     single(passiveA, useB, 13)
-    single(useA, useB, 13)
-    single(passiveA, passiveB, 13)
+    single(useA, useB, 14)
+    single(passiveA, passiveB, 14)
     single(tooltipOnly, passiveB, 14)
     single(useA, passiveB, 13, 13)
+    single(useA, useB, 13, 13)
+    single(passiveA, useB, 14, 14)
 
     -- The two worn items can be matching rules themselves, in either slot.
     -- Luffa has a Use too, so compare the original pair on later evaluations.
-    local function conditional(first, second, swapSlot, pin)
+    local function conditional(first, second, swapSlot, pin, reverse)
         local incoming = setup()
         incoming.slotMode = pin and "fixed" or "auto"
         Trink.db.items = { row(first, "forest"), row(second, "forest"), incoming }
+        if reverse then Trink.db.items[1], Trink.db.items[2] = Trink.db.items[2], Trink.db.items[1] end
         inventory[13], inventory[14] = first, second
         update("Bleed", 90)
         check(inventory[swapSlot], LUFFA, "Cleanse replaces the correct conditional item")
@@ -96,6 +99,9 @@ do
     conditional(useA, passiveB, 14)
     conditional(useA, useB, 14)
     conditional(passiveA, passiveB, 14)
+    conditional(useA, useB, 14, false, true)
+    conditional(passiveA, passiveB, 14, false, true)
+    conditional(passiveA, useB, 13, false, true)
     conditional(passiveA, useB, 14, true)
 
     local rule = setup()
@@ -103,6 +109,11 @@ do
     inventory[13], inventory[14] = useA, passiveB
     local env = { cleanse = true }
     local function plan() return Trink:PlanRules(env, "", nil, false) end
+    inventory[13] = nil
+    check(plan()[13], rule, "an empty Slot 1 is free even with a passive in Slot 2")
+    inventory[13], inventory[14] = passiveA, nil
+    check(plan()[14], rule, "use an empty Slot 2 before replacing a passive")
+    inventory[13], inventory[14] = useA, passiveB
     Trink.db.suspend[13] = "manual"
     check(plan()[14], nil, "do not move a paused Auto rule to the other slot")
     Trink.db.suspend[13] = nil

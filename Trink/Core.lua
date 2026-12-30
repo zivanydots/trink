@@ -26,8 +26,14 @@ function Trink:RecommendedEnvironment(id)
     return self.REQUIRED_BIOMES[id] or SUGGESTED[id]
 end
 
+Trink.RIDING_TRINKETS = { [11122] = true, [274648] = true }
+
 function Trink:IsRidingTrinket(id)
-    return id == 11122 or id == 274648
+    return self.RIDING_TRINKETS[id] == true
+end
+
+function Trink:IsSpeedTrinket(id)
+    return self:IsRidingTrinket(id) or self.MOVEMENT_TRINKETS[id] ~= nil
 end
 
 local function TargetSetting(id, saved)
@@ -1074,24 +1080,33 @@ local function HasManualSlot(db)
     return (db.suspend and next(db.suspend)) or (db.onUseSlots and next(db.onUseSlots))
 end
 
+-- Protect the on-use item first, then Slot 1. Unreadable effects aren't a tie.
+local function PreferToKeep(self, candidate, alternative, inFirstSlot)
+    local candidateUse = self:HasUseEffect(candidate)
+    if candidateUse == nil then return false end
+    local alternativeUse = self:HasUseEffect(alternative)
+    if candidateUse == alternativeUse then return inFirstSlot end
+    return candidateUse and alternativeUse == false
+end
+
 local function PreferSecondSlot(self, first, second)
     local db = self.db
-    if HasManualSlot(db) then return false end
-    if not self:HasUseEffect(first) or self:HasUseEffect(second) ~= false then return false end
+    if not first or HasManualSlot(db) then return false end
+    if second and not PreferToKeep(self, first, second, true) then return false end
     -- An outgoing rule may already be returning Slot 1 to a different item.
     local restore = db.defaults[13] or (db.managed[13] and db.baseline[13])
     return not restore or restore == first or not self:ItemAvailable(restore)
 end
 
 -- A new higher-priority rule can leave just one place for two matching Auto
--- rules. After the swap, the incoming trinket occupies the passive item's slot.
-local function EquippedUseToKeep(self, incoming, lower, first, second)
+-- rules. Compare the original pair even after the incoming item has equipped.
+local function EquippedItemToKeep(self, incoming, lower, first, second)
     if not first or not second or HasManualSlot(self.db) then return end
     local other
     if first == lower or first == incoming then other = second
     elseif second == lower or second == incoming then other = first end
     if not other or other == incoming or other == lower then return end
-    if self:HasUseEffect(other) and self:HasUseEffect(lower) == false then return other end
+    if PreferToKeep(self, other, lower, other == first) then return other end
 end
 
 function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
@@ -1129,7 +1144,7 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
                 if fixed then fixedSlots[wanted] = true end
                 if #selected == 2 then
                     if not tied and not next(fixedSlots) then
-                        keepID = EquippedUseToKeep(self, selected[1].id, entry.id, first, second)
+                        keepID = EquippedItemToKeep(self, selected[1].id, entry.id, first, second)
                     end
                     if not keepID then break end
                 end
@@ -1768,6 +1783,16 @@ frame:SetScript("OnEvent", function(_, event, ...)
         -- Retire the character-wide delay. Existing rows without their own
         -- setting start at two seconds, even if the old slider saved five.
         TrinkDB.movementDelay = nil
+        -- Store display preferences by item so they follow manual and default swaps too.
+        if type(TrinkDB.hiddenSpeedItems) ~= "table" then
+            local hidden = {}
+            if TrinkDB.showSpeedOnBar == false then
+                for id in pairs(Trink.RIDING_TRINKETS) do hidden[id] = true end
+                for id in pairs(Trink.MOVEMENT_TRINKETS) do hidden[id] = true end
+            end
+            TrinkDB.hiddenSpeedItems = hidden
+        end
+        TrinkDB.showSpeedOnBar = nil
         TrinkDB.defaults = type(TrinkDB.defaults) == "table" and TrinkDB.defaults or {}
         TrinkDB.items = Trink:NormalizeItems(TrinkDB.items,
             TrinkDB.argentDawnAreasMigrated ~= true)

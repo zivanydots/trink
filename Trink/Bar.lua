@@ -7,7 +7,6 @@ local DISPLAY_SLOTS = { 13, 14, 16 }
 local EMPTY_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local DEFAULT_SIZE = 40
 local DRAG_STRIP = 8
-local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local RIDING_ENCHANTS = { [8] = 464, [10] = 930 }
 local SPEED_STEPS, SPEED_STEP_TIME = 8, .05
 
@@ -46,10 +45,6 @@ local function Public(value)
     return value
 end
 
-local function ShowsSpeed(id)
-    return SPEED_TRINKETS[id] or Trink.MOVEMENT_TRINKETS[id] ~= nil
-end
-
 local function HasRidingEnchant(slot)
     if not GetInventoryItemLink then return false end
     local link = Public(GetInventoryItemLink("player", slot))
@@ -62,7 +57,7 @@ local function EquippedSpeedTrinkets()
     if not GetInventoryItemID then return nil end
     local first = Public(GetInventoryItemID("player", 13))
     local second = Public(GetInventoryItemID("player", 14))
-    if not (ShowsSpeed(first) or ShowsSpeed(second)) then return nil end
+    if not (Trink:IsSpeedTrinket(first) or Trink:IsSpeedTrinket(second)) then return nil end
     local zone, subzone = Public(GetZoneText()), Public(GetSubZoneText())
     local instance = GetInstanceInfo and Public(GetInstanceInfo())
     if zone == "Deeprun Tram" or subzone == "Deeprun Tram" or instance == "Deeprun Tram" then
@@ -80,7 +75,7 @@ local function EquippedSpeedTrinkets()
 end
 
 local function SpeedDetails(first, second, zone, subzone, instance)
-    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    if not (Trink:IsRidingTrinket(first) or Trink:IsRidingTrinket(second)) then return nil end
     local _, full = Trink:TravelSpeed()
     if not full then return nil end
     local mounted = Public(IsMounted and IsMounted()) == true
@@ -142,7 +137,7 @@ local function ShowButtonTooltip(button, index)
         GameTooltip:SetText("Slot " .. index .. " is empty", 1, .82, 0)
     else
         Trink:SetTrinketDetails(GameTooltip, id)
-        if SPEED_TRINKETS[id] then
+        if Trink:IsRidingTrinket(id) then
             local speed = SpeedDetails(EquippedSpeedTrinkets())
             if speed then
                 GameTooltip:AddLine(" ")
@@ -201,8 +196,7 @@ end
 local function PaintSpeed(value, restart, counting)
     for _, slot in ipairs(SLOTS) do
         local button = buttons[slot]
-        local show = value ~= nil and ((slot == 13 and ShowsSpeed(badgeFirst))
-            or (slot == 14 and ShowsSpeed(badgeSecond)))
+        local show = value ~= nil and ((slot == 13 and badgeFirst) or (slot == 14 and badgeSecond))
         local text = show and value .. "%" or ""
         if text ~= button.speedBadge:GetText() or restart then
             button.speedFadeToken = (button.speedFadeToken or 0) + 1
@@ -252,11 +246,13 @@ end
 function Trink:UpdateBarSpeed(sample)
     if not bar then return end
     HideStaleBarTooltip()
-    local settings = activeSettings or StoredSettings()
-    local enabled = settings.showSpeedOnBar ~= false
     local first, second, zone, subzone, instance = EquippedSpeedTrinkets()
-    local target = enabled and (first or second) and (sample or Trink:TravelSpeed()) or nil
-    badgeFirst, badgeSecond = first, second
+    -- An opt-out hides only that icon's percentage. Both items still contribute
+    -- to mount bonuses, even when neither icon shows a speed badge.
+    local hidden = StoredSettings().hiddenSpeedItems
+    badgeFirst = self:IsSpeedTrinket(first) and not (hidden and hidden[first])
+    badgeSecond = self:IsSpeedTrinket(second) and not (hidden and hidden[second])
+    local target = (badgeFirst or badgeSecond) and (sample or self:TravelSpeed()) or nil
     if target ~= speedTarget then
         speedTarget = target
         CountToSpeed(target)
@@ -267,7 +263,7 @@ function Trink:UpdateBarSpeed(sample)
         and GameTooltip:IsShown() then
         local owner = GameTooltip:GetOwner()
         if (owner == buttons[13] or owner == buttons[14])
-            and SPEED_TRINKETS[Public(GetInventoryItemID("player", owner.slot))] then
+            and self:IsRidingTrinket(Public(GetInventoryItemID("player", owner.slot))) then
             local tooltipSpeed = SpeedDetails(first, second, zone, subzone, instance)
             local parts = { first or 0, second or 0 }
             if tooltipSpeed then

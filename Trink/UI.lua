@@ -156,12 +156,13 @@ local function AddActionHint(widget, title, action)
     widget:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(title, 1, .82, 0)
-        TooltipAction(action)
+        TooltipAction(type(action) == "function" and action(self) or action)
         GameTooltip:Show()
     end)
     widget:HookScript("OnLeave", HideOwnedTooltip)
     widget:HookScript("OnHide", HideOwnedTooltip)
 end
+Trink.AddActionHint = AddActionHint
 
 local function MakeHeaderPortrait(parent)
     local frame = CreateFrame("Frame", nil, parent)
@@ -723,8 +724,8 @@ local function RoundTexture(parent, layer, diameter)
     return texture
 end
 
-local function PaintAutoSwitch(toggle, enabled)
-    if not toggle then return end
+local function SetSwitchState(toggle, enabled)
+    toggle:SetChecked(enabled)
     local red, green, blue = enabled and .55 or .25, enabled and .055 or .25, enabled and .035 or .25
     for _, texture in ipairs(toggle.fill) do texture:SetColorTexture(red, green, blue, 1) end
     toggle.thumbBorder:ClearAllPoints()
@@ -734,6 +735,38 @@ local function PaintAutoSwitch(toggle, enabled)
     toggle.stateLabel:ClearAllPoints()
     toggle.stateLabel:SetPoint("CENTER", toggle, "CENTER", enabled and -10 or 10, 0)
     toggle.stateLabel:SetText(enabled and "ON" or "OFF")
+end
+
+function Trink:CreateSwitch(parent)
+    local toggle = CreateFrame("CheckButton", nil, parent)
+    toggle:SetSize(56, 22)
+    toggle:SetFrameLevel(parent:GetFrameLevel() + 10)
+    local function capsule(layer, height, centerWidth, r, g, b)
+        local parts = {}
+        local center = toggle:CreateTexture(nil, layer)
+        center:SetSize(centerWidth, height)
+        center:SetPoint("CENTER")
+        center:SetColorTexture(r, g, b, 1)
+        parts[#parts + 1] = center
+        for _, x in ipairs({ -centerWidth / 2, centerWidth / 2 }) do
+            local cap = RoundTexture(toggle, layer, height)
+            cap:SetPoint("CENTER", toggle, "CENTER", x, 0)
+            cap:SetColorTexture(r, g, b, 1)
+            parts[#parts + 1] = cap
+        end
+        return parts
+    end
+    capsule("BORDER", 22, 34, .04, .04, .04)
+    toggle.fill = capsule("ARTWORK", 20, 34, .55, .055, .035)
+    toggle.thumbBorder = RoundTexture(toggle, "OVERLAY", 20)
+    toggle.thumbBorder:SetColorTexture(.08, .08, .08, 1)
+    toggle.thumb = RoundTexture(toggle, "OVERLAY", 18)
+    toggle.thumb:SetColorTexture(.96, .94, .87, 1)
+    toggle.stateLabel = toggle:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    toggle.stateLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
+    toggle.stateLabel:SetTextColor(1, .88, .4)
+    toggle.SetState = SetSwitchState
+    return toggle
 end
 
 local function SetFeedback(target, value)
@@ -788,7 +821,7 @@ local function SameValue(left, right)
     return true
 end
 
-local CONFIG_KEYS = { "enabled", "defaults", "items" }
+local CONFIG_KEYS = { "enabled", "defaults", "items", "hiddenSpeedItems" }
 
 function Trink:OptionsDirty()
     if not self.editingOptions then return false end
@@ -855,6 +888,7 @@ function Trink:FinishOptions(save)
         TrinkDB.windowPosition = CopyTable(self.db.windowPosition)
         self.db = TrinkDB
         self.editingOptions = false
+        if self.UpdateBarSpeed then self:UpdateBarSpeed() end
     end
     self.resumePanelAfterCombat = nil
     self.resumeClosePromptAfterCombat = nil
@@ -1484,6 +1518,23 @@ local function OpenRuleEditor(row)
         end)
         targetCheck:SetScript("OnLeave", HideOwnedTooltip)
         targetCheck:HookScript("OnHide", HideOwnedTooltip)
+        local speedCheck = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+        editor.showMovementSpeed = speedCheck
+        speedCheck:SetSize(22, 22)
+        speedCheck.caption = speedCheck:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        speedCheck.caption:SetPoint("LEFT", speedCheck, "RIGHT", 2, 0)
+        speedCheck.caption:SetText("Show movement speed")
+        speedCheck:SetHitRectInsets(0, -speedCheck.caption:GetStringWidth() - 2, 0, 0)
+        speedCheck:SetScript("OnClick", function(self)
+            local current = Trink.db.items[editor.index]
+            if not current or not Trink:IsSpeedTrinket(current.id) then return end
+            local hidden = Trink.db.hiddenSpeedItems
+            if InCombatLockdown() then self:SetChecked(not hidden[current.id]); return end
+            hidden[current.id] = not self:GetChecked() or nil
+            Trink:UpdateSaveButton()
+            Trink:UpdateBarSpeed()
+        end)
+        AddActionHint(speedCheck, "Show movement speed", "Show your speed as a percentage on this trinket's icon.")
         editor.biome = Button(editor, "Forest & Grassland", 236, 24, 244, -62, function(self)
             local current = Trink.db.items[editor.index]
             if not current or InCombatLockdown() or Trink:UsesRecommendedRule(current) then return end
@@ -1967,6 +2018,9 @@ local function OpenRuleEditor(row)
             local riding = Trink:IsRidingRule(current)
             self.unequipOnTarget:SetShown(riding)
             self.unequipOnTarget:SetChecked(current.unequipOnTarget == true)
+            local speed = Trink:IsSpeedTrinket(current.id)
+            self.showMovementSpeed:SetShown(speed)
+            self.showMovementSpeed:SetChecked(speed and not Trink.db.hiddenSpeedItems[current.id])
             self.place:SetShown(kind == "zone")
             self.here:SetShown(kind == "zone")
             self.pick:SetShown(kind == "instance")
@@ -2030,9 +2084,22 @@ local function OpenRuleEditor(row)
                 widget:ClearAllPoints()
                 widget:SetPoint("TOPLEFT", self, "TOPLEFT", x, -y)
             end
-            local secondLine = riding and selection
-            Move(self.unequipOnTarget, 244, secondLine and 92 or 63)
-            local topY = secondLine and 126 or 100
+            local topY = 100
+            if selection and (riding or speed) then
+                Move(self.showMovementSpeed, 12, 92)
+                Move(self.unequipOnTarget, 244, 92)
+                topY = 126
+            elseif riding and speed then
+                Move(self.unequipOnTarget, 244, 48)
+                Move(self.showMovementSpeed, 244, 75)
+                topY = 109
+            elseif self.movementDelay:IsShown() then
+                Move(self.showMovementSpeed, 244, 99)
+                topY = 132
+            else
+                Move(self.unequipOnTarget, 244, 63)
+                Move(self.showMovementSpeed, 244, 63)
+            end
             Move(self.topDivider, 12, topY)
             Move(self.extraHeading, 12, topY + 10)
             for index, category in ipairs(visible) do
@@ -2564,7 +2631,7 @@ local function MakeRow(index)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if entry.slotMode == "auto" then
             GameTooltip:SetText("Auto slot", 1, .82, 0)
-            GameTooltip:AddLine("Uses either slot. For a single swap, Trink prefers to replace a passive trinket.", 1, 1, 1, true)
+            GameTooltip:AddLine("Uses either slot. Prefers to replace a passive trinket. Ties go to Slot 2.", 1, 1, 1, true)
         else
             GameTooltip:SetText("Uses Slot " .. (entry.slot - 12) .. " only", 1, .82, 0)
             TooltipAction("Select Auto to allow either slot.")
@@ -2764,8 +2831,7 @@ end
 
 function Trink:RefreshPanel()
     if not panel or not panel:IsShown() or not self.db then return end
-    autoToggle:SetChecked(self.db.enabled)
-    PaintAutoSwitch(autoToggle, self.db.enabled)
+    autoToggle:SetState(self.db.enabled)
     panel.loadBags:SetEnabled(self.db.enabled and not self.bankTransfer)
     local tableActive = self.db.enabled or listView == "disabled"
     local sectionAlpha = tableActive and 1 or .4
@@ -2910,7 +2976,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.52"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.53"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -3050,42 +3116,11 @@ function Trink:CreatePanel()
     overrideTabs.disabled:SetPoint("BOTTOMRIGHT", overrideDivider, "TOPRIGHT", 0, 10)
     overrideTabs.enabled:SetPoint("RIGHT", overrideTabs.disabled, "LEFT", -8, 0)
     panel.overrideTabs = overrideTabs
-    local function makeAutoToggle()
-    local toggle = CreateFrame("CheckButton", nil, panel)
-    toggle:SetSize(56, 22)
-    toggle:SetFrameLevel(panel:GetFrameLevel() + 10)
-    local function capsule(layer, height, centerWidth, r, g, b)
-        local parts = {}
-        local center = toggle:CreateTexture(nil, layer)
-        center:SetSize(centerWidth, height)
-        center:SetPoint("CENTER")
-        center:SetColorTexture(r, g, b, 1)
-        parts[#parts + 1] = center
-        for _, x in ipairs({ -centerWidth / 2, centerWidth / 2 }) do
-            local cap = RoundTexture(toggle, layer, height)
-            cap:SetPoint("CENTER", toggle, "CENTER", x, 0)
-            cap:SetColorTexture(r, g, b, 1)
-            parts[#parts + 1] = cap
-        end
-        return parts
-    end
-    capsule("BORDER", 22, 34, .04, .04, .04)
-    toggle.fill = capsule("ARTWORK", 20, 34, .55, .055, .035)
-    toggle.thumbBorder = RoundTexture(toggle, "OVERLAY", 20)
-    toggle.thumbBorder:SetColorTexture(.08, .08, .08, 1)
-    toggle.thumb = RoundTexture(toggle, "OVERLAY", 18)
-    toggle.thumb:SetColorTexture(.96, .94, .87, 1)
-    toggle.stateLabel = toggle:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    toggle.stateLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 9, "OUTLINE")
-    toggle.stateLabel:SetTextColor(1, .88, .4)
-    return toggle
-    end
-    autoToggle = makeAutoToggle()
+    autoToggle = self:CreateSwitch(panel)
     autoToggle:SetPoint("LEFT", overrideHeading, "RIGHT", 12, 0)
     autoToggle:SetScript("OnClick", function(self)
         if InCombatLockdown() then
-            self:SetChecked(Trink.db.enabled)
-            PaintAutoSwitch(autoToggle, Trink.db.enabled)
+            self:SetState(Trink.db.enabled)
             return
         end
         SlashCmdList.TRINK(self:GetChecked() and "on" or "off")

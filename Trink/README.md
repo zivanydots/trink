@@ -1,4 +1,4 @@
-# Trink v0.2.52
+# Trink v0.2.53
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -28,7 +28,7 @@ New rows use **Auto**. Trink keeps a matching trinket in its current slot when p
 
 For a single swap, Auto prefers to replace a passive trinket so your on-use trinket stays ready. This works with defaults and with two equally eligible Auto rules. For example, when you run in a forest, **Hyjal Postal Clasp** replaces **Cleansed Vilebranch Icon** and **Golden Banana** stays equipped. The Icon returns when you stop.
 
-If both trinkets have a Use ability or neither does, the usual priority and slot order apply. Two new Auto trinkets fill Slot 1 then Slot 2. Use **Slot** to pin a rule to Slot 1 or 2. Existing pins are preserved. Two pinned rows for the same condition are balanced across the slots.
+If both trinkets have a Use ability or neither does, a single Auto swap replaces **Slot 2** and keeps **Slot 1** equipped. Two new Auto trinkets fill Slot 1 then Slot 2. Use **Slot** to pin a rule to Slot 1 or 2. Existing pins are preserved. Two pinned rows for the same condition are balanced across the slots.
 
 Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point in the list; a gold outline marks the default slot under the cursor.
 
@@ -42,7 +42,7 @@ Use the **Enabled** and **Disabled** tabs under **Auto-equip rules** to manage t
 
 On the **Enabled** tab and in the default slots, trinkets you aren't carrying appear dimmed. Trink skips them until you equip them or return them to your bags. You can still disable their rules. When a preferred item is unavailable, its carried backup appears at full brightness.
 
-A small gold **TR** badge with a soft dark edge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet, including defaults, disabled rows, backups and favourites. The bank updates as you change pages, deposit items or retrieve them. When a mount-speed trinket is configured or equipped, boots with Mithril Spurs and gloves with the Riding Skill enchant receive the same badge. Trink checks the actual enchant: an unenhanced copy of those boots or gloves remains unmarked. The badge updates as items move or Trink settings change and does not block normal item clicks. **Show TR badges in bags, bank and equipment** in the Button Bar settings is on by default and can hide every badge. The badge is a reminder. It cannot prevent selling or disenchanting an item.
+A small gold **TR** badge with a soft dark edge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet, including defaults, disabled rows, backups and favourites. The bank updates as you change pages, deposit items or retrieve them. When a mount-speed trinket is configured or equipped, boots with Mithril Spurs and gloves with the Riding Skill enchant receive the same badge. Trink checks the actual enchant: an unenhanced copy of those boots or gloves remains unmarked. The badge updates as items move or Trink settings change and does not block normal item clicks. Clear **Show TR item badges** under **Button Bar → General** to hide all badges. The badge is a reminder. It cannot prevent selling or disenchanting an item.
 
 Inside a battleground with at least one matching, enabled Battleground selection, Trink treats those battleground rows as the active loadout for both slots. A slot without an available battleground trinket uses its default or displaced trinket, or keeps its current item if neither is set. Mounting, swimming and biome changes cannot replace this loadout. A manual trinket change stays paused until you leave that battleground. Battlegrounds without an exact rule continue to use the usual conditions.
 
@@ -58,11 +58,17 @@ Use the bottom-right grip to resize the Trink window. The new default and minimu
 
 The separate Trink bar shows the two trinkets currently equipped in slots 1 and 2. Click an icon to use that slot's trinket, or assign **Use Trink slot 1** and **Use Trink slot 2** in WoW's **Key Bindings → Trink** category or Trink's button settings. The first assigned key appears at the top right of its icon. Each icon shows its own cooldown, including during combat. Hovering an icon opens Trink's concise item tooltip without WoW's equipped-item comparison. When a mount-speed trinket is equipped, the tooltip shows a breakdown of base movement speed, mount and active riding bonuses, other effects, and the full-speed total. The on-button percentage reads the client's current movement speed four times a second. Both mount and Movement trinkets display the measured percentage. Walking shows its measured lower speed. Large changes count up or down over 0.4 seconds. After stopping, 0% remains for five seconds, fades, and reappears on movement. Trink hides speed on flight paths, in vehicles and during unusually fast transport. Inside the Deeprun Tram, mount bonuses stay hidden. Movement trinkets can show your speed on foot. The equipped item pictures update outside combat; the buttons remain usable and visible when the settings window hides for combat. A temporary hover preview draws above the actual icons without changing the button action. The bar works without Buff Rag.
 
-The cog opens a compact Buff Rag-style settings window with **Button Bar**, **Keybindings** and **Fishing** tabs. Arrange the icons horizontally, vertically, or as independent buttons. Use the size slider to set icons from 24 to 64 pixels. **Show Trink frame around icons** controls the shared backdrop; each icon keeps its own border. **Show speed % on mount and movement trinkets** is on by default and can hide those percentages without removing the tooltip breakdown. In Separate mode each icon has its own position. Outside combat, hold **Ctrl** and drag a trinket icon to move the grouped bar or that individual icon in Separate mode. Choose **Shift**, **Ctrl**, or **Alt** as the drag modifier in Button Bar settings. The narrow space above an icon also remains draggable. Layout changes preview immediately; key choices are staged. **Save** keeps both, while **Cancel** or closing the window discards the unsaved changes. Trink also has a page in **Options → AddOns → Trink**, with a Keybindings subpage and an **Open Options** button.
+The cog opens **Trink Settings**. The window adjusts its height to the selected tab. **Save** keeps your changes. **Cancel** or closing the window discards pending changes. The minimap shortcut updates immediately.
+
+**Button Bar** previews layout and icon size changes as you make them. Choose Horizontal, Vertical or Separate and set the icon size from 24 to 64 pixels. Under **Bar frame**, click either picture to preview your equipped icons with or without the shared frame and Trink title. Separate icons keep their individual borders and remember your frame preference for grouped layouts.
+
+To show or hide the speed percentage for one trinket, click its **Equip when** text and toggle **Show movement speed**. This works independently for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick and The Desert Rose. Your choice follows the item between slots and the mount tooltip still shows the full breakdown. Click **Done**, then **Save** in the main window.
+
+Outside combat, hold **Ctrl** and drag an icon to move the bar. In Separate mode each icon moves independently. Choose **Ctrl**, **Shift** or **Alt** under **Drag modifier**. The narrow space above each icon is also draggable.
 
 The gold **TR** minimap icon matches Buff Rag's monogram style. Left-click it to open Trink's main options, middle-click to hide the minimap icon, or right-click to turn conditional trinket swapping off. The **Show minimap icon** checkbox in Trink's Button Bar settings can restore an icon hidden by middle-click.
 
-On the Button Bar page, the **Layout** dropdown sits beside the icon-size slider. Speed, minimap, badge, and chat-report checkboxes appear below the drag modifier. Settings specific to a rule appear under **Equip when** in that trinket's rule editor.
+**Keybindings** shows the trinket currently equipped in each slot. Click its key or **Unbound**, then press a key combination. Press **Esc** to cancel or click **X** to clear that slot’s bindings. If another action uses the key, press it again to confirm reassignment. Click **Save** to apply the change. Bindings stay with the slot when Trink swaps trinkets.
 
 Changes made in the window take effect while you edit. Click **Save** at the bottom right to keep them; the button is disabled when there is nothing new to save. Closing with unsaved changes offers Save, Don't save, or Cancel. Closing without saving discards rule, default, and Auto changes while keeping the window's size and position. The window hides when combat starts and reopens afterward with your unsaved changes intact.
 
@@ -153,9 +159,9 @@ Some bleeds have no dispel type. Trink looks for explicit bleeding text in the E
 
 Equipping a fishing pole adds a temporary button to the bar. Hover over it to see your pole and the weapons Trink plans to restore. Left-click to restore them out of combat. Right-click to choose weapons from your bags, then click **Equip**. Each menu entry shows its bag and slot number. You can hover over a choice to check its enchant.
 
-Under **Settings → Fishing**, use **Button position** to put the pole before Slot 1 or after Slot 2. A vertical bar places it above or below the trinkets. In any layout, hold your drag modifier (Ctrl by default) and drag the pole button to set a **Custom position** without moving the trinkets. Drags save immediately outside Settings. While Settings is open, **Save** keeps the new position and **Cancel** restores the previous one.
+The switch under **Settings → Fishing** controls the pole button and alerts. Use **Button position** to put the pole before Slot 1 or after Slot 2. A vertical bar places it above or below the trinkets. In any layout, hold your drag modifier (Ctrl by default) and drag the pole button to set a **Custom position** without moving the trinkets. Drags save immediately outside Settings. While Settings is open, **Save** keeps the new position and **Cancel** restores the previous one.
 
-**Restore last equipped weapons** remembers the last pair worn by this character, including a shield or held item. You can switch poles or log out while fishing without losing the pair. Only **Restore specified weapons** shows the two slots. Drag your preferred items into them and click **Save**. Right-click a slot to clear it. A two-handed weapon uses both hands.
+**Last equipped weapons** remembers the last pair worn by this character, including a shield or held item. You can switch poles or log out while fishing without losing the pair. Choose **Specified weapons** to reveal both weapon slots. Drag your preferred items into them and click **Save**. Right-click a slot to clear it. A two-handed weapon uses both hands.
 
 Trink checks both hands before starting a restore. If an item is missing or several copies match, use the right-click menu to choose explicitly. If combat or looting interrupts a change between hands, check the off-hand slot and equip the remaining item manually. Trink never removes the pole on its own.
 
@@ -163,7 +169,7 @@ The red border pulses when you target an enemy. Entering combat with the pole eq
 
 ## Chat and commands
 
-Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Show equipment swap updates in chat** in Button Bar settings to hide these reports.
+Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Report swaps in chat** under **Button Bar → General** to hide these reports.
 
 - `/trink`: open or close the list, asking about unsaved changes when closing.
 - `/trink status` or `/trink where`: print the detected zone, subzone, instance, biome matches, target type and trinket state.
