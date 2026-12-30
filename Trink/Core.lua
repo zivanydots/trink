@@ -124,7 +124,7 @@ local function OnTaxi()
 end
 
 function Trink:PlayerUnavailable(weaponPlan)
-    if self.looting or (self.weaponPending and self.weaponPending ~= weaponPlan) then return true end
+    if self.worldExitAt or self.looting or (self.weaponPending and self.weaponPending ~= weaponPlan) then return true end
     -- The default loot frame can still be visible when LOOT_CLOSED fires.
     if LootFrame and LootFrame:IsShown() then
         self.waitingForLootFrame = true
@@ -824,6 +824,28 @@ function Trink:MoveRule(from, to)
     return true
 end
 
+-- Record only pairs the player actually reversed. A temporary rule can hide
+-- one of the two until the player stops moving or clears a target.
+function Trink:TrackPriorityChanges(previous)
+    local rank, changes = {}, {}
+    for index, entry in ipairs(previous) do rank[entry.id] = index end
+    local items = self.db.items
+    for index, first in ipairs(items) do
+        if first.enabled and first.slotMode == "auto" and rank[first.id] then
+            local waiting = self.priorityChanges and self.priorityChanges[first.id]
+            for nextIndex = index + 1, #items do
+                local second = items[nextIndex]
+                if second.enabled and second.slotMode == "auto" and rank[second.id]
+                    and (rank[first.id] > rank[second.id] or (waiting and waiting[second.id])) then
+                    changes[first.id] = changes[first.id] or {}
+                    changes[first.id][second.id] = true
+                end
+            end
+        end
+    end
+    self.priorityChanges = next(changes) and changes or nil
+end
+
 function Trink:SetDefault(slot, id)
     if InCombatLockdown() then return false, "Edit defaults outside combat." end
     if slot ~= 13 and slot ~= 14 then return false, "Choose trinket slot 1 or 2." end
@@ -1048,9 +1070,35 @@ local function MatchingPriority(entry, environment, instance, instanceID)
     return priority
 end
 
+local function HasManualSlot(db)
+    return (db.suspend and next(db.suspend)) or (db.onUseSlots and next(db.onUseSlots))
+end
+
+local function PreferSecondSlot(self, first, second)
+    local db = self.db
+    if HasManualSlot(db) then return false end
+    if not self:HasUseEffect(first) or self:HasUseEffect(second) ~= false then return false end
+    -- An outgoing rule may already be returning Slot 1 to a different item.
+    local restore = db.defaults[13] or (db.managed[13] and db.baseline[13])
+    return not restore or restore == first or not self:ItemAvailable(restore)
+end
+
+-- A new higher-priority rule can leave just one place for two matching Auto
+-- rules. After the swap, the incoming trinket occupies the passive item's slot.
+local function EquippedUseToKeep(self, incoming, lower, first, second)
+    if not first or not second or HasManualSlot(self.db) then return end
+    local other
+    if first == lower or first == incoming then other = second
+    elseif second == lower or second == incoming then other = first end
+    if not other or other == incoming or other == lower then return end
+    if self:HasUseEffect(other) and self:HasUseEffect(lower) == false then return other end
+end
+
 function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
     local plan, selected, selectedIDs, fixedSlots = {}, {}, {}, {}
     local cleanses = {}
+    local first, second = Equipped(13), Equipped(14)
+    local firstPriority, tied, keepID
 
     -- Rank by condition specificity, then by the visible row order. A missing
     -- row or another copy of an already selected item cannot consume a slot.
@@ -1069,13 +1117,38 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
                 and self:ItemAvailable(entry.id)
                 and (entry.environment ~= "cleanse" or environment.cleanse == true
                     or self:SelectCleanse(entry.id, cleanses)) then
+                -- Look no further than the next eligible row in this same
+                -- priority pass. A backup in the bags never gets promoted.
+                if keepID then
+                    if not fixed and entry.id == keepID then selected[2] = entry end
+                    break
+                end
                 selected[#selected + 1] = entry
+                if #selected == 1 then firstPriority = pass else tied = pass == firstPriority end
                 selectedIDs[entry.id] = true
                 if fixed then fixedSlots[wanted] = true end
-                if #selected == 2 then break end
+                if #selected == 2 then
+                    if not tied and not next(fixedSlots) then
+                        keepID = EquippedUseToKeep(self, selected[1].id, entry.id, first, second)
+                    end
+                    if not keepID then break end
+                end
             end
         end
         if #selected == 2 then break end
+    end
+
+    -- An explicit reorder takes precedence over Auto's usual slot retention
+    -- only when row order actually breaks the tie between these two winners.
+    if tied and self.priorityChanges and not next(fixedSlots) then
+        local a, b = selected[1].id, selected[2].id
+        local changes = self.priorityChanges[a]
+        if changes and changes[b] and not HasManualSlot(self.db)
+            and not (second and self.EXCLUSIVE_PARTNER[a] == second)
+            and not (first and self.EXCLUSIVE_PARTNER[b] == first) then
+            plan[13], plan[14] = selected[1], selected[2]
+            return plan
+        end
     end
 
     -- Pinned rows claim their slots. Auto rows stay in their current slot
@@ -1084,7 +1157,6 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
         if entry.slotMode ~= "auto" then plan[entry.slot] = entry end
     end
     -- A temporary pick should not push its displaced Auto rule into the other slot.
-    local first, second = Equipped(13), Equipped(14)
     if not allowed and self.db.onUseSlots and next(self.db.onUseSlots) then
         local a, b = self:OnUsePick(13), self:OnUsePick(14)
         if a then first = a.previous end
@@ -1102,6 +1174,11 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
                 remaining[#remaining + 1] = entry
             end
         end
+    end
+    -- With no other matching rule, choose between the two default slots.
+    if #selected == 1 and #remaining == 1 and PreferSecondSlot(self, first, second) then
+        plan[14] = remaining[1]
+        return plan
     end
     for _, entry in ipairs(remaining) do
         for _, slot in ipairs(SLOTS) do
@@ -1248,7 +1325,7 @@ function Trink:Schedule(delay)
     end)
 end
 
-function Trink:VerifySwap()
+function Trink:VerifySwap(equipmentEvent)
     local pending = self.pending
     if not pending then return end
     self.pending = nil
@@ -1305,6 +1382,13 @@ function Trink:VerifySwap()
         return
     end
     if Equipped(pending.slot) == pending.item then
+        local timing = self.movementTiming
+        if pending.rule == "movement" and timing and timing.id == pending.item then
+            timing.confirmed = GetTime()
+        end
+        if pending.movement and not equipmentEvent and self.RefreshEquippedBar then
+            self:RefreshEquippedBar()
+        end
         if pending.pick then self:ConfirmOnUse(pending) end
         if pending.rule then
             if not self.db.managed[pending.slot] then self.db.baseline[pending.slot] = pending.base end
@@ -1341,7 +1425,24 @@ function Trink:VerifySwap()
     end
 end
 
+local function ConfirmMovementSwap()
+    if Trink.pending and Trink.pending.movement and Trink:PendingSwapComplete() then
+        Trink:VerifySwap()
+    end
+end
+
 local function VerifySwapLater(pending)
+    if not pending or Trink.pending ~= pending then return end
+    -- The inventory can show the new item before PLAYER_EQUIPMENT_CHANGED.
+    -- Check only the requested slot, only until confirmation or timeout.
+    if pending.movement then
+        local function check()
+            if Trink.pending ~= pending then return end
+            ConfirmMovementSwap()
+            if Trink.pending == pending then C_Timer.After(.1, check) end
+        end
+        C_Timer.After(.05, check)
+    end
     C_Timer.After(.8, function()
         if Trink.pending == pending then Trink:VerifySwap() end
     end)
@@ -1424,9 +1525,12 @@ function Trink:TryEquip(slot, itemID, rule, pick)
         self:Schedule(1)
         return
     end
-    self.pending = { slot = slot, item = itemID, rule = rule, base = Equipped(slot), pick = pick }
+    local pending = { slot = slot, item = itemID, rule = rule, base = Equipped(slot), pick = pick }
+    pending.movement = not pick and (rule == "movement" or self.MOVEMENT_TRINKETS[pending.base] ~= nil)
+    self.pending = pending
+    if rule == "movement" then self:RecordMovementRequest(itemID, slot) end
     C_Item.EquipItemByName(itemID, slot)
-    VerifySwapLater(self.pending)
+    VerifySwapLater(pending)
     return true
 end
 
@@ -1488,6 +1592,15 @@ function Trink:Evaluate()
     end
 
     local rules, pauseGear = EquipmentRules(self, environment, instance, instanceID, battlegroundProfile, blocked)
+    if self.priorityChanges and rules[13] and rules[14]
+        and rules[13].id == Equipped(13) and rules[14].id == Equipped(14) then
+        local changes = self.priorityChanges[rules[13].id]
+        if changes then
+            changes[rules[14].id] = nil
+            if not next(changes) then self.priorityChanges[rules[13].id] = nil end
+            if not next(self.priorityChanges) then self.priorityChanges = nil end
+        end
+    end
     if self.movementState then self.movementState.pauseGear = pauseGear end
     local desired = {}
     for _, slot in ipairs(SLOTS) do
@@ -1555,12 +1668,17 @@ function Trink:Evaluate()
 end
 
 function Trink:Status()
-    local env, _, zone, subzone, instance, instanceID = self:ReadEnvironment()
-    local kind, related, creatureID = self:TargetInfo()
+    local env, key, zone, subzone, instance, instanceID = self:ReadEnvironment()
+    local kind, related, creatureID, reason = self:TargetInfo()
     if kind then
-        local detail = kind == "humanoid" and related and (" (" .. self.TARGET_LABELS[related] .. ")") or ""
+        local detail = ""
+        if kind == "humanoid" then
+            detail = related and (" (" .. self.TARGET_LABELS[related] .. ")") or " (no Murloc or Troll match)"
+        end
         local npc = creatureID and (" (NPC " .. creatureID .. ")") or ""
         Print("Target: " .. self.TARGET_LABELS[kind] .. detail .. npc .. ".")
+    else
+        Print("Target: " .. (reason or "none") .. ".")
     end
     local matches = {}
     for _, biome in ipairs(self.BIOMES) do
@@ -1577,9 +1695,12 @@ function Trink:Status()
         "; auto " .. (self.db.enabled and "on" or "off") .. ".")
     if OnTaxi() then Print("Automatic swaps paused until the flight path ends.") end
     for _, slot in ipairs(SLOTS) do
+        local note = ""
+        if self:OnUsePick(slot) then note = " (equipped until used)"
+        elseif self.db.suspend[slot] == key then note = " (paused after manual change)" end
         Print("Slot " .. (slot - 12) .. ": " .. tostring(Equipped(slot) or "empty") ..
             "; default " .. tostring(self.db.defaults[slot] or "unset") ..
-            "; managed " .. tostring(self.db.managed[slot] or "no") .. ".")
+            "; managed " .. tostring(self.db.managed[slot] or "no") .. note .. ".")
     end
 end
 
@@ -1591,6 +1712,18 @@ SlashCmdList.TRINK = function(input)
         Trink:TogglePanel()
     elseif command == "status" or command == "where" then
         Trink:Status()
+    elseif command == "timing" then
+        local timing = Trink.movementTiming
+        if not timing then
+            Print("No Movement swap requested since login or reload.")
+            return
+        end
+        local function elapsed(at)
+            return at and string.format("%.2fs", at - timing.start) or "not seen"
+        end
+        Print(ItemName(timing.id) .. " (Slot " .. (timing.slot - 12) .. ") from movement start: timer "
+            .. elapsed(timing.timer) .. ", requested " .. elapsed(timing.requested)
+            .. ", confirmed " .. elapsed(timing.confirmed) .. ", icon " .. elapsed(timing.icon) .. ".")
     elseif command == "on" or command == "off" then
         Trink.db.enabled = command == "on"
         if command == "on" then
@@ -1611,7 +1744,7 @@ SlashCmdList.TRINK = function(input)
             Print("Left current trinkets in place; auto paused here until the environment changes.")
         end
     else
-        Print("Commands: /trink (list), /trink status, /trink on, /trink off, /trink forget")
+        Print("Commands: /trink (list), /trink status, /trink timing, /trink on, /trink off, /trink forget")
     end
 end
 
@@ -1684,10 +1817,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
         TrinkDB.onUseSlots = type(TrinkDB.onUseSlots) == "table" and TrinkDB.onUseSlots or {}
         TrinkDB.favourites = type(TrinkDB.favourites) == "table" and TrinkDB.favourites or {}
         Trink.db = TrinkDB
+        Trink.priorityChanges = nil
         Trink.movementState = nil
         Trink:BalanceRuleSlots()
         frame:UnregisterEvent("ADDON_LOADED")
-        for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
+        for _, name in ipairs({ "PLAYER_LEAVING_WORLD", "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
             "PLAYER_UNGHOST", "ZONE_CHANGED",
             "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
             "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED",
@@ -1700,11 +1834,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if frame.RegisterUnitEvent then frame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
         else frame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") end
         C_Timer.NewTicker(.25, function()
+            if Trink.worldExitAt then return end
             local speed = Trink.movementState and Trink:PollMovement()
             if Trink.UpdateBarSpeed then Trink:UpdateBarSpeed(speed) end
         end)
         C_Timer.NewTicker(1, function()
-            if Trink.db and not InCombatLockdown() then
+            if Trink.db and not Trink.worldExitAt and not InCombatLockdown() then
                 if Trink.waitingForLootFrame and not (LootFrame and LootFrame:IsShown()) then
                     Trink.waitingForLootFrame = nil
                     Trink:Schedule(0)
@@ -1736,19 +1871,21 @@ frame:SetScript("OnEvent", function(_, event, ...)
             end
         end)
         Trink:Schedule(1)
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        Trink.worldExitAt = GetTime()
     elseif event == "PLAYER_ENTERING_WORLD" then
-        Trink.movementState = nil
+        Trink:ResumeMovement(...)
         Trink.looting, Trink.waitingForLootFrame = nil, nil
         Trink:Schedule(1)
     elseif event == "PLAYER_STARTED_MOVING" or event == "PLAYER_STOPPED_MOVING" then
-        Trink:PollMovement(event == "PLAYER_STOPPED_MOVING")
+        Trink:PollMovement(event == "PLAYER_STOPPED_MOVING", event == "PLAYER_STARTED_MOVING")
     elseif event == "PLAYER_TARGET_CHANGED" or event == "UNIT_FACTION" then
         local unit = ...
         if event == "PLAYER_TARGET_CHANGED" or unit == "target" or unit == "player" then
             if not InCombatLockdown() and Trink.lastTarget ~= Trink:ReadTarget() then
                 Trink:Evaluate()
             else
-                Trink:PollMovement(false, true)
+                Trink:PollMovement()
             end
         end
     elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
@@ -1798,7 +1935,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         local confirmed = false
         if not (issecretvalue and issecretvalue(slot)) and (slot == 13 or slot == 14)
             and Trink:PendingSwapComplete() then
-            Trink:VerifySwap()
+            Trink:VerifySwap(true)
             confirmed = true
         end
         if not confirmed and not Trink.pending and not InCombatLockdown()
@@ -1811,6 +1948,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if Trink.RefreshPanel then Trink:RefreshPanel() end
         Trink:Schedule()
     else
+        if event == "BAG_UPDATE_DELAYED" then ConfirmMovementSwap() end
         if event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED" then
             Trink:CheckBankTransfer()
         end

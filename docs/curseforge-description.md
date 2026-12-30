@@ -16,7 +16,8 @@
 - **Movement.** Trink equips Hyjal Postal Clasp while running or swimming and Nifty Stopwatch while running on land. Set each delay from 1 to 10 seconds under **Equip when**. Both default to 2 seconds. Trink swaps back after 1 second at rest or immediately when you target a living hostile or neutral unit.
 - **Cleanse.** Equip Luffa for bleeds anywhere, or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket.
 - **Target.** Select an enemy before combat to equip Cursed Murloc Eye for Murlocs, Lichbane for Undead or Chained Essence of Eranikus for Trolls. Choose **Target** and a creature type to set up other trinkets. You activate on-use effects yourself.
-- **Control priority.** Exact battleground selections come first, followed by matching targets and then places. Row order breaks ties. Drag rows or use the **Priority** arrows to reorder them. Choose **Auto**, Slot 1 or Slot 2. Dimmed trinkets are backups or unavailable.
+- **Control priority.** Exact battleground selections come first, followed by matching targets and then places. Drag rows or use the **Priority** arrows to break ties. Click **Save** to apply the new order. Dimmed trinkets are backups or unavailable.
+- **Choose a slot.** Pin a rule to Slot 1 or Slot 2, or choose **Auto**. When swapping one trinket, Auto prefers to replace a passive item so your on-use trinket stays ready.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
 - **Manage spare trinkets.** Drag a rule onto a default slot to move the previous default to **Disabled**. The **Location** column shows where each disabled trinket is.
 - **Free up bag space.** Opening your character bank deposits disabled trinkets from your bags by default. Clear **Auto-bank** and click **Save** for any you want to carry. Enable a banked trinket and save to pick it up on your next bank visit.
@@ -57,7 +58,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install Trink through CurseForge, or extract the [v0.2.51 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.51/Trink-0.2.51-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or extract the [v0.2.52 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.52/Trink-0.2.52-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into **Auto-equip rules**, configure their rules, and click **Save**.
 
@@ -69,12 +70,13 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 | --- | --- |
 | `/trink` | Open or close Trink's settings. |
 | `/trink status` or `/trink where` | Show location, biome, target type and trinket state. |
+| `/trink timing` | Check when the last Movement swap was requested, confirmed and shown on the bar. |
 | `/trink on` or `/trink off` | Turn conditional swaps on or off. |
 | `/trink forget` | Leave the current gear equipped and stop managing it until conditions change. |
 
 ## Compatibility
 
-Trink v0.2.51 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.52 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 See the [detailed addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) for matching, recovery, and settings.
 

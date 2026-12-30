@@ -30,7 +30,8 @@ function Trink:TravelSpeed()
         or Blocked(UnitInVehicle and UnitInVehicle("player")) then return end
     local current, run, _, swim = GetUnitSpeed("player")
     current, run, swim = Percent(current), Percent(run), Percent(swim)
-    if not current or not run or run == 0 or current > math.max(run, swim or 0) + 20 then return end
+    if not current or not run or run == 0 then return nil, nil, "unavailable" end
+    if current > math.max(run, swim or 0) + 20 then return end
     return current, run
 end
 
@@ -65,13 +66,39 @@ local function TargetBlocksTravel()
     return not Public(UnitIsDeadOrGhost("target"))
 end
 
-local function Activity(stopped)
+-- Pause earned time during a loading screen. A login or reload never resumes a run.
+function Trink:ResumeMovement(login, reload)
+    local left, state = self.worldExitAt, self.movementState
+    self.worldExitAt = nil
+    if login == true or reload == true or InCombatLockdown() then
+        self.movementState = nil
+        return
+    end
+    if not state then return end
+    local now = GetTime()
+    local elapsed = left and now - left or 0
+    if state.since then state.since = state.since + elapsed end
+    if state.runSince then state.runSince = state.runSince + elapsed end
+    if state.stop then state.stop = state.stop + elapsed end
+    state.resumeRunAt = state.running and now or nil
+end
+
+local function Activity(state, stopped)
     if InCombatLockdown() or Trink:IsFeigning() or Blocked(IsMounted and IsMounted())
         or Blocked(UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then return end
-    local current = Trink:TravelSpeed()
+    local current, run, reason = Trink:TravelSpeed()
+    if stopped then state.resumeRunAt = nil end
+    if state.resumeRunAt and reason == "unavailable" then return "stopped" end
     if not current then return end
-    if stopped or current == 0 or (IsPlayerMoving and Public(IsPlayerMoving()) ~= true) then
-        return "stopped", current
+    if stopped or current == 0 then return "stopped", current end
+    if IsPlayerMoving then
+        local moving = Public(IsPlayerMoving())
+        -- A held key can leave the movement flag false after zoning. Only
+        -- continue a previously confirmed run at normal ground speed.
+        if moving then state.resumeRunAt = nil
+        elseif not (moving == false and state.resumeRunAt and current >= run) then
+            return "stopped", current
+        end
     end
     if Public(IsSwimming and IsSwimming("player")) or Public(IsSubmerged and IsSubmerged("player")) then
         return "swim", current
@@ -81,13 +108,35 @@ local function Activity(stopped)
     return nil, current
 end
 
--- No bag searches or equipment work on the speed ticker. Only a change in
--- which rules qualify needs the regular equipment planner.
-function Trink:SampleMovement(stopped)
+-- Wake once at the next threshold instead of rounding up to a speed tick.
+-- A stop, restart or settings change invalidates the old callback.
+local function CheckAt(state, due, now)
+    if state.due == due then return end
+    state.due = due
+    if not due then return end
+    C_Timer.After(due - now, function()
+        if Trink.movementState ~= state then return end
+        -- A simultaneous environment read can notice the transition first.
+        if state.due == due then state.due = nil
+        elseif not state.changed then return end
+        Trink:PollMovement()
+    end)
+end
+
+function Trink:SampleMovement(stopped, started)
     local state = self.movementState
-    if not state then return end
+    if not state or self.worldExitAt then return end
     local activity, speed
-    if state.claspDelay or state.watchDelay then activity, speed = Activity(stopped) end
+    if state.claspDelay or state.watchDelay then activity, speed = Activity(state, stopped) end
+    -- Keep track of physical motion even while an enemy pauses the rule.
+    local now = GetTime()
+    state.running = activity == "run"
+    if state.resumeRunAt then
+        if state.running then state.resumeRunAt = now
+        elseif activity ~= "stopped" or now - state.resumeRunAt >= STOP_GRACE then
+            state.resumeRunAt = nil
+        end
+    end
     -- A selected unit can die or revive without a target-change event.
     -- Treat a living non-friend as a hard stop, even during the stop grace.
     state.targetBlocked = not InCombatLockdown() and TargetBlocksTravel()
@@ -96,26 +145,52 @@ function Trink:SampleMovement(stopped)
     end
     state.mountedBlocked = state.watchMounted and state.targetBlocked
     if state.targetBlocked then activity = nil end
-    local now = GetTime()
+    -- PLAYER_STARTED_MOVING can arrive one frame before the first nonzero
+    -- speed. Credit that event only if a run or swim is confirmed promptly.
+    if started then state.startedAt, state.motionEvent = now, now
+    elseif stopped then state.motionEvent = nil end
+    if stopped or not activity or (state.startedAt and now - state.startedAt > .5) then
+        state.startedAt = nil
+    end
     local active = state.active
+    -- One speed sample can read zero during a continuous run. Wait for the
+    -- next sample before throwing away progress, but never equip on a zero.
+    if activity == "stopped" and not stopped and not active[CLASP] and not active[WATCH]
+        and (state.since or state.runSince) then
+        state.gapAt = state.gapAt or now
+        if now - state.gapAt < .35 then return speed end
+    end
+    if state.gapAt then
+        if started or now - state.gapAt >= .35 then state.since, state.runSince = nil, nil end
+        state.gapAt = nil
+    end
     local clasp, watch = false, false
+    local due
     if activity == "run" or activity == "swim" then
         if state.stop and now - state.stop >= STOP_GRACE then
             state.since, state.runSince = nil, nil
         end
         state.stop = nil
-        state.since = state.claspDelay and (state.since or now) or nil
-        state.runSince = state.watchDelay and activity == "run" and (state.runSince or now) or nil
-        clasp = state.since ~= nil and now - state.since >= state.claspDelay
-        watch = state.runSince ~= nil and now - state.runSince >= state.watchDelay and StopwatchReady(now)
+        local start = state.startedAt or now
+        state.startedAt = nil
+        state.since = state.claspDelay and (state.since or start) or nil
+        state.runSince = state.watchDelay and activity == "run" and (state.runSince or start) or nil
+        local claspAt = state.since and state.since + state.claspDelay
+        local watchAt = state.runSince and state.runSince + state.watchDelay
+        clasp = claspAt ~= nil and now >= claspAt
+        watch = watchAt ~= nil and now >= watchAt and StopwatchReady(now)
+        if claspAt and now < claspAt then due = claspAt end
+        if watchAt and now < watchAt and (not due or watchAt < due) then due = watchAt end
     elseif activity == "stopped" and (active[CLASP] or active[WATCH]) then
         state.stop = state.stop or now
-        if now - state.stop < STOP_GRACE then
+        if now < state.stop + STOP_GRACE then
             if not active[CLASP] then state.since = nil end
             if not active[WATCH] then state.runSince = nil end
+            CheckAt(state, state.stop + STOP_GRACE, now)
             return speed
         end
     end
+    CheckAt(state, due, now)
     if not activity or activity == "stopped" then
         state.stop, state.since, state.runSince = nil, nil, nil
     end
@@ -124,6 +199,17 @@ function Trink:SampleMovement(stopped)
         state.changed = true
     end
     return speed
+end
+
+-- Retain one sample for /trink timing, never in saved variables.
+function Trink:RecordMovementRequest(id, slot)
+    local state = self.movementState
+    local timer = state and (id == CLASP and state.since or state.runSince)
+    if not timer then return end
+    self.movementTiming = {
+        id = id, slot = slot, start = math.min(state.motionEvent or timer, timer),
+        timer = timer, requested = GetTime(),
+    }
 end
 
 function Trink:ReadMovement(mounted)
@@ -149,15 +235,15 @@ function Trink:ReadMovement(mounted)
     return moving and state.active or nil, state.mountedBlocked
 end
 
-function Trink:PollMovement(stopped, targetChanged)
+function Trink:PollMovement(stopped, started)
+    if self.worldExitAt or InCombatLockdown() then return end
+    if started and not self.movementState then self:ReadMovement() end
     if not self.movementState then return end
-    local speed = self:SampleMovement(stopped)
+    local speed = self:SampleMovement(stopped, started)
     if self.movementState.changed then
         self.movementState.changed = nil
-        -- A pull may follow the target change before the next timer fires.
-        if targetChanged and (self.movementState.targetBlocked or self.movementState.watchMounted) then
-            self:Evaluate()
-        else self:Schedule(0) end
+        -- A slower queued equipment check must not delay this transition.
+        self:Evaluate()
     end
     return speed
 end

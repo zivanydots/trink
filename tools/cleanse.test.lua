@@ -40,6 +40,112 @@ local function update(kind, seconds)
     event("UNIT_AURA", "player")
 end
 
+-- A single Auto swap should avoid putting an on-use default on equip cooldown.
+do
+    local oldSpell, oldTooltip = C_Item.GetItemSpell, C_TooltipInfo.GetItemByID
+    local useA, useB, passiveA, passiveB, tooltipOnly = 7101, 7102, 7103, 7104, 7105
+    C_Item.GetItemSpell = function(id)
+        if id == LUFFA then return "Cleanse", 8000 end
+        if id == useA then return "Use A", 8001 end
+        if id == useB then return "Use B" end
+    end
+    C_TooltipInfo.GetItemByID = function(id)
+        return { lines = { { leftText = "Item " .. id },
+            { leftText = id == tooltipOnly and "Use: Heal." or "Equip: More stamina." } } }
+    end
+    local function single(first, second, slot, pin)
+        local rule = setup()
+        rule.slotMode, rule.slot = pin and "fixed" or "auto", pin or 13
+        inventory[13], inventory[14] = first, second
+        Trink.db.defaults = { [13] = first, [14] = second }
+        local preview = Trink:PreviewRulePair(rule)
+        check(preview[slot], rule, "Luffa preview with " .. first .. "/" .. second)
+        update("Bleed", 90)
+        check(inventory[slot], LUFFA, "Luffa slot with " .. first .. "/" .. second)
+        local other = 27 - slot
+        check(inventory[other], Trink.db.defaults[other], "keep the other trinket equipped")
+        check(Trink:CurrentRulePlan()[slot], rule, "keep the slot once equipped")
+        update(nil)
+        check(inventory[13], first, "restore first default")
+        check(inventory[14], second, "restore second default")
+    end
+    single(useA, passiveB, 14)
+    single(passiveA, useB, 13)
+    single(useA, useB, 13)
+    single(passiveA, passiveB, 13)
+    single(tooltipOnly, passiveB, 14)
+    single(useA, passiveB, 13, 13)
+
+    -- The two worn items can be matching rules themselves, in either slot.
+    -- Luffa has a Use too, so compare the original pair on later evaluations.
+    local function conditional(first, second, swapSlot, pin)
+        local incoming = setup()
+        incoming.slotMode = pin and "fixed" or "auto"
+        Trink.db.items = { row(first, "forest"), row(second, "forest"), incoming }
+        inventory[13], inventory[14] = first, second
+        update("Bleed", 90)
+        check(inventory[swapSlot], LUFFA, "Cleanse replaces the correct conditional item")
+        local other = 27 - swapSlot
+        check(inventory[other], other == 13 and first or second, "retain the other conditional item")
+        check(Trink:CurrentRulePlan()[swapSlot], incoming, "Cleanse slot stays stable")
+        update(nil)
+        check(inventory[13], first, "restore the original first conditional item")
+        check(inventory[14], second, "restore the original second conditional item")
+    end
+    conditional(passiveA, useB, 13)
+    conditional(useA, passiveB, 14)
+    conditional(useA, useB, 14)
+    conditional(passiveA, passiveB, 14)
+    conditional(passiveA, useB, 14, true)
+
+    local rule = setup()
+    rule.slotMode = "auto"
+    inventory[13], inventory[14] = useA, passiveB
+    local env = { cleanse = true }
+    local function plan() return Trink:PlanRules(env, "", nil, false) end
+    Trink.db.suspend[13] = "manual"
+    check(plan()[14], nil, "do not move a paused Auto rule to the other slot")
+    Trink.db.suspend[13] = nil
+    Trink.db.onUseSlots = { [13] = { id = useA, previous = useB } }
+    check(plan()[14], nil, "a temporary pick cannot push a rule into the other slot")
+    Trink.db.onUseSlots = {}
+    Trink.db.defaults[13], bag[2] = passiveA, passiveA
+    check(plan()[13], rule, "replace an outgoing override if the default would remove it anyway")
+    Trink.db.defaults[13] = useA
+    Trink.db.items[2] = row(passiveA, "forest")
+    env.forest = true
+    check(plan()[13], rule, "two incoming Auto rules retain priority order")
+    inventory[13], inventory[14], bag[2] = passiveA, useB, nil
+    Trink.db.items[3] = row(useB, "forest")
+    check(plan()[13], rule, "prefer a passive rule")
+    Trink.db.items[3].enabled = false
+    check(plan()[14], rule, "a disabled Use rule cannot stay eligible")
+    Trink.db.items[3] = row(useB, "desert")
+    check(plan()[14], rule, "a nonmatching Use rule cannot stay eligible")
+    Trink.db.items[3], Trink.db.items[4], bag[2] = row(passiveB, "forest"), row(useB, "forest"), passiveB
+    check(plan()[14], rule, "a third backup cannot skip over two eligible rows")
+    Trink.db.items[3], Trink.db.items[4], bag[2] = nil, nil, nil
+    inventory[13] = useA
+    Trink.db.items[2] = nil
+    inventory[14] = 7106
+    local tooltip, reads = C_TooltipInfo.GetItemByID, 0
+    C_TooltipInfo.GetItemByID = function(id)
+        reads = reads + 1
+        if reads == 1 then return nil end
+        if reads == 2 then return { lines = { { leftText = "Item" }, { leftText = "secret" } } } end
+        return tooltip(id)
+    end
+    check(plan()[13], rule, "unknown item data keeps ordinary order")
+    check(plan()[13], rule, "hidden item data is not evidence of a passive effect")
+    check(plan()[14], rule, "retry uncached item data")
+    check(plan()[14], rule, "reuse a known passive result")
+    check(reads, 3, "no repeated tooltip scans for known trinkets")
+    C_TooltipInfo.GetItemByID = nil
+    inventory[14] = 7107
+    check(plan()[14], rule, "item spell API alone can identify a loaded passive trinket")
+    C_Item.GetItemSpell, C_TooltipInfo.GetItemByID = oldSpell, oldTooltip
+end
+
 setup()
 Trink.db.items = {}
 check(Trink:AddItem(LUFFA), true, "add Luffa")

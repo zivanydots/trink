@@ -115,16 +115,26 @@ local function HumanoidSpecies(id)
 end
 
 function Trink:TargetInfo()
-    if InCombatLockdown() or not UnitExists or not UnitCreatureType or not UnitCanAttack
-        or not UnitIsPlayer or not UnitIsDeadOrGhost then return end
+    if InCombatLockdown() then return nil, nil, nil, "swaps paused in combat" end
+    if not UnitExists or not UnitCreatureType or not UnitCanAttack
+        or not UnitIsPlayer or not UnitIsDeadOrGhost then return nil, nil, nil, "information unavailable" end
     local exists = UnitExists("target")
-    if Secret(exists) or not exists then return end
+    if Secret(exists) then return nil, nil, nil, "information restricted by WoW" end
+    if not exists then return end
     local player, dead = UnitIsPlayer("target"), UnitIsDeadOrGhost("target")
     local attackable = UnitCanAttack("player", "target")
-    if Secret(player) or Secret(dead) or Secret(attackable) or player or dead or not attackable then return end
+    if Secret(player) or Secret(dead) or Secret(attackable) then
+        return nil, nil, nil, "information restricted by WoW"
+    end
+    if player then return nil, nil, nil, "player" end
+    if dead then return nil, nil, nil, "dead" end
+    if not attackable then return nil, nil, nil, "cannot be attacked" end
     local name, id = UnitCreatureType("target")
-    if Secret(name) or Secret(id) then return end
-    local kind = typeKeys[id] or typeKeys[name]
+    local kind = not Secret(id) and typeKeys[id] or not Secret(name) and typeKeys[name]
+    if not kind then
+        if Secret(name) or Secret(id) then return nil, nil, nil, "creature type restricted by WoW" end
+        return nil, nil, nil, "no supported creature type"
+    end
     if kind == "humanoid" then
         local creatureID = CreatureID()
         return kind, HumanoidSpecies(creatureID), creatureID

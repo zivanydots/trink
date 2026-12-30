@@ -378,12 +378,12 @@ local function checkAction(row, expected)
         assert(expected == "Exclude" and red > green and red > blue and green < .6, "Exclude should be red")
     end
 end
-local function checkTabs(showBattleground)
-    assert(editor.tabs.battleground:IsShown() == showBattleground)
+local function checkTabs(showAll)
+    assert(editor.tabs.raid:IsShown() == showAll and editor.tabs.battleground:IsShown() == showAll)
     local right = 0
     for _, key in ipairs({ "zone", "dungeon", "raid", "battleground" }) do
         local tab = editor.tabs[key]
-        if key ~= "battleground" or showBattleground then
+        if key == "zone" or key == "dungeon" or showAll then
             assert(tab:IsShown() and tab.anchorX >= right and tab.anchorY == editor.tabs.zone.anchorY,
                 "unexpected tab position for " .. key)
             right = tab.anchorX + tab.width
@@ -583,25 +583,29 @@ assert(editor.extraPlace.text == "Uldaman")
 click(editor.extraPick)
 click(editor.extraPick)
 assert(editor.extraPlace.text == "Zul'Farrak")
-click(editor.tabs.raid)
-click(editor.extraPick)
-assert(editor.extraPlace.text == "Ruins of Ahn'Qiraj")
+assert(not editor.tabs.raid:IsEnabled() and #editor.placeOptions.raid == 0,
+    "no live Forever raid is a desert location")
 local oldZone, oldSubzone, oldInstance, oldType, oldID = zone, subzone, instanceName, instanceType, instanceID
 editor.extraNegative:SetChecked(true)
+zone, subzone, instanceName, instanceType, instanceID = "Onyxia's Lair", "", "Onyxia's Lair", "raid", 249
+click(editor.extraHere)
+assert(editor.extraCategoryValue == "dungeon" and editor.extraPlace.text == "Zul'Farrak"
+    and editor.extraNegative:GetChecked() and editor.feedback.text:find("desert area"),
+    "Here in a raid must retain the pending desert dungeon")
 zone, subzone, instanceName, instanceType, instanceID = "Warsong Gulch", "", "Warsong Gulch", "pvp", 489
 click(editor.extraHere)
-assert(editor.extraCategoryValue == "raid" and editor.extraPlace.text == "Ruins of Ahn'Qiraj"
+assert(editor.extraCategoryValue == "dungeon" and editor.extraPlace.text == "Zul'Farrak"
     and editor.extraNegative:GetChecked() and editor.feedback.text:find("desert area"),
     "Here must not switch to a hidden tab or overwrite a valid pending choice")
 zone, subzone, instanceName, instanceType, instanceID = "Elwynn Forest", "", "", "none", nil
 click(editor.extraHere)
-assert(editor.extraCategoryValue == "raid" and editor.feedback.text:find("desert area"))
+assert(editor.extraCategoryValue == "dungeon" and editor.feedback.text:find("desert area"))
 zone, subzone, instanceName, instanceType, instanceID = "Tanaris", "", "", "none", nil
 click(editor.extraHere)
 assert(editor.extraCategoryValue == "zone" and editor.tabs.zone.selected:IsShown()
     and editor.extraPlace.text == "Tanaris" and editor.extraNegative:GetChecked()
     and not editor.pendingInstanceID and #editor.configured == 1,
-    "Here switches from Raid to the current zone without adding a rule")
+    "Here switches from Dungeon to the current zone without adding a rule")
 zone, subzone, instanceName, instanceType, instanceID = oldZone, oldSubzone, oldInstance, oldType, oldID
 click(editor.tabs.zone)
 editor.extraPlace:SetText("Elw")
@@ -694,6 +698,7 @@ load({ luffaCleanseMigrated = true, items = {
     { id = 19812, environment = "places", extraPlaces = { { category = "raid", name = "Naxxramas" } } },
     { id = 274648, environment = "desert", mountedOnly = true,
         extraPlaces = { { category = "zone", name = "Elwynn Forest" } } },
+    { id = 7080, environment = "instance", instanceName = "Naxxramas" },
 } })
 open()
 click(panel.rows[1].rule)
@@ -706,6 +711,19 @@ assert(editor.extraHeading.text == "Use in")
 checkAction(editor.placeRows[1], "Equip")
 assert(editor.kind.text == "Specific places" and editor.placeRows[1].place.text == "Naxxramas"
     and editor.placeRows[1].remove:IsShown() and not Trink:OptionsDirty())
+click(editor.tabs.raid)
+editor.extraPlace:SetText("Hyj")
+editor.extraPlace.scripts.OnTextChanged(editor.extraPlace, true)
+assert(editor.zoneSuggestions:IsShown() and editor.zoneSuggestionRows[1].name == "Hyjal Summit")
+editor.extraPlace:SetText("Naxx")
+editor.extraPlace.scripts.OnTextChanged(editor.extraPlace, true)
+assert(not editor.zoneSuggestions:IsShown() and editor.placeRows[1].place.text == "Naxxramas"
+    and not Trink:OptionsDirty(), "saved legacy raids stay editable without returning to autocomplete")
+click(editor.done)
+click(panel.rows[4].rule)
+assert(editor.pick.text == "Naxxramas" and editor.placeRows[1].category.text == "Raid"
+    and editor.placeRows[1].place.text == "Naxxramas" and not Trink:OptionsDirty(),
+    "a saved instance name without a category or ID must retain its Raid label")
 click(editor.done)
 click(panel.rows[3].rule)
 checkCustom()

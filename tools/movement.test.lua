@@ -66,6 +66,163 @@ local function selectTarget(value)
     frames[1].OnEvent(frames[1], "PLAYER_TARGET_CHANGED")
 end
 
+-- The speed sample, repeating ticker and queued bag checks need not line up
+-- with the movement event. Measure the equip request, not the chat report.
+do
+    local function claspOnly()
+        setup(2)
+        Trink.db.items[2].enabled = false
+        Trink:Evaluate()
+    end
+    claspOnly()
+    fire("PLAYER_STARTED_MOVING") -- the first speed read still reports 0
+    speed = 7
+    tick(1.75)
+    Trink:Schedule(1)
+    advance(.24)
+    check(inventory[13], 900, "no early equip even with an event timestamp")
+    advance(.01)
+    check(inventory[13], CLASP, "start event to equip takes two seconds despite a queued check")
+    fire("PLAYER_EQUIPMENT_CHANGED", 13)
+    move(0)
+    advance(.99)
+    check(inventory[13], CLASP, "honour the full stop grace")
+    advance(.01)
+    check(inventory[13], 900, "restore at one second without waiting for another tick")
+
+    claspOnly()
+    C_Timer.After(2, function() Trink:ReadEnvironment() end)
+    move(7)
+    advance(2)
+    check(inventory[13], CLASP, "a coincident zone or UI sample cannot consume the deadline")
+
+    claspOnly()
+    move(7)
+    fire("PLAYER_LEAVING_WORLD")
+    advance(5)
+    check(inventory[13], 900, "no timed equip requests during a loading screen")
+    frames[1].OnEvent(frames[1], "PLAYER_ENTERING_WORLD", false, false)
+    tick(.25)
+    advance(1.74)
+    check(inventory[13], 900, "loading time is excluded from the deadline")
+    advance(.01)
+    check(inventory[13], CLASP, "the new deadline includes only time spent moving")
+
+    claspOnly()
+    Trink.movementState = nil -- first movement can precede the initial zone scan
+    move(7)
+    advance(2)
+    check(inventory[13], CLASP, "start promptly even before the initial environment check")
+    claspOnly()
+    move(7)
+    tick(.75)
+    speed = 0
+    tick(.25)
+    speed = 7
+    tick(.75)
+    check(inventory[13], 900, "one missing speed sample does not shorten the delay")
+    tick(.25)
+    check(inventory[13], CLASP, "one missing sample without a stop event cannot add an extra second")
+    claspOnly()
+    move(7)
+    tick(.75)
+    speed = 0
+    tick(.75)
+    speed = 7
+    tick(1)
+    check(inventory[13], 900, "sustained zero speed resets the delay even without a stop event")
+    tick(1.25)
+    check(inventory[13], CLASP, "qualify after a fresh run")
+    claspOnly()
+    move(7)
+    advance(1.9)
+    speed = 0 -- no stop event, timer must validate actual movement
+    advance(.2)
+    check(inventory[13], 900, "a stale timer cannot equip after stopping")
+    move(7)
+    advance(1.8)
+    selectTarget("hostile")
+    advance(.3)
+    check(inventory[13], 900, "target cancels a pending activation")
+    claspOnly()
+    move(7)
+    advance(1.5)
+    move(0)
+    advance(.25)
+    move(7)
+    advance(1.75)
+    check(inventory[13], 900, "an old deadline cannot shorten a restarted run")
+    advance(.25)
+    check(inventory[13], CLASP, "restarted run uses its own deadline")
+end
+
+-- Reordering the Forest pair changes the buttons, not which effect is protected.
+do
+    local banana, icon = 270226, 270276
+    local oldSpell, oldTooltip = C_Item.GetItemSpell, C_TooltipInfo.GetItemByID
+    C_Item.GetItemSpell = function(id)
+        if id == banana then return "Golden Banana", 8110 end
+    end
+    C_TooltipInfo.GetItemByID = function(id)
+        return { lines = { { leftText = "Item " .. id }, { leftText = "Equip: Passive effect." } } }
+    end
+    for _, when in ipairs({ "standing", "run before edit", "run before save" }) do
+        setup(2)
+        bag = { banana, icon, CLASP }
+        Trink.db.defaults = { [13] = 276744, [14] = 20534 }
+        inventory[13], inventory[14] = 276744, 20534
+        Trink.db.items = { row(banana, "forest"), row(icon, "forest"), row(CLASP, "movement") }
+        Trink:Evaluate()
+        tick(3)
+        check(inventory[13], banana, "Banana starts in Slot 1")
+        check(inventory[14], icon, "Icon starts in Slot 2")
+        if when == "run before edit" then
+            move(7)
+            tick(4)
+            check(inventory[14], CLASP, "Clasp temporarily displaces the passive in Slot 2")
+            check(inventory[13], banana, "Banana stays in Slot 1 before reordering")
+        end
+        Trink:BeginOptions()
+        assert(Trink:MoveRule(2, 1))
+        if when == "run before save" then move(7) end
+        tick(3)
+        assert(Trink:SaveOptions())
+        tick(3)
+        if when ~= "standing" then
+            check(inventory[13], banana, "do not touch Banana mid-run when saving")
+            check(inventory[14], CLASP, "movement still outranks biome")
+            move(0)
+            tick(4)
+        end
+        check(inventory[13], icon, "saved order puts Icon first")
+        check(inventory[14], banana, "saved order puts Banana second")
+        local equip, changes = C_Item.EquipItemByName, 0
+        C_Item.EquipItemByName = function(id, slot)
+            check(slot, 13, "never unequip Banana even temporarily")
+            changes = changes + 1
+            return equip(id, slot)
+        end
+        move(7)
+        tick(4)
+        check(inventory[13], CLASP, "Clasp replaces the passive Icon in Slot 1")
+        check(inventory[14], banana, "keep Banana in Slot 2 while running")
+        fire("BAG_UPDATE_DELAYED")
+        fire("UNIT_AURA")
+        Trink:Evaluate()
+        tick(4)
+        check(changes, 1, "rechecking movement does not swap the Icon back in")
+        move(0)
+        tick(3)
+        check(inventory[13], icon, "stopping keeps Icon first")
+        check(inventory[14], banana, "Banana stays equipped when stopping")
+        check(changes, 2, "only exchange Icon and Clasp once each way")
+        C_Item.EquipItemByName = equip
+        assert(Trink:FinishOptions(false))
+        tick(1)
+    end
+    C_Item.GetItemSpell, C_TooltipInfo.GetItemByID = oldSpell, oldTooltip
+end
+
 for _, legacy in ipairs({ 5, 10 }) do
     setup(nil, nil, legacy)
     check(TrinkDB.movementDelay, nil, "retire the old global delay")
@@ -409,6 +566,123 @@ check(inventory[13], 900, "casting")
 casting = nil
 tick(4)
 check(inventory[13], CLASP, "resume when safe")
+
+-- A held run across the tram portal need not fire PLAYER_STARTED_MOVING again.
+-- Count requests as well as checking the final item to catch a restore/re-equip.
+do
+    local city, tram, normal = "Stormwind City", "Deeprun Tram", 20534
+    local originalMoving, originalEquip = IsPlayerMoving, C_Item.EquipItemByName
+    local moving, requests
+    IsPlayerMoving = function() return moving end
+    C_Item.EquipItemByName = function(id, slot)
+        requests = requests + 1
+        return originalEquip(id, slot)
+    end
+    local function startRun(from)
+        moving, requests = false, 0
+        setup(2)
+        zone, inventory[14], bag = from, normal, { CLASP }
+        Trink.db.items = { row(CLASP, "movement", "fixed", 14) }
+        Trink.db.defaults[14] = normal
+        Trink:Evaluate()
+        moving = true
+        move(7)
+    end
+    local function cross(to, reportedMoving, firstSpeed)
+        fire("PLAYER_LEAVING_WORLD")
+        moving, speed = false, 0
+        fire("PLAYER_STOPPED_MOVING")
+        tick(5)
+        Trink:Evaluate()
+        zone, moving, speed = to, reportedMoving, firstSpeed
+        frames[1].OnEvent(frames[1], "PLAYER_ENTERING_WORLD", false, false)
+        fire("ZONE_CHANGED_NEW_AREA")
+        tick(.25)
+        speed = 7
+    end
+
+    for _, route in ipairs({ { city, tram }, { tram, city } }) do
+        startRun(route[1])
+        tick(4)
+        check(inventory[14], CLASP, "Clasp equipped before leaving " .. route[1])
+        cross(route[2], true, 7)
+        tick(4)
+        check(requests, 1, "no unnecessary swaps on arrival in " .. route[2])
+
+        startRun(route[1])
+        tick(4)
+        cross(route[2], false, 7)
+        tick(4)
+        check(requests, 1, "stale flag alone must not interrupt a run into " .. route[2])
+
+        startRun(route[1])
+        tick(4)
+        cross(route[2], false, 0) -- first sample is zero, then only speed recovers
+        tick(5)
+        check(inventory[14], CLASP, "continued running with a stale flag in " .. route[2])
+        check(requests, 1, "brief loading interruption must not swap out the Clasp")
+        if route[2] == tram then
+            fire("PLAYER_STOPPED_MOVING") -- tram can still report positive speed
+            tick(.75)
+            check(inventory[14], CLASP, "real stop still gets the usual grace")
+            tick(.25)
+            check(inventory[14], normal, "a stop ends continuous running after a crossing")
+            tick(4)
+            check(requests, 2, "passenger motion cannot restart the Clasp")
+        else
+            selectTarget("hostile")
+            check(inventory[14], normal, "enemy immediately ends a run after leaving the tram")
+            tick(2)
+            selectTarget(nil)
+            tick(1.75)
+            check(inventory[14], normal, "clear target starts a fresh delay")
+            tick(2)
+            check(inventory[14], CLASP, "still running after clearing a target with a stale flag")
+        end
+    end
+
+    startRun(city)
+    tick(.75)
+    cross(tram, true, 7)
+    tick(.5)
+    check(requests, 0, "loading time must not finish an incomplete Movement delay")
+    tick(4)
+    check(inventory[14], CLASP, "an incomplete run can qualify without a new start event")
+    startRun(city)
+    tick(.75)
+    cross(tram, false, 0)
+    tick(4)
+    check(inventory[14], CLASP, "a brief zero before the delay expires must not stall the run")
+
+    startRun(city)
+    tick(4)
+    cross(tram, false, "secret")
+    tick(3)
+    check(requests, 1, "a single unavailable speed sample is not a stop")
+    speed = 0
+    tick(2)
+    speed = 7
+    tick(4)
+    check(inventory[14], normal, "a prolonged stop clears the run even without a stop event")
+
+    startRun(city)
+    tick(4)
+    cross(tram, false, 7)
+    vehicle = true
+    tick(2)
+    vehicle = false
+    tick(3)
+    check(inventory[14], normal, "boarding a vehicle clears the run")
+    for _, login in ipairs({ true, false }) do
+        startRun(city)
+        tick(4)
+        moving = false
+        frames[1].OnEvent(frames[1], "PLAYER_ENTERING_WORLD", login, not login)
+        tick(4)
+        check(inventory[14], normal, "login and reload cannot inherit a stale run")
+    end
+    IsPlayerMoving, C_Item.EquipItemByName = originalMoving, originalEquip
+end
 
 setup(1)
 Trink.db.items[2].enabled = false

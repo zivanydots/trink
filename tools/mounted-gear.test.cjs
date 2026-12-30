@@ -321,7 +321,7 @@ function C_Timer.NewTicker(interval, callback)
   if interval == .25 then travelTick = callback end
 end
 `, 'mounted target mocks');
-for (const file of ['Environment.lua', 'Movement.lua', 'Target.lua', 'Core.lua']) {
+for (const file of ['Environment.lua', 'Movement.lua', 'Target.lua', 'Core.lua', 'OnUse.lua']) {
   const code = fs.readFileSync(path.join(addon, file), 'utf8');
   run(`assert(load(${JSON.stringify(code)}, '@${file}'))('Trink', Trink)`, file);
 }

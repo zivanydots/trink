@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.51\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.51');
+if (!/^## Version: 0\.2\.52\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.52');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -38,9 +38,7 @@ function run(state, source, name) {
   if (result !== lua.LUA_OK) throw new Error(to_jsstring(lua.lua_tostring(state, -1)));
 }
 
-const state = lauxlib.luaL_newstate();
-lualib.luaL_openlibs(state);
-run(state, `
+const wowMocks = `
 Trink = {}
 local now, timers, tickers = 0, {}, {}
 tickerIntervals = {}
@@ -418,12 +416,109 @@ function LibStub(name)
   if name == "LibDataBroker-1.1" then return dataBroker end
   if name == "LibDBIcon-1.0" then return dbIcon end
 end
-`, 'mock WoW API');
-for (const file of files) {
-  if (/^Libs\//i.test(file)) continue; // vendor code is syntax-checked; integration uses the mocks above
-  const source = fs.readFileSync(path.join(root, file), 'utf8');
-  run(state, `assert(load(${JSON.stringify(source)}, ${JSON.stringify('@' + file)}))('Trink', Trink)`, file);
+`;
+
+function mockWorld() {
+  const state = lauxlib.luaL_newstate();
+  lualib.luaL_openlibs(state);
+  run(state, wowMocks, 'mock WoW API');
+  for (const file of files) {
+    if (/^Libs\//i.test(file)) continue; // vendor code is syntax-checked; integration uses the mocks above
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    run(state, `assert(load(${JSON.stringify(source)}, ${JSON.stringify('@' + file)}))('Trink', Trink)`, file);
+  }
+  return state;
 }
+
+// Isolate delayed inventory updates, pending timers and failed requests from the UI scenarios.
+for (const scenario of ['event', 'bag', 'late', 'early', 'silent', 'unconfirmed']) {
+  const movement = mockWorld();
+  try {
+    run(movement, `
+local scenario = "${scenario}"
+local clasp = 260308
+bag, speedCurrent = { clasp }, 0
+TrinkDB = { items = { { id = clasp, environment = "movement", slotMode = "auto",
+    enabled = true, movementDelay = 2 } } }
+frame.script(frame, "ADDON_LOADED", "Trink")
+local barEvents
+for _, widget in ipairs(widgets) do
+  if widget ~= frame and rawget(widget, "events") and widget.events.ADDON_LOADED then
+    widget.scripts.OnEvent(widget, "ADDON_LOADED", "Trink")
+    if widget.events.PLAYER_EQUIPMENT_CHANGED then barEvents = widget end
+  end
+end
+advance(1.25)
+SlashCmdList.TRINK("timing")
+assert(#messages == 1 and messages[1]:find("No Movement swap requested"))
+messages = {}
+local slot1, equip, requests = Trink.barButtons[13], C_Item.EquipItemByName, 0
+local function equipmentEvent()
+  frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", 13)
+  barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
+end
+local function unchanged()
+  assert(slot1.itemID == 200 and slot1.icon.texture == "icon-200" and not Trink.db.managed[13],
+    "never show or record a requested Clasp until inventory confirms it")
+  assert(#messages == 0, "never announce an unconfirmed swap")
+end
+local function confirmed()
+  assert(slot1.itemID == clasp and slot1.icon.texture == "icon-260308"
+    and not Trink.pending and Trink.db.managed[13] == clasp,
+    scenario .. ": confirmed Clasp should already be visible on the bar")
+end
+local start = GetTime()
+C_Item.EquipItemByName = function(id, slot)
+  requests = requests + 1
+  assert(id == clasp and slot == 13 and GetTime() - start == 2, "Clasp request at the configured delay")
+end
+speedCurrent = 7
+frame.script(frame, "PLAYER_STARTED_MOVING")
+advance(2)
+assert(requests == 1 and Trink.pending)
+if scenario == "early" then equipmentEvent() end
+unchanged()
+advance(.08)
+if scenario ~= "unconfirmed" then equip(clasp, 13) end
+local delayed = scenario == "silent" or scenario == "early"
+if scenario == "event" then equipmentEvent()
+elseif not delayed then frame.script(frame, "BAG_UPDATE_DELAYED") end
+if scenario == "unconfirmed" then
+  advance(.25)
+  tick()
+  unchanged()
+  SlashCmdList.TRINK("timing")
+  assert(messages[1]:find("confirmed not seen, icon not seen", 1, true))
+else
+  if delayed then advance(.1) end
+  confirmed()
+  if scenario == "late" then
+    advance(.92)
+    equipmentEvent()
+  end
+  advance(1.5)
+  confirmed()
+  assert(requests == 1 and #messages == 1 and messages[1]:find("|Hitem:260308|h", 1, true),
+    scenario .. ": late events and fallback timers cannot repeat the swap or its report")
+  SlashCmdList.TRINK("timing")
+  local time = delayed and "2.15s" or "2.08s"
+  assert(messages[2]:find("timer 0.00s, requested 2.00s, confirmed " .. time .. ", icon " .. time, 1, true),
+    "timing should retain the earliest real confirmation and icon update: " .. messages[2])
+  C_Item.EquipItemByName, speedCurrent = equip, 0
+  frame.script(frame, "PLAYER_STOPPED_MOVING")
+  advance(1.1)
+  assert(slot1.itemID == 200 and slot1.icon.texture == "icon-200" and not Trink.pending,
+    scenario .. ": restore the original artwork without depending on another equipment event")
+  SlashCmdList.TRINK("timing")
+  assert(messages[#messages] == messages[2], "timing remains available after stopping")
+end
+`, 'Clasp confirmation: ' + scenario);
+  } finally {
+    lua.lua_close(movement);
+  }
+}
+
+const state = mockWorld();
 run(state, `
 assert(TrinkCleanse and type(TrinkCleanse.Get) == "function")
 assert(C_Unit == nil, "water tests must use the global WoW APIs")
@@ -777,6 +872,15 @@ do
   IsPlayerMoving = function() return false end
   Trink:UpdateBarSpeed(105)
   assert(not slot1.speedFrame.shown and not slot2.speedFrame.shown, "no badges while riding as a passenger")
+  local prior = Trink.movementState
+  Trink.movementState = { resumeRunAt = GetTime(), running = true }
+  Trink:UpdateBarSpeed(105)
+  finishSpeedCount()
+  assert(slot2.speedFrame.shown and not slot1.speedFrame.shown, "continued run shows only the Clasp speed")
+  Trink.movementState.running = false
+  Trink:UpdateBarSpeed(105)
+  assert(not slot2.speedFrame.shown, "clear the tram badge when the run stops")
+  Trink.movementState = prior
   IsPlayerMoving = oldMoving
 end
 inventory[13], inventory[14] = 202, 100
@@ -1322,7 +1426,7 @@ assert(Trink:Choose(14, { instanceType = "party", mounted = false }, "Naxxramas"
   "raid selections must not match a dungeon with the same name")
 placesOnly.extraPlaces[3] = { category = "raid", name = "Temple of Ahn'Qiraj" }
 assert(Trink:Choose(14, raidArea, "Ahn'Qiraj", nil) == placesOnly,
-  "the Ahn'Qiraj dropdown name must match the shorter instance name")
+  "a saved Ahn'Qiraj raid must still match the shorter instance name")
 placesOnly.extraPlaces[4] = { category = "dungeon", name = "The Stockade" }
 assert(Trink:Choose(14, { instanceType = "party", mounted = false },
   "Stormwind Stockade", nil) == placesOnly,
@@ -1878,7 +1982,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.51" then title = widget end
+  if widget.text == "Trink v0.2.52" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -2637,7 +2741,8 @@ assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text 
   "new conditional trinkets should use automatic slot placement")
 lastRow.slot.scripts.OnEnter(lastRow.slot)
 assert(GameTooltip.text == "Auto slot" and GameTooltip.shown
-  and GameTooltip.lines:find("Uses either slot.", 1, true))
+  and GameTooltip.lines:find("Uses either slot.", 1, true)
+  and GameTooltip.lines:find("replace a passive trinket", 1, true))
 lastRow.slot.scripts.OnLeave(lastRow.slot)
 lastRow.slot.scripts.OnClick(lastRow.slot)
 assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
@@ -2825,6 +2930,20 @@ assert(ruleEditor.extraPlace.text == "Barrow Deeps"
   and ruleEditor.extraPick.text == "X"
   and #(Trink.db.items[#Trink.db.items].extraPlaces or {}) == 0,
   "a dropdown selection must only fill the field")
+do
+  local raids = ruleEditor.extraPick.menuCycleOptions
+  local instances = ruleEditor.pick.menuCycleOptions
+  local options = ruleEditor.placeOptions
+  local expected = { "Barrow Deeps", "Hyjal Summit", "Onyxia's Lair" }
+  assert(#raids == #expected, "only live Forever raids should appear in the Raid tab")
+  assert(#instances == #options.dungeon + #expected + #options.battleground,
+    "the combined instance picker must not offer additional raids")
+  for index, name in ipairs(expected) do
+    local choice = instances[#options.dungeon + index]
+    assert(raids[index].label == name and raids[index].value == name
+      and choice.label == name and choice.value == name, "missing raid in picker: " .. name)
+  end
+end
 ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
 assert(ruleEditor.extraPlace.text == "" and ruleEditor.extraPick.text == "v",
   "the X must clear a pending place")

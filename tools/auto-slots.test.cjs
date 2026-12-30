@@ -111,8 +111,9 @@ function reset()
   zone, subzone, instanceName, instanceType, instanceID = 'Elwynn Forest', '', '', 'none', nil
   mounted, swimming, submerged, combat, taxi = false, false, false, false, false
   cursorKind, cursorID, timers = nil, nil, {}
-  Trink.db = { enabled = true, items = {}, defaults = {}, baseline = {}, managed = {}, suspend = {} }
+  Trink.db = { enabled = true, items = {}, defaults = {}, baseline = {}, managed = {}, suspend = {}, onUseSlots = {} }
   Trink.pending, Trink.scheduled, Trink.retryAt = nil, nil, nil
+  Trink.priorityChanges = nil
   Trink.waterHeld, Trink.waterExitUntil, Trink.waterExitToken = nil, nil, nil
 end
 function row(id, environment, slotMode, slot)
@@ -126,7 +127,7 @@ function check(actual, expected, message)
 end
 `, 'WoW mocks');
 
-for (const file of ['Environment.lua', 'Cleanse.lua', 'Movement.lua', 'Target.lua', 'Core.lua', 'OnUse.lua']) {
+for (const file of ['Environment.lua', 'Cleanse.lua', 'Movement.lua', 'Target.lua', 'Core.lua', 'OnUse.lua', 'UI.lua']) {
   const source = fs.readFileSync(path.join(root, file), 'utf8');
   run(`assert(load(${JSON.stringify(source)}, ${JSON.stringify('@' + file)}))('Trink', Trink)`, file);
 }
@@ -253,6 +254,99 @@ check(inventory[13], 161, 'default slot 1 restored')
 check(inventory[14], 162, 'default slot 2 restored')
 advance(1)
 check(Trink.pending, nil, 'default restoration verifies')
+
+-- Use the real options draft, save and swap verification, including the case
+-- where the live draft has finished evaluating before the player clicks Save.
+local function startOptions()
+  reset()
+  bag = { 111, 112, 113 }
+  Trink.db.items = { row(111, 'forest'), row(112, 'forest'), row(113, 'forest') }
+  TrinkDB = Trink.db
+  Trink:Evaluate()
+  advance(3)
+  Trink:BeginOptions()
+end
+local function expectPair(first, second, message)
+  check(inventory[13], first, message .. ' slot 1')
+  check(inventory[14], second, message .. ' slot 2')
+  check(cursorKind, nil, message .. ' clear cursor')
+  check(Trink.pending, nil, message .. ' swap confirmed')
+end
+startOptions()
+Trink:MoveRule(2, 1)
+advance(3)
+expectPair(111, 112, 'avoid a physical slot swap while dragging')
+assert(Trink:SaveOptions())
+advance(2)
+expectPair(112, 111, 'save reversed Auto pair with panel open')
+check(Trink.priorityChanges, nil, 'a confirmed reversal is applied only once')
+check(Trink.db.managed[13], 112, 'new slot 1 managed')
+check(Trink.db.managed[14], 111, 'new slot 2 managed')
+Trink:MoveRule(2, 1)
+assert(Trink:FinishOptions(false))
+advance(3)
+expectPair(112, 111, 'discarding an edit leaves last saved order intact')
+zone = 'Tanaris'
+Trink:Evaluate()
+advance(3)
+expectPair(900, 901, 'correct original slots after the reordered rules stop matching')
+
+startOptions()
+Trink:MoveRule(3, 1)
+advance(3)
+assert(Trink:FinishOptions(true))
+advance(3)
+expectPair(113, 111, 'promoting a backup to first priority and saving on close')
+
+startOptions()
+Trink:MoveRule(2, 1)
+local casting = UnitCastingInfo
+UnitCastingInfo = function() return 'Gathering' end
+assert(Trink:SaveOptions())
+advance(2)
+expectPair(111, 112, 'hold order change while casting')
+UnitCastingInfo = casting
+advance(3)
+expectPair(112, 111, 'honour saved order when casting ends')
+Trink:FinishOptions(false)
+advance(1)
+
+startOptions()
+Trink:MoveRule(2, 1)
+Trink.db.items[1].slotMode, Trink.db.items[1].slot = 'fixed', 14
+assert(Trink:FinishOptions(true))
+advance(3)
+expectPair(111, 112, 'a fixed slot takes priority over order')
+
+startOptions()
+Trink:MoveRule(2, 1)
+local _, pausedKey = Trink:ReadEnvironment()
+Trink.db.suspend[13] = pausedKey
+assert(Trink:FinishOptions(true))
+advance(3)
+expectPair(111, 112, 'a saved order cannot override a manual pause')
+
+startOptions()
+Trink:MoveRule(2, 1)
+inventory[13] = 114
+bag[#bag + 1] = 111
+Trink.db.managed[13] = 114
+Trink.db.onUseSlots[13] = { id = 114, previous = 111 }
+assert(Trink:FinishOptions(true))
+advance(3)
+expectPair(114, 112, 'do not displace an equip-until-used pick')
+Trink.db.onUseSlots[13] = nil
+Trink:Schedule(0)
+advance(4)
+expectPair(112, 111, 'restore in saved order after a temporary pick')
+
+startOptions()
+Trink:MoveRule(2, 1)
+Trink.db.items[1].environment = 'zone'
+Trink.db.items[1].zoneName = 'Elwynn Forest'
+assert(Trink:FinishOptions(true))
+advance(3)
+expectPair(111, 112, 'no forced exchange across different rule priorities')
 `, 'Auto slot planner checks');
 
 run(fs.readFileSync(path.join(__dirname, 'cleanse.test.lua'), 'utf8'), '@cleanse.test.lua');

@@ -23,12 +23,9 @@ local PLACE_CHOICES = {
     dungeon = {},
     battleground = {},
 }
--- English instance names for exact matching. Keep planned raids available so
--- a saved rule can be prepared before their release.
+-- Both pickers and raid autocomplete use only raids open in WoW Forever.
 local RAID_NAMES = {
-    "Barrow Deeps", "Hyjal Summit", "Onyxia's Lair", "Molten Core",
-    "Blackwing Lair", "Zul'Gurub", "Ruins of Ahn'Qiraj",
-    "Temple of Ahn'Qiraj", "Naxxramas", "Scarlet Enclave",
+    "Barrow Deeps", "Hyjal Summit", "Onyxia's Lair",
 }
 local DUNGEON_NAMES = {
     "Alcaz Prison", "Blackfathom Deeps", "Blackmaw Hold",
@@ -834,6 +831,7 @@ end
 
 function Trink:SaveOptions()
     if InCombatLockdown() or not self.editingOptions or self.bankTransfer then return false end
+    self:TrackPriorityChanges(TrinkDB.items)
     for _, key in ipairs(CONFIG_KEYS) do TrinkDB[key] = CopyTable(self.db[key]) end
     TrinkDB.windowWidth, TrinkDB.windowHeight = self.db.windowWidth, self.db.windowHeight
     TrinkDB.windowPosition = CopyTable(self.db.windowPosition)
@@ -842,6 +840,7 @@ function Trink:SaveOptions()
     if self.RefreshItemBadges then self:RefreshItemBadges() end
     if BuffRag and BuffRag.RequestRefresh then BuffRag:RequestRefresh("Trink saved settings") end
     if self:BankOpen() then self:StartBankQueue(true) end
+    self:Schedule(0)
     DEFAULT_CHAT_FRAME:AddMessage("|cffedc867Trink:|r Settings saved.")
     return true
 end
@@ -1075,9 +1074,16 @@ local function AddExtraPlace(entry, category, name, instanceID, negative)
     return true
 end
 
+-- Prior menu selections could save just a name. Keep their original Raid label.
+local LEGACY_RAIDS = {
+    ["molten core"] = true, ["blackwing lair"] = true, ["zul'gurub"] = true,
+    ["ruins of ahn'qiraj"] = true, ["temple of ahn'qiraj"] = true,
+    ["naxxramas"] = true, ["scarlet enclave"] = true,
+}
 local function InstanceCategory(entry)
     if EXTRA_LABELS[entry.instanceCategory] then return entry.instanceCategory end
     local name = string.lower(entry.instanceName or "")
+    if LEGACY_RAIDS[name] then return "raid" end
     for _, category in ipairs({ "raid", "dungeon", "battleground" }) do
         for _, choice in ipairs(PLACE_CHOICES[category]) do
             if string.lower(choice.value) == name then return category end
@@ -1688,7 +1694,7 @@ local function OpenRuleEditor(row)
             for _, choice in ipairs(choices[category] or {}) do
                 names[#names + 1] = choice.value
             end
-            if current and choices == PLACE_CHOICES then
+            if category ~= "raid" and current and choices == PLACE_CHOICES then
                 if category == "zone" and current.zoneName then
                     names[#names + 1] = current.zoneName
                 end
@@ -2558,7 +2564,7 @@ local function MakeRow(index)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if entry.slotMode == "auto" then
             GameTooltip:SetText("Auto slot", 1, .82, 0)
-            GameTooltip:AddLine("Uses either slot. Keeps its current slot when possible.", 1, 1, 1, true)
+            GameTooltip:AddLine("Uses either slot. For a single swap, Trink prefers to replace a passive trinket.", 1, 1, 1, true)
         else
             GameTooltip:SetText("Uses Slot " .. (entry.slot - 12) .. " only", 1, .82, 0)
             TooltipAction("Select Auto to allow either slot.")
@@ -2904,7 +2910,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.51"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.52"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)

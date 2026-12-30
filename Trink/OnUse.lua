@@ -11,19 +11,47 @@ local function Message(text)
 end
 
 local function UseSpell(id, checkTooltip)
+    local readable = true
     if C_Item.GetItemSpell then
         local name, spell = C_Item.GetItemSpell(id)
-        spell = Public(spell)
+        if issecretvalue and issecretvalue(name) then name, readable = nil, false end
+        if issecretvalue and issecretvalue(spell) then spell, readable = nil, false end
         if type(spell) == "number" and spell > 0 then return spell end
-        if Public(name) and name ~= "" then return true end
+        if name and name ~= "" then return true end
     end
     if not checkTooltip then return end
     -- Some items expose a Use line before the spell data has loaded.
-    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and Public(C_TooltipInfo.GetItemByID(id))
-    for _, line in ipairs(data and Public(data.lines) or {}) do
-        local text = Public(line.leftText)
-        if type(text) == "string" and text:match("^%s*[Uu]se%s*:") then return true end
+    if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then
+        if readable and C_Item.GetItemSpell and C_Item.GetItemNameByID
+            and Public(C_Item.GetItemNameByID(id)) then return false end
+        return
     end
+    local data = Public(C_TooltipInfo.GetItemByID(id))
+    local lines = data and Public(data.lines)
+    if not lines then return end
+    local details = false
+    for index, line in ipairs(lines) do
+        if issecretvalue and (issecretvalue(line) or issecretvalue(line.leftText)) then
+            readable = false
+        elseif type(line.leftText) == "string" then
+            if line.leftText:match("^%s*[Uu]se%s*:") then return true end
+            if index > 1 and line.leftText ~= "" then details = true end
+        end
+    end
+    if readable and details then return false end
+end
+
+-- Only cache known effects for slot planning. Retry incomplete item data later.
+local useEffects = {}
+function Trink:HasUseEffect(id)
+    if issecretvalue and issecretvalue(id) then return nil end
+    if not id then return false end
+    if useEffects[id] == nil then
+        local spell = UseSpell(id, true)
+        if spell == nil then return nil end
+        useEffects[id] = not not spell
+    end
+    return useEffects[id]
 end
 
 local function Choice(bag, index)

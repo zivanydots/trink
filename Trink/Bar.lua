@@ -68,7 +68,9 @@ local function EquippedSpeedTrinkets()
     if zone == "Deeprun Tram" or subzone == "Deeprun Tram" or instance == "Deeprun Tram" then
         -- Keep passenger and mount stats hidden even when the Movement ticker
         -- shares a speed sample with a manually equipped riding trinket.
-        if (IsPlayerMoving and Public(IsPlayerMoving()) ~= true) or Public(IsMounted and IsMounted()) then
+        local state = Trink.movementState
+        local continued = state and state.resumeRunAt and state.running
+        if (IsPlayerMoving and not continued and Public(IsPlayerMoving()) ~= true) or Public(IsMounted and IsMounted()) then
             return nil
         end
         if not Trink.MOVEMENT_TRINKETS[first] then first = nil end
@@ -330,11 +332,19 @@ end
 
 local function UpdateIcons()
     if not bar or InCombatLockdown() then return end
+    local timing = Trink.movementTiming
     for _, slot in ipairs(SLOTS) do
         local button = buttons[slot]
-        button.itemID = GetInventoryItemID("player", slot)
-        button.icon:SetTexture(GetInventoryItemTexture("player", slot) or EMPTY_ICON)
+        button.itemID = Public(GetInventoryItemID("player", slot))
+        local texture = Public(GetInventoryItemTexture("player", slot))
+        if not texture and button.itemID and C_Item.GetItemIconByID then
+            texture = Public(C_Item.GetItemIconByID(button.itemID))
+        end
+        button.icon:SetTexture(texture or EMPTY_ICON)
         button.icon:SetDesaturated(button.itemID == nil)
+        if timing and not timing.icon and texture and slot == timing.slot and timing.id == button.itemID then
+            timing.icon = GetTime()
+        end
     end
     Trink:UpdateBarSpeed()
 end
@@ -345,6 +355,12 @@ local function UpdateCooldowns()
         local start, duration, enabled = GetInventoryItemCooldown("player", slot)
         CooldownFrame_Set(buttons[slot].cooldown, start, duration, enabled)
     end
+end
+
+function Trink:RefreshEquippedBar()
+    if not bar or InCombatLockdown() then return end
+    UpdateIcons()
+    UpdateCooldowns()
 end
 
 function Trink:UpdateBarBindings()

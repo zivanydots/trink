@@ -33,6 +33,59 @@ end
 local raider = { kind = "Humanoid", name = "Murloc Raider" }
 local ghoul = { kind = "Undead", typeID = 6, name = "Ghoul" }
 
+-- A public name or type ID is sufficient even when the other value is hidden.
+do
+    local oldPrint = DEFAULT_CHAT_FRAME.AddMessage
+    local function scholo()
+        setup({ row(12846, "argentdawn"), row(LICHBANE, "undead", "fixed", 14),
+            row(260308, "movement", "fixed", 14) })
+        zone, subzone, instanceName, instanceType, instanceID = "Scholomance", "Scholomance", "Scholomance", "party", 289
+        inventory, bag = { [13] = 12846, [14] = 20534 }, { 276744, LICHBANE, 260308 }
+        Trink.db.defaults = { [13] = 276744, [14] = 20534 }
+        Trink.db.managed = { [13] = 12846 }
+        Trink:Evaluate()
+    end
+    local function status()
+        local output = {}
+        DEFAULT_CHAT_FRAME.AddMessage = function(_, text) output[#output + 1] = text end
+        Trink:Status()
+        DEFAULT_CHAT_FRAME.AddMessage = oldPrint
+        return table.concat(output, "\n")
+    end
+    for _, unit in ipairs({ { kind = "Undead", typeID = "secret" }, { kind = "secret", typeID = 6 } }) do
+        scholo()
+        selectTarget(unit)
+        check(inventory[14], LICHBANE, "use the remaining public creature type")
+        check(inventory[13], 12846, "keep Argent Dawn Commission in the other slot")
+        advance(2)
+        selectTarget(nil)
+        advance(2)
+        check(inventory[14], 20534, "restore the default after clearing the target")
+    end
+    scholo()
+    local hidden = { kind = "secret", typeID = "secret" }
+    selectTarget(hidden)
+    check(inventory[14], 20534, "never assume a Scholomance mob is Undead")
+    assert(status():find("Target: creature type restricted", 1, true))
+    local _, key = Trink:ReadEnvironment()
+    Trink.db.suspend[14] = key
+    assert(status():find("paused", 1, true))
+    Trink.db.suspend[14] = nil
+    Trink.db.onUseSlots[14] = { id = 20534 }
+    assert(status():find("equipped until used", 1, true))
+    setup({ row(EYE, "murloc", "fixed", 14) })
+    assert(status():find("Target: none.", 1, true))
+    selectTarget(hidden)
+    check(inventory[14], 901, "an unknown target cannot trigger the Eye outdoors")
+    selectTarget({ kind = "Humanoid", name = "secret", id = "secret" })
+    assert(status():find("no Murloc or Troll match", 1, true))
+    check(inventory[14], 901, "a general Humanoid cannot trigger the Eye")
+    selectTarget(raider)
+    assert(status():find("Target: Humanoid (Murloc)", 1, true))
+    check(inventory[14], EYE, "recognise a Murloc outdoors")
+    advance(2)
+end
+
 setup({})
 local readType = UnitCreatureType
 UnitCreatureType = function() error("No active Target rule should mean no NPC inspection") end
