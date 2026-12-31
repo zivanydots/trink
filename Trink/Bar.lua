@@ -166,7 +166,9 @@ local function ShowButtonTooltip(button, index)
         end
     end
     local temporary = Trink:OnUsePick(button.slot)
-    if temporary then GameTooltip:AddLine("Equipped until used.", 1, 1, 1) end
+    if temporary then
+        GameTooltip:AddLine(temporary.effectExpires and "Waiting for the effect to end." or "Equipped until used.", 1, 1, 1)
+    end
     if not InCombatLockdown() then
         GameTooltip:AddLine(temporary and "Right-click to change or cancel."
             or "Right-click to choose an on-use trinket.", 1, 1, 1, true)

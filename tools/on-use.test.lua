@@ -420,6 +420,143 @@ assert(not Trink:OnUsePick(14) and inventory[14] == 700, "respect outside gear c
 bag = { passive, weapon }
 assert(#open(first).buttons == 0 and menu.titles[2]:find("No on%-use trinkets"))
 
+-- A timed Use effect can have no readable player buff. The cooldown is a separate duration.
+do
+    local tooltip, auras = C_TooltipInfo.GetItemByID, C_UnitAuras
+    C_UnitAuras = { GetAuraDataByIndex = function() end, GetUnitAuras = function() return {} end }
+    C_TooltipInfo.GetItemByID = function(id)
+        if id ~= one and id ~= unknown then return tooltip(id) end
+        return { lines = { { leftText = "Item" },
+            { leftText = "Use: Increases your agility for 20 sec. (5 Min Cooldown)" } } }
+    end
+    for _, id in ipairs({ one, unknown }) do
+        setup()
+        choose(first, id)
+        local used = GetTime()
+        if id == one then
+            cast(id)
+        else
+            first.scripts.PreClick(first, "LeftButton")
+            cooldowns[13] = { used, 300, 1 }
+            cooldown()
+        end
+        advance(used + 19.9 - GetTime())
+        assert(inventory[13] == id and Trink:OnUsePick(13), "keep the item through its 20-second effect")
+        advance(1.5)
+        assert(inventory[13] == 200 and not Trink:OnUsePick(13), "restore after the effect, not the cooldown")
+    end
+
+    setup()
+    choose(first, one)
+    cast(one)
+    choose(first, two)
+    advance(21)
+    assert(inventory[13] == two and Trink:OnUsePick(13), "an old effect timer must not release a later choice")
+    cast(two)
+    C_TooltipInfo.GetItemByID, C_UnitAuras = tooltip, auras
+end
+
+-- Mirage Mirror's tooltip can be private. Keep the entire effect even after a
+-- zone change, then respect combat. A longer, visible buff extends the hold.
+do
+    local mirror, spell = 277844, 1302833
+    local getSpell, tooltip, auras = C_Item.GetItemSpell, C_TooltipInfo.GetItemByID, C_UnitAuras
+    local oldSecret, hidden = issecretvalue, {}
+    issecretvalue = function(value) return rawequal(value, hidden) end
+    C_Item.GetItemSpell = function(id)
+        if id == mirror then return "Mirage Mirror", spell end
+        return getSpell(id)
+    end
+    C_TooltipInfo.GetItemByID = function(id)
+        if id == mirror then return { lines = { hidden, { leftText = hidden } } } end
+        return tooltip(id)
+    end
+    setup()
+    bag = { mirror, two }
+    choose(first, mirror)
+    local used = GetTime()
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", spell)
+    advance(3)
+    zone = "Badlands"
+    frame.script(frame, "ZONE_CHANGED_NEW_AREA")
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "duplicate", spell)
+    advance(6.99)
+    assert(inventory[13] == mirror and Trink:OnUsePick(13), "Mirage Mirror must get the full ten seconds")
+    combat = true
+    frame.script(frame, "PLAYER_REGEN_DISABLED")
+    advance(.5)
+    assert(inventory[13] == mirror and not Trink:OnUsePick(13), "duplicate confirmation must not extend the effect")
+    combat = false
+    frame.script(frame, "PLAYER_REGEN_ENABLED")
+    advance(1.5)
+    assert(inventory[13] == 200 and GetTime() < used + 13, "restore after combat")
+
+    setup()
+    bag = { mirror, two }
+    choose(second, mirror)
+    local expires = GetTime() + 14
+    C_UnitAuras = { GetAuraDataByIndex = function(_, index)
+        if index == 1 then return hidden end
+        if index == 2 and GetTime() < expires then return { spellId = spell, expirationTime = expires } end
+    end }
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", spell)
+    advance(13.99)
+    assert(inventory[14] == mirror and Trink:OnUsePick(14), "a hidden aura must not mask the extended effect")
+    advance(1.5)
+    assert(inventory[14] == 100 and not Trink:OnUsePick(14), "restore after the longer aura expires")
+    C_Item.GetItemSpell, C_TooltipInfo.GetItemByID, C_UnitAuras, issecretvalue = getSpell, tooltip, auras, oldSecret
+end
+
+-- Reload after activation must use the remaining time rather than waiting for a second cast.
+do
+    local server = GetServerTime
+    GetServerTime = function() return 100000 + math.floor(GetTime()) end
+    setup()
+    inventory[13], bag = one, { 200, two }
+    TrinkDB.managed[13] = one
+    TrinkDB.onUseSlots[13] = { id = one, previous = 200, spellID = one + 100, effectExpires = GetServerTime() + 5 }
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(4.99)
+    assert(inventory[13] == one and Trink:OnUsePick(13), "reload must keep the remaining effect")
+    advance(1.5)
+    assert(inventory[13] == 200 and not Trink:OnUsePick(13), "reload should finish the original use")
+
+    setup()
+    inventory[14], bag = two, { 100 }
+    TrinkDB.managed[14] = two
+    TrinkDB.cooldownEffects[14] = { id = two, effectExpires = GetServerTime() + 4 }
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(3.99)
+    assert(inventory[14] == two, "reload also protects a recently used cooldown backup")
+    advance(2)
+    assert(inventory[14] == 100 and not TrinkDB.cooldownEffects[14], "clear the saved cooldown hold")
+    GetServerTime = server
+end
+
+-- Spell text can supply the duration when a Use tooltip is missing.
+do
+    local spells = C_Spell
+    C_Spell = { GetSpellDescription = function(id)
+        if id == one + 100 then return "You gain an absorption shield for 6 sec." end
+    end }
+    setup()
+    choose(first, one)
+    cast(one)
+    first.scripts.OnEnter(first)
+    assert(GameTooltip.lines:find("Waiting for the effect to end.", 1, true))
+    first.scripts.OnLeave(first)
+    advance(4.4)
+    assert(inventory[13] == one, "honour the use spell's duration")
+    advance(1.5)
+    assert(inventory[13] == 200)
+    choose(second, one)
+    cast(one)
+    option(second, nil).pick()
+    advance(1.5)
+    assert(inventory[14] == 100 and not Trink:OnUsePick(14), "Return to normal cancels a timed choice")
+    C_Spell = spells
+end
+
 -- Smotts' Compass has a passive effect as well as its outdoor treasure search.
 do
     local compass, search = 4130, 1317740

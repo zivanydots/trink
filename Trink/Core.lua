@@ -1798,11 +1798,10 @@ function Trink:Evaluate()
             self.db.baseline[slot], self.db.managed[slot], self.db.suspend[slot] = nil, nil, key
             Print("Manual change in slot " .. (slot - 12) .. "; paused here until the environment changes.")
         end
-        blocked[slot] = self.db.suspend[slot] == key
-        if self.db.onUseSlots and self.db.onUseSlots[slot] then
-            if self:OnUsePick(slot) then blocked[slot] = true
-            else self.db.onUseSlots[slot] = nil end
-        end
+        local pick = self:OnUsePick(slot)
+        if not pick and self.db.onUseSlots then self.db.onUseSlots[slot] = nil end
+        local active = self:UseEffectActive(slot, current, pick)
+        blocked[slot] = self.db.suspend[slot] == key or pick ~= nil or active
     end
 
     local rules, cooldowns, pauseGear = EquipmentRules(self, environment, instance, instanceID, battlegroundProfile, blocked)
@@ -1952,7 +1951,8 @@ function Trink:Status()
     if OnTaxi() then Print("Automatic swaps paused until the flight path ends.") end
     for _, slot in ipairs(SLOTS) do
         local note
-        if self:OnUsePick(slot) then note = "equipped until used"
+        local pick = self:OnUsePick(slot)
+        if pick then note = pick.effectExpires and "waiting for effect to end" or "equipped until used"
         elseif self.db.suspend[slot] == key then note = "paused after manual change" end
         Print("Slot " .. (slot - 12) .. ": " ..
             SlotStatus(slot, self.db.defaults[slot], self.db.managed[slot], note) .. ".")
@@ -2088,6 +2088,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         TrinkDB.managed = type(TrinkDB.managed) == "table" and TrinkDB.managed or {}
         TrinkDB.suspend = type(TrinkDB.suspend) == "table" and TrinkDB.suspend or {}
         TrinkDB.onUseSlots = type(TrinkDB.onUseSlots) == "table" and TrinkDB.onUseSlots or {}
+        TrinkDB.cooldownEffects = type(TrinkDB.cooldownEffects) == "table" and TrinkDB.cooldownEffects or {}
         TrinkDB.favourites = type(TrinkDB.favourites) == "table" and TrinkDB.favourites or {}
         Trink.db = TrinkDB
         Trink.priorityChanges = nil

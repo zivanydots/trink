@@ -1,4 +1,4 @@
-# Trink v0.2.56
+# Trink v0.2.57
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -41,7 +41,7 @@ Trink keeps a usable on-use backup equipped when an equal-priority trinket becom
 
 To change your pick on the fly, right-click the Trink bar icon and choose **Swap to on cooldown**. This edits the original trinket's choice even while its replacement is equipped. The choice saves immediately unless the main Trink window is open, in which case click **Save** there.
 
-Trink allows 30 seconds for each on-use equip delay and looks for at least five useful seconds with the backup. If the original rule still applies, it can return up to 30 seconds before the cooldown ends. Combat or an active effect can delay the swap. You still activate the trinkets yourself.
+Trink allows 30 seconds for each on-use equip delay and looks for at least five useful seconds with the backup. If the original rule still applies, it can return up to 30 seconds before the cooldown ends. Trink waits for the effect duration shown on the **Use** line of either trinket and for any longer matching buff it can read. You still activate the trinkets yourself.
 
 Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point in the list; a gold outline marks the default slot under the cursor.
 
@@ -110,7 +110,9 @@ With at least one available, enabled battleground rule, Trink reserves both slot
 
 Outside combat, **right-click either Trink bar button** and choose an on-use trinket from your bags. The menu shows any remaining cooldown when you open it. Each slot can hold a separate choice through zone changes, battlegrounds and reloads.
 
-**Left-click or use your usual keybinding** to activate the trinket when ready. After a confirmed use, Trink restores the current rule or default as soon as combat, casting and looting allow. If neither applies, it can restore the item you replaced. Your saved rules stay the same.
+**Left-click or use your usual keybinding** to activate the trinket when ready. Trink keeps a timed trinket equipped for its effect. For example, Mirage Mirror stays in place for 10 seconds. Trink then restores the current rule or default as soon as combat, casting and looting allow. If neither applies, it can restore the item you replaced. Your saved rules stay the same.
+
+Trink reads English **Use** text and checks for a matching player buff. If WoW hides both and Trink has no known duration for the item, it may restore your usual trinket early.
 
 For example, use **Smotts' Compass** outdoors. Trink restores your usual trinket when the search succeeds or its three-minute cooldown starts. A failed attempt leaves the Compass equipped.
 

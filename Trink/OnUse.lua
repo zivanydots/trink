@@ -1,5 +1,5 @@
 local _, Trink = ...
-local attempts = {}
+local attempts, activeEffects = {}, {}
 local COMPASS, COMPASS_SEARCH, COMPASS_COOLDOWN = 4130, 1317740, 180
 -- A choice can survive a reload. Only count cooldowns that begin this session.
 local compassSince = GetTime()
@@ -53,9 +53,9 @@ function Trink:HasUseEffect(id)
     if useEffects[id] == nil then
         local spell = UseSpell(id, true)
         if spell == nil then return nil end
-        useEffects[id] = not not spell
+        useEffects[id] = spell
     end
-    return useEffects[id]
+    return not not useEffects[id]
 end
 
 -- Cleanse and the Stopwatch's Movement rule already decide exactly when
@@ -84,33 +84,72 @@ local function Clock(id, slot)
     return start, start + duration
 end
 
--- Some use spells trigger a differently named buff. Cover the duration
--- described by the item as well as checking the actual player auras.
-local function EffectDuration(id)
-    if id == 270226 then return 30 end -- Golden Banana doubles in Forest & Grassland.
-    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and Public(C_TooltipInfo.GetItemByID(id))
-    local lines = data and Public(data.lines)
-    local seconds = 1 -- allow time for the initial aura notification
+local TIME_UNITS = {
+    s = 1, sec = 1, secs = 1, second = 1, seconds = 1,
+    m = 60, min = 60, mins = 60, minute = 60, minutes = 60,
+    h = 3600, hr = 3600, hrs = 3600, hour = 3600, hours = 3600,
+}
+
+-- Read the effect, not the cooldown, periodic tick interval or cast time.
+-- Adjacent units form one duration (1 min 5 sec). Separate effects run in parallel.
+local function TextDuration(text)
+    text = text:gsub("%([^()]-cooldown[^()]*%)", ""):gsub("%([^()]- cd%)", "")
+    local longest, total, last, scale = 0, 0
+    for pos, amount, unit, after in text:gmatch("()(%d+%.?%d*)[%s%-]*(%a+)()") do
+        local factor = TIME_UNITS[unit]
+        if factor then
+            local prefix, suffix = text:sub(1, pos - 1), text:sub(after)
+            local gap = last and text:sub(last, pos - 1)
+            if gap and factor < scale and (gap:match("^[%s%.,]*$") or gap:match("^%s+and%s+$")) then
+                total = total + tonumber(amount) * factor
+            elseif not prefix:match("every%s*$") and not prefix:match("cooldown[%s:]*$")
+                and not suffix:match("^%.?%s*cooldown") and not suffix:match("^%.?%s*cast")
+                and not suffix:match("^%.?%s*cd%f[%A]") then
+                total = tonumber(amount) * factor
+            else
+                total = 0
+            end
+            last, scale = after, factor
+            longest = math.max(longest, total)
+        end
+    end
+    return longest
+end
+
+local function TooltipDuration(data)
+    local lines = Public(data) and Public(data.lines)
+    local seconds = 0
     for _, line in ipairs(lines or {}) do
         local text = Public(line) and Public(line.leftText)
-        if type(text) == "string" and text:match("^%s*[Uu]se%s*:") then
-            text = text:lower()
-            for _, prefix in ipairs({ "for", "lasts", "over" }) do
-                for amount, unit in text:gmatch("%f[%a]" .. prefix .. "%s+(%d+)%s+(%a+)") do
-                    if unit:match("^sec") then seconds = math.max(seconds, tonumber(amount))
-                    elseif unit:match("^min") then seconds = math.max(seconds, tonumber(amount) * 60) end
-                end
-            end
+        if type(text) == "string" then
+            text = text:lower():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+            if text:match("^%s*use%s*:") then seconds = math.max(seconds, TextDuration(text)) end
         end
     end
     return seconds
 end
 
-local function EffectUntil(id, start, now)
-    if start then
-        local hold = start + EffectDuration(id)
-        if hold > now then return hold end
+local function EffectDuration(id, slot)
+    if id == 270226 then return 30 end -- Golden Banana doubles in Forest & Grassland.
+    local seconds = 0
+    if C_TooltipInfo then
+        if C_TooltipInfo.GetItemByID then seconds = TooltipDuration(C_TooltipInfo.GetItemByID(id)) end
+        if seconds == 0 and slot and C_TooltipInfo.GetInventoryItem then
+            seconds = TooltipDuration(C_TooltipInfo.GetInventoryItem("player", slot))
+        end
     end
+    if seconds == 0 and C_Spell and C_Spell.GetSpellDescription then
+        local spell = UseSpell(id)
+        if type(spell) == "number" then
+            local ok, text = pcall(C_Spell.GetSpellDescription, spell)
+            if ok and type(Public(text)) == "string" then seconds = TextDuration(text:lower()) end
+        end
+    end
+    if id == 277844 then return math.max(10, seconds) end -- Mirage Mirror, even with private tooltip data.
+    return seconds
+end
+
+local function AuraUntil(id, now)
     local byIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     local list
     if not byIndex then
@@ -123,20 +162,41 @@ local function EffectUntil(id, start, now)
     if C_Item.GetItemSpell then name, spell = C_Item.GetItemSpell(id) end
     name, spell = Public(name), Public(spell)
     local itemName = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
+    local unreadable = false
     for index = 1, 255 do
         local ok, aura
         if list then ok, aura = true, list[index]
         else ok, aura = pcall(byIndex, "player", index, "HELPFUL") end
-        if not ok or (issecretvalue and issecretvalue(aura)) then return end
-        if not aura then return 0 end
-        local key, label = Public(aura.spellId), Public(aura.name)
-        if not key and not label then return end
-        if (key and key == spell) or (label and (label == name or label == itemName)) then
-            local expires = Public(aura.expirationTime)
-            if type(expires) == "number" and expires > now then return expires end
-            return -- wait for UNIT_AURA when the expiration time isn't readable
+        if not ok then return end
+        if issecretvalue and issecretvalue(aura) then
+            unreadable = true
+        elseif not aura then
+            if not unreadable then return 0 end
+            return
+        else
+            local key, label = Public(aura.spellId), Public(aura.name)
+            if not key and not label then unreadable = true end
+            if (key and key == spell) or (label and (label == name or label == itemName)) then
+                local expires = Public(aura.expirationTime)
+                if type(expires) == "number" and expires > now then return expires end
+                if not expires or expires == 0 then unreadable = true end
+            end
         end
     end
+end
+
+local function EffectUntil(id, slot, start, now, watch)
+    if start then
+        -- UNIT_AURA can fire repeatedly during a cooldown. Reuse the duration
+        -- of this activation, but retry if the tooltip wasn't ready.
+        local prior = Trink.cooldownWatch and Trink.cooldownWatch[slot]
+        local seconds = prior and prior.id == id and prior.start == start and prior.seconds
+        if not seconds then seconds = EffectDuration(id, slot) end
+        if seconds > 0 then watch.start, watch.seconds = start, seconds end
+        local hold = start + math.max(1, seconds)
+        if hold > now then return hold end
+    end
+    return AuraUntil(id, now)
 end
 
 -- Only the live plan requests a wake-up. A hover preview must never start
@@ -160,7 +220,7 @@ function Trink:CooldownSwapWindow(state, id, slot, held)
     local restoreAt = finish - EQUIP_DELAY
     if restoreAt <= state.now or (not held and restoreAt - state.now < MIN_USEFUL_TIME) then return end
     if slot then
-        local safe = EffectUntil(id, start, state.now)
+        local safe = EffectUntil(id, slot, start, state.now, state.watch[slot])
         if not safe or safe > state.now then
             if safe and safe < restoreAt then WakeAt(state, safe) end
             return
@@ -195,7 +255,7 @@ function Trink:CooldownEffectActive(state, id, slot)
     if not finish then return true end
     -- A short cooldown alone could be the equip lock. A matching buff
     -- still needs to finish before this slot can be restored.
-    local safe = EffectUntil(id, finish - start > EQUIP_DELAY and start or nil, state.now)
+    local safe = EffectUntil(id, slot, finish - start > EQUIP_DELAY and start or nil, state.now, state.watch[slot])
     WakeAt(state, safe or finish)
     return not safe or safe > state.now
 end
@@ -266,6 +326,11 @@ function Trink:OnUsePick(slot)
         and pick.id == Public(GetInventoryItemID("player", slot)) then return pick end
 end
 
+local function ClearEffect(slot)
+    activeEffects[slot] = nil
+    if Trink.db.cooldownEffects then Trink.db.cooldownEffects[slot] = nil end
+end
+
 -- A bag item becomes a temporary choice only once the client confirms the swap.
 function Trink:ConfirmOnUse(pending)
     local slot = pending.slot
@@ -276,12 +341,96 @@ function Trink:ConfirmOnUse(pending)
     picks[slot] = { id = pending.item, spellID = pending.pick.spellID, previous = previous }
     if pending.item == COMPASS then compassSince = GetTime() end
     self.db.suspend[slot], attempts[slot] = nil, nil
+    ClearEffect(slot)
 end
 
 local function Release(slot, pick)
     if Trink.db.onUseSlots[slot] ~= pick then return end
     Trink.db.onUseSlots[slot], attempts[slot] = nil, nil
+    ClearEffect(slot)
     if not InCombatLockdown() then Trink:Schedule(0) end
+end
+
+local function ServerTime()
+    return GetServerTime and GetServerTime() or GetTime()
+end
+
+-- A confirmed use is distinct from an attempt. Keep its slot protected even
+-- if the normal rule changes or the other slot is ready to swap first.
+local function WaitForEffect(slot, effect, delay, resuming)
+    activeEffects[slot] = effect
+    if not resuming then
+        -- Server time is in whole seconds. Round up so a reload cannot shorten the effect.
+        local expires = ServerTime() + math.ceil(delay) + (GetServerTime and 1 or 0)
+        if effect.pick then
+            effect.pick.effectExpires = expires
+        elseif Trink.db.cooldownEffects then
+            Trink.db.cooldownEffects[slot] = { id = effect.id, effectExpires = expires }
+        end
+    end
+    C_Timer.After(delay + .05, function()
+        if activeEffects[slot] ~= effect then return end
+        if effect.id ~= Public(GetInventoryItemID("player", slot))
+            or effect.pick ~= Trink:OnUsePick(slot) then
+            ClearEffect(slot)
+            return
+        end
+        local now = GetTime()
+        local expires = AuraUntil(effect.id, now) or 0
+        if effect.retry then
+            expires = math.max(expires, effect.retry + EffectDuration(effect.id, slot))
+            effect.retry = nil
+        end
+        if expires > now then
+            WaitForEffect(slot, effect, expires - now)
+        elseif effect.pick then
+            Release(slot, effect.pick)
+        else
+            ClearEffect(slot)
+            if not InCombatLockdown() then Trink:Schedule(0) end
+        end
+    end)
+end
+
+local function ConfirmUse(slot, id, pick)
+    attempts[slot] = nil
+    if id == COMPASS then
+        if pick then Release(slot, pick) end
+        return
+    end
+    local current = activeEffects[slot]
+    if current and current.id == id and current.pick == pick then return end
+    local seconds = EffectDuration(id, slot)
+    local effect = { id = id, pick = pick }
+    -- A buff or uncached tooltip can arrive just after the successful cast.
+    if seconds == 0 then effect.retry = GetTime() end
+    WaitForEffect(slot, effect, math.max(.1, seconds))
+end
+
+function Trink:UseEffectActive(slot, id, pick)
+    local effect = activeEffects[slot]
+    if effect and (effect.id ~= id or effect.pick ~= pick) then
+        ClearEffect(slot)
+        effect = nil
+    end
+    if not effect then
+        -- Resume a confirmed use after /reload without restarting its duration.
+        local saved = pick or (self.db.cooldownEffects and self.db.cooldownEffects[slot])
+        if not saved then return false end
+        if type(saved) ~= "table" or saved.id ~= id then ClearEffect(slot); return false end
+        if type(saved.effectExpires) ~= "number" then return false end
+        WaitForEffect(slot, { id = id, pick = pick }, math.max(0, saved.effectExpires - ServerTime()), true)
+    end
+    return true
+end
+
+-- Only monitor normal slots already involved in cooldown swapping.
+local function RotationItem(slot)
+    local watch = Trink.cooldownWatch and Trink.cooldownWatch[slot]
+    local swap = Trink.cooldownSwaps and Trink.cooldownSwaps[slot]
+    if not watch and not swap then return end
+    local id = Public(GetInventoryItemID("player", slot))
+    if (watch and watch.id == id) or (swap and swap.backup == id) then return id end
 end
 
 -- Player spell successes cover the bar, a keybind, a macro and other action bars.
@@ -297,7 +446,7 @@ function Trink:OnUseSucceeded(spellID)
             end
             if pick.spellID == spellID then
                 if attempts[slot] and GetTime() - attempts[slot].time < 1 then
-                    Release(slot, pick)
+                    ConfirmUse(slot, pick.id, pick)
                     return
                 end
                 if matched then return end
@@ -305,7 +454,24 @@ function Trink:OnUseSucceeded(spellID)
             end
         end
     end
-    if matched then Release(matched, self.db.onUseSlots[matched]) end
+    if matched then
+        local pick = self.db.onUseSlots[matched]
+        ConfirmUse(matched, pick.id, pick)
+    elseif self.cooldownWatch or self.cooldownSwaps then
+        for slot = 13, 14 do
+            local id = RotationItem(slot)
+            if id and not self:OnUsePick(slot) then
+                -- Use the same spell cache as the planner, without scanning
+                -- item tooltips on unrelated player casts.
+                local spell = useEffects[id]
+                if spell == nil or spell == true then
+                    spell = UseSpell(id)
+                    if type(spell) == "number" then useEffects[id] = spell end
+                end
+                if spell == spellID then ConfirmUse(slot, id) end
+            end
+        end
+    end
 end
 
 -- A macro or action bar need not fire Trink's PreClick. The Compass's full
@@ -343,14 +509,14 @@ function Trink:CheckOnUseCooldowns()
     end
     for slot, attempt in pairs(attempts) do
         local pick = self:OnUsePick(slot)
-        if pick ~= attempt.pick then
+        if pick ~= attempt.pick or (not pick and RotationItem(slot) ~= attempt.id) then
             attempts[slot] = nil
         else
             local start, duration = GetInventoryItemCooldown("player", slot)
             start, duration = Public(start), Public(duration)
             if start and duration and duration > 2 and start >= attempt.time - .1
                 and start <= attempt.time + 1 then
-                Release(slot, pick)
+                ConfirmUse(slot, attempt.id, pick)
             elseif GetTime() - attempt.time > 1 and not InCombatLockdown() then
                 attempts[slot] = nil
             end
@@ -362,12 +528,13 @@ function Trink:OnUsePressed(slot)
     -- A normal trinket in the other slot can also trigger a shared cooldown.
     attempts[slot == 13 and 14 or 13] = nil
     local pick = self:OnUsePick(slot)
-    if not pick or pick.id == COMPASS or not GetInventoryItemCooldown then return end
+    local id = pick and pick.id or RotationItem(slot)
+    if not id or id == COMPASS or not GetInventoryItemCooldown then return end
     local start, duration, enabled = GetInventoryItemCooldown("player", slot)
     start, duration, enabled = Public(start), Public(duration), Public(enabled)
     if not start or not duration or enabled == false or enabled == 0
         or start + duration > GetTime() then return end
-    attempts[slot] = { time = GetTime(), pick = pick }
+    attempts[slot] = { time = GetTime(), id = id, pick = pick }
 end
 
 local function Select(slot, item)

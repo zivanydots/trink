@@ -35,7 +35,7 @@
 
 ## Swap trinkets during long cooldowns
 
-After Golden Banana's buff ends, Trink can equip Zarla's Snack Pouch in the same slot. If the Banana's rule still applies, Trink can re-equip it up to 30 seconds before its cooldown ends to allow for the equip delay.
+After Golden Banana's buff ends, Trink can equip Zarla's Snack Pouch in the same slot. If you use the Pouch, Trink also waits for its effect to finish. If the Banana's rule still applies, Trink can re-equip it up to 30 seconds before its cooldown ends to allow for the equip delay.
 
 The default is **Keep equipped**. Open **Additional options → When on cooldown** in a supported rule, or right-click a default trinket and open **Swap to on cooldown**.
 
@@ -50,7 +50,7 @@ The movable two-slot bar shows your **equipped** trinkets and their cooldowns. C
 
 In **Settings → Keybindings**, click the key or **Unbound** beside a slot, press a key combination and click **Save**. Use **X** to clear a binding. Keys stay with their slots. **Currently equipped** shows which trinket each key will use.
 
-**Equip until used.** Outside combat, right-click either button to pick an on-use trinket from your bags. It stays in that slot across zone changes and battlegrounds. Activate it with a left-click or keybinding. Trink returns to your current rules or defaults when safe. To cancel, right-click and select **Return to normal**.
+**Equip until used.** Outside combat, right-click either button to pick an on-use trinket from your bags. It stays in that slot across zone changes and battlegrounds. Activate it with a left-click or keybinding. Trink waits for timed effects to finish before restoring your usual trinkets. For example, Mirage Mirror stays equipped for at least 10 seconds after use. To cancel, right-click and select **Return to normal**.
 
 For example, Smotts' Compass stays equipped after a failed search. Trink swaps back when the search succeeds or its three-minute cooldown starts.
 
@@ -86,7 +86,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.56 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.56/Trink-0.2.56-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.57 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.57/Trink-0.2.57-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
@@ -105,7 +105,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility and development
 
-Trink v0.2.56 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.57 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

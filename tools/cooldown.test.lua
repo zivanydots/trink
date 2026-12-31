@@ -196,19 +196,94 @@ event("UNIT_AURA", "player")
 advance(2)
 pair(SPARE, ICON, "recheck on aura change")
 
-first = setup()
-inventory[13] = USE
-first.id = USE
-C_TooltipInfo = { GetItemByID = function()
-    return { lines = { { leftText = "Use: Restores mana over 20 sec. (5 Min Cooldown)" } } }
-end }
-use(USE, 300)
-settle()
-advance(17)
-pair(USE, ICON, "keep a timed effect even if the buff uses another spell ID")
-advance(3)
-pair(SPARE, ICON, "only the effect duration, not the cooldown text, sets the hold")
-C_TooltipInfo = nil
+-- Without a matching aura, the Use line is the only evidence of a timed
+-- effect. The cooldown in parentheses must not extend that effect.
+do
+    local previousTooltip = C_TooltipInfo
+    local function tooltip(description)
+        C_TooltipInfo = { GetItemByID = function(id)
+            if id == USE then
+                return { lines = { { leftText = "Use: " .. description .. " (5 Min Cooldown)" } } }
+            end
+        end }
+    end
+    for _, spec in ipairs({
+        { "Restores mana over 20 sec.", 20 },
+        { "Increases dodge for the next 12 seconds.", 12 },
+        { "Increases armor for 1 min 5 sec.", 65 },
+        { "Increases resilience for 1 minute and 25 seconds.", 85 },
+        { "Increases agility for 15s.", 15 },
+        { "Restores 10 health every 2 sec for 8.5 sec.", 8.5 },
+        { "Grants a 10-second shield and increases haste for 15 sec.", 15 },
+        { "Instantly restores 500 mana.", 0 },
+    }) do
+        local description, seconds = spec[1], spec[2]
+        local active = setup()
+        active.id, inventory[13], bag = USE, USE, { 900, 901, SPARE }
+        tooltip(description)
+        local usedAt = now
+        use(USE, 300)
+        Trink:Evaluate()
+        if seconds > 0 then
+            advance(seconds - .01)
+            pair(USE, ICON, "protect the entire effect: " .. description)
+        end
+        advance(2)
+        pair(SPARE, ICON, "ignore cooldown text after effect: " .. description)
+        advance(usedAt + 269.99 - now)
+        pair(SPARE, ICON, "do not restore early: " .. description)
+        advance(2)
+        pair(USE, ICON, "restore on original timer: " .. description)
+        check(calls, 2, "one swap each way: " .. description)
+    end
+
+    -- The same protection applies when a backup is used just before the
+    -- original trinket is due back, even with no aura notification.
+    setup()
+    Trink.db.cooldownReplacements = { [BANANA] = USE }
+    tooltip("Increases dodge for the next 12 seconds.")
+    use(BANANA, 300, 60)
+    settle()
+    advance(205) -- Banana is due back in three seconds
+    pair(USE, ICON, "on-use replacement equipped")
+    use(USE, 300)
+    advance(11.99)
+    pair(USE, ICON, "do not cut the replacement effect short")
+    advance(2)
+    pair(BANANA, ICON, "restore when the replacement effect expires")
+    check(calls, 2, "one return after the replacement effect")
+
+    -- A confirmed use of the backup can look exactly like a short equip lock.
+    for _, viaClick in ipairs({ false, true }) do
+        setup()
+        Trink.db.cooldownReplacements = { [BANANA] = USE }
+        use(BANANA, 300, 60)
+        settle()
+        advance(205)
+        if viaClick then Trink:OnUsePressed(13) end
+        use(USE, 20)
+        if viaClick then Trink:CheckOnUseCooldowns()
+        else event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", effects[USE]) end
+        advance(11.99)
+        pair(USE, ICON, "short cooldown must not hide a confirmed use")
+        advance(2)
+        pair(BANANA, ICON, "restore after the short cooldown's effect")
+    end
+
+    -- A rule change should not bypass a cast already confirmed for the cooling original.
+    local active = setup()
+    active.id, inventory[13] = USE, USE
+    settle()
+    use(USE, 300)
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", effects[USE])
+    zone = "Tanaris"
+    event("ZONE_CHANGED_NEW_AREA")
+    advance(11.99)
+    pair(USE, 901, "only the slot with a live effect waits through a rule change")
+    advance(2)
+    pair(900, 901, "re-evaluate current rules once the effect ends")
+    C_TooltipInfo = previousTooltip
+end
 
 first = setup()
 instanceName, instanceType, instanceID = "Warsong Gulch", "pvp", 489
