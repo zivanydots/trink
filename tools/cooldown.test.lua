@@ -527,6 +527,17 @@ Trink.db.cooldownReplacements = { [BANANA] = SPARE }
 use(BANANA, 300, 60)
 settle()
 pair(900, 901, "explicit generic backup cannot bypass exact BG rules")
+local bgSpare = Trink.db.items[2]
+bgSpare.environment, bgSpare.instanceName, bgSpare.slotMode, bgSpare.slot = "instance", "All battlegrounds", "fixed", 13
+settle()
+pair(SPARE, 901, "explicit all BG backup can cover a named map trinket")
+Trink.db.cooldownReplacements = {}
+settle()
+pair(SPARE, 901, "automatic backup can also use the all BG rule")
+first.instanceName = "All battlegrounds"
+bgSpare.environment, bgSpare.instanceName = "forest", nil
+settle()
+pair(900, 901, "all BG profile excludes generic backups too")
 
 -- A default with a chosen replacement must notice a use even when the
 -- inventory and the set of matching rules never change.

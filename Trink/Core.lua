@@ -5,7 +5,7 @@ local LUFFA = 19141
 -- Suggested biomes alone allow additional locations outside that biome.
 Trink.REQUIRED_BIOMES = { [274648] = "desert" }
 local SUGGESTED = { [LUFFA] = "cleanse", [17744] = "cleanse",
-    [270226] = "forest", [270276] = "forest",
+    [270226] = "forest", [270275] = "forest", [270276] = "forest",
     [12846] = "argentdawn", [13209] = "argentdawn", [19812] = "argentdawn",
     [11122] = "mounted" }
 for id in pairs(Trink.MOVEMENT_TRINKETS) do SUGGESTED[id] = "movement" end
@@ -21,6 +21,7 @@ local REPORT_SLOTS = { 13, 14, 8, 10 }
 local WATER_EXIT_GRACE = 1.2
 local EXTRA_CATEGORIES = { raid = "raid", dungeon = "party",
     battleground = "pvp", zone = "none" }
+Trink.ALL_BATTLEGROUNDS = "All battlegrounds"
 
 function Trink:RecommendedEnvironment(id)
     return self.REQUIRED_BIOMES[id] or SUGGESTED[id]
@@ -71,12 +72,16 @@ function Trink:RequiresEnvironment(entry)
 end
 
 function Trink:ResetRecommendedRule(entry)
-    local recommended = self:RecommendedEnvironment(entry.id)
-    if not recommended then return end
+    local recommended = self:RecommendedEnvironment(entry.id) or "off"
     entry.environment = recommended
     entry.mountedOnly = self:IsRidingTrinket(entry.id) and recommended ~= "mounted"
     entry.customRule, entry.legacyRidingPlaces = nil, nil
     entry.zoneName, entry.instanceName, entry.instanceID, entry.instanceCategory = nil, nil, nil, nil
+    if recommended == "off" then
+        -- A Manual reset must not leave dormant places for the next custom rule.
+        entry.extraPlaces = {}
+        return 0
+    end
     -- Only clean up incompatible places on an explicit reset of the draft.
     local removed = 0
     local biome = self:RequiredBiome(entry)
@@ -100,6 +105,7 @@ local function InstanceKey(name)
     if key == "stormwind stockade" then return "stockade" end
     return key
 end
+Trink.InstanceKey = InstanceKey
 
 local function ZoneKey(name)
     if type(name) ~= "string" then return "" end
@@ -109,10 +115,27 @@ local function ZoneKey(name)
     return key
 end
 
-local function InstanceMatches(entry, instance, instanceID)
-    return (entry.instanceID and entry.instanceID == instanceID)
-        or (entry.instanceName and entry.instanceName ~= ""
-            and InstanceKey(entry.instanceName) == InstanceKey(instance))
+-- Within a BG, fill named map choices first, then use the general BG pair.
+local SPECIES, CREATURE, NAMED_BG, INSTANCE = -2, -1, 0, 1
+local function IsInstancePriority(priority)
+    return priority == NAMED_BG or priority == INSTANCE
+end
+
+local function InstancePriority(name, id, instanceType, instance, instanceID)
+    if name == Trink.ALL_BATTLEGROUNDS then
+        if instanceType == "pvp" then return INSTANCE end
+    elseif (id and id == instanceID) or (name and name ~= "" and InstanceKey(name) == InstanceKey(instance)) then
+        return instanceType == "pvp" and NAMED_BG or INSTANCE
+    end
+end
+
+local function PlacePriority(place, environment, instance, instanceID)
+    if EXTRA_CATEGORIES[place.category] ~= environment.instanceType then return end
+    if place.category == "zone" then
+        if ZoneKey(place.name) == ZoneKey(environment.zoneName) then return 2 end
+    else
+        return InstancePriority(place.name, place.instanceID, environment.instanceType, instance, instanceID)
+    end
 end
 
 local function Print(message)
@@ -752,11 +775,11 @@ function Trink:SetRuleSlot(index, slot)
     return true
 end
 
-local function AppendRule(items, id)
+local function NewRule(id, enabled)
     local recommended = Trink:RecommendedEnvironment(id) or "off"
-    items[#items + 1] = {
+    return {
         id = id, slot = 14, slotMode = "auto",
-        environment = recommended, enabled = true,
+        environment = recommended, enabled = enabled,
         unequipOnTarget = TargetSetting(id),
         movementDelay = Trink.MOVEMENT_TRINKETS[id] and Trink:MovementDelay() or nil,
         autoStoreInBank = true, mountedOnly = Trink:IsRidingTrinket(id) and recommended ~= "mounted",
@@ -770,11 +793,11 @@ function Trink:AddItem(id)
     for _, entry in ipairs(self.db.items) do
         if entry.id == id then return false, "That trinket is already in the list." end
     end
-    if #self.db.items >= MAX_RULES then return false, "The list is full (" .. MAX_RULES .. " rules)." end
+    if #self.db.items >= MAX_RULES then return false, "The list is full (" .. MAX_RULES .. " trinkets)." end
     for _, slot in ipairs(SLOTS) do
         if self.db.defaults[slot] == id then self.db.defaults[slot] = nil end
     end
-    AppendRule(self.db.items, id)
+    self.db.items[#self.db.items + 1] = NewRule(id, true)
     self.firstSetup = nil
     self:BalanceRuleSlots()
     if self.RefreshPanel then self:RefreshPanel() end
@@ -801,7 +824,7 @@ function Trink:LoadBagTrinkets()
                 seen[id] = true
                 if self:IsTrinket(id) then
                     if #items < MAX_RULES then
-                        AppendRule(items, id)
+                        items[#items + 1] = NewRule(id, true)
                         added = added + 1
                     else
                         overflow = overflow + 1
@@ -816,20 +839,26 @@ function Trink:LoadBagTrinkets()
         self:Schedule(0)
     end
     if overflow > 0 then
-        return added, "Added " .. added .. ". Skipped " .. overflow .. " at the " .. MAX_RULES .. "-rule limit."
+        return added, "Added " .. added .. ". Skipped " .. overflow .. " at the " .. MAX_RULES .. "-trinket limit."
     end
     if added == 0 then return 0, "No new trinkets found in your bags." end
-    return added, "Added " .. added .. (added == 1 and " trinket." or " trinkets.") .. " Review the rules and click Save."
+    return added, "Added " .. added .. (added == 1 and " trinket." or " trinkets.") .. " Review the list and click Save."
 end
 
-function Trink:MoveRule(from, to)
+function Trink:MoveRule(from, to, swap)
     if InCombatLockdown() then return false end
     local items = self.db.items
     if type(from) ~= "number" or type(to) ~= "number"
         or from < 1 or from > #items or to < 1 or to > #items
         or from ~= math.floor(from) or to ~= math.floor(to) then return false end
     if from ~= to then
-        table.insert(items, to, table.remove(items, from))
+        -- Priority arrows leave intervening Manual and disabled rows in place.
+        -- Dragging inserts the row at the exact position the player chose.
+        if swap then
+            items[from], items[to] = items[to], items[from]
+        else
+            table.insert(items, to, table.remove(items, from))
+        end
         self:BalanceRuleSlots()
         if self.RefreshPanel then self:RefreshPanel() end
         self:Schedule(0)
@@ -844,11 +873,11 @@ function Trink:TrackPriorityChanges(previous)
     for index, entry in ipairs(previous) do rank[entry.id] = index end
     local items = self.db.items
     for index, first in ipairs(items) do
-        if first.enabled and first.slotMode == "auto" and rank[first.id] then
+        if first.enabled and first.environment ~= "off" and first.slotMode == "auto" and rank[first.id] then
             local waiting = self.priorityChanges and self.priorityChanges[first.id]
             for nextIndex = index + 1, #items do
                 local second = items[nextIndex]
-                if second.enabled and second.slotMode == "auto" and rank[second.id]
+                if second.enabled and second.environment ~= "off" and second.slotMode == "auto" and rank[second.id]
                     and (rank[first.id] > rank[second.id] or (waiting and waiting[second.id])) then
                     changes[first.id] = changes[first.id] or {}
                     changes[first.id][second.id] = true
@@ -872,17 +901,10 @@ function Trink:SetDefault(slot, id)
     else
         for index, entry in ipairs(self.db.items) do
             if entry.id == id then
-                table.remove(self.db.items, index)
                 if old then
-                    table.insert(self.db.items, index, {
-                        id = old, slot = 14, slotMode = "auto",
-                        environment = (old == LUFFA or self.MOVEMENT_TRINKETS[old]) and SUGGESTED[old] or "off",
-                        unequipOnTarget = TargetSetting(old),
-                        movementDelay = self.MOVEMENT_TRINKETS[old] and self:MovementDelay() or nil,
-                        enabled = false,
-                        autoStoreInBank = true,
-                        mountedOnly = false,
-                    })
+                    self.db.items[index] = NewRule(old, false)
+                else
+                    table.remove(self.db.items, index)
                 end
                 break
             end
@@ -917,7 +939,7 @@ function Trink:HoldWaterExit(water)
     return self.waterHeld == true
 end
 
-function Trink:ReadEnvironment()
+local function ReadArea(self)
     local zone = GetZoneText() or ""
     local subzone = GetSubZoneText() or ""
     local instance, instanceID, instanceType = "", nil, "none"
@@ -940,6 +962,11 @@ function Trink:ReadEnvironment()
     environment.water = self:HoldWaterExit(environment.rawWater)
     environment.mounted = mounted == true
     environment.movement, environment.mountedBlocked = self:ReadMovement(environment.mounted)
+    return environment, zone, subzone, instance, instanceID, instanceType
+end
+
+function Trink:ReadEnvironment()
+    local environment, zone, subzone, instance, instanceID, instanceType = ReadArea(self)
     environment.target = self:ReadTarget(environment)
     environment.zoneName, environment.instanceType = zone, instanceType
     local area = ZoneKey(zone)
@@ -952,7 +979,7 @@ function Trink:ReadEnvironment()
     local key
     if battlegroundProfile then
         -- Mount, water and subzone changes do not end a manual pause inside
-        -- an exact battleground loadout. Leaving the BG changes this key.
+        -- a battleground loadout. Leaving the BG changes this key.
         key = "battleground\031" .. tostring(instanceID or "") .. "\031" .. InstanceKey(instance)
     else
         key = zone .. "\031" .. subzone .. "\031" .. instance .. "\031"
@@ -968,55 +995,13 @@ local function MountedRulePaused(entry, environment)
     return environment.mountedBlocked and entry.unequipOnTarget and Trink:IsRidingRule(entry)
 end
 
-function Trink:HasBattlegroundRule(environment, instance, instanceID)
-    for _, entry in ipairs(self.db.items) do
-        if entry.enabled and self:ItemAvailable(entry.id)
-            and not MountedRulePaused(entry, environment)
-            and (not self:RequiresEnvironment(entry) or environment[entry.environment])
-            and (entry.environment ~= "movement" or environment.movement and environment.movement[entry.id])
-            and (not entry.mountedOnly or environment.mounted) then
-            local excluded = false
-            for _, place in ipairs(entry.extraPlaces or {}) do
-                if place.negative and EXTRA_CATEGORIES[place.category] == environment.instanceType then
-                    excluded = place.category == "zone"
-                        and ZoneKey(place.name) == ZoneKey(environment.zoneName)
-                        or place.category ~= "zone"
-                        and InstanceMatches({ instanceName = place.name,
-                            instanceID = place.instanceID }, instance, instanceID)
-                    if excluded then break end
-                end
-            end
-            if not excluded then
-            if entry.environment == "instance" and InstanceMatches(entry, instance, instanceID) then
-                return true
-            end
-            if entry.environment ~= "off" and not (entry.environment == "mounted" and entry.legacyRidingPlaces) then
-                for _, place in ipairs(entry.extraPlaces or {}) do
-                    if place.category == "battleground" and not place.negative
-                        and InstanceMatches({ instanceName = place.name,
-                            instanceID = place.instanceID }, instance, instanceID) then return true end
-                end
-            end
-            end
-        end
-    end
-    return false
-end
-
 local function MatchingPriority(entry, environment, instance, instanceID)
     if MountedRulePaused(entry, environment) then return nil end
     if entry.mountedOnly and not environment.mounted then return nil end
     local limited = false
     for _, place in ipairs(entry.extraPlaces or {}) do
-        if not place.negative then limited = true end
-        if place.negative and EXTRA_CATEGORIES[place.category] == environment.instanceType then
-            local excluded = place.category == "zone"
-                and ZoneKey(place.name) == ZoneKey(environment.zoneName)
-                or place.category ~= "zone"
-                and InstanceMatches({ instanceName = place.name,
-                    instanceID = place.instanceID }, instance, instanceID)
-            if excluded then return nil end
-        end
+        if not place.negative then limited = true
+        elseif PlacePriority(place, environment, instance, instanceID) then return nil end
     end
     local matches = environment[entry.environment]
     local required = Trink:RequiresEnvironment(entry)
@@ -1033,17 +1018,16 @@ local function MatchingPriority(entry, environment, instance, instanceID)
         -- A listed place limits where this rule may run. The debuff check
         -- still applies even for an exact zone or instance match.
         matches = not limited or environment.cleanse == true
-    elseif entry.environment == "instance" then
-        matches = InstanceMatches(entry, instance, instanceID)
     elseif entry.environment == "zone" then
         local wanted = ZoneKey(entry.zoneName)
         matches = environment.instanceType == "none" and wanted ~= ""
             and wanted == ZoneKey(environment.zoneName)
     end
     local priority
-    if matches == true then
-        if entry.environment == "instance" then priority = 1
-        elseif entry.environment == "zone" or entry.environment == "argentdawn" then priority = 2
+    if entry.environment == "instance" then
+        priority = InstancePriority(entry.instanceName, entry.instanceID, environment.instanceType, instance, instanceID)
+    elseif matches == true then
+        if entry.environment == "zone" or entry.environment == "argentdawn" then priority = 2
         elseif entry.environment == "water" or entry.environment == "cleanse" or entry.environment == "movement"
             or entry.environment == "mounted"
             or entry.mountedOnly then priority = 3
@@ -1058,29 +1042,28 @@ local function MatchingPriority(entry, environment, instance, instanceID)
     end
     if entry.environment ~= "off" and (entry.environment ~= "mounted" or required) then
         for _, place in ipairs(entry.extraPlaces or {}) do
-            if not place.negative and EXTRA_CATEGORIES[place.category] == environment.instanceType then
-                local found
-                if place.category == "zone" then
-                    found = ZoneKey(place.name) == ZoneKey(environment.zoneName)
-                else
-                    found = InstanceMatches({ instanceName = place.name,
-                        instanceID = place.instanceID }, instance, instanceID)
-                end
-                if found then
-                    local candidate = place.category == "zone" and 2 or 1
-                    if not priority or candidate < priority then priority = candidate end
-                end
+            if not place.negative then
+                local candidate = PlacePriority(place, environment, instance, instanceID)
+                if candidate and (not priority or candidate < priority) then priority = candidate end
             end
         end
     end
-    -- Only explicitly selected battleground rules participate in an exact
-    -- BG loadout. Elsewhere, a matching enemy takes priority over places.
+    -- Battleground selections keep their map priority. Elsewhere, a
+    -- matching enemy takes priority over places.
     if priority and Trink.TARGET_LABELS[entry.environment]
-        and not (priority == 1 and environment.instanceType == "pvp") then
-        if entry.environment == "murloc" or entry.environment == "troll" then return -1 end
-        return 0
+        and not (IsInstancePriority(priority) and environment.instanceType == "pvp") then
+        return Trink:IsSpeciesRule(entry.environment) and SPECIES or CREATURE
     end
     return priority
+end
+
+function Trink:HasBattlegroundRule(environment, instance, instanceID)
+    if environment.instanceType ~= "pvp" then return false end
+    for _, entry in ipairs(self.db.items) do
+        if entry.enabled and IsInstancePriority(MatchingPriority(entry, environment, instance, instanceID))
+            and self:ItemAvailable(entry.id) then return true end
+    end
+    return false
 end
 
 local function HasManualSlot(db)
@@ -1141,11 +1124,11 @@ local function PriorityPlan(self, environment, instance, instanceID, exactOnly, 
 
     -- Rank by condition specificity, then by the visible row order. A missing
     -- row or another copy of an already selected item cannot consume a slot.
-    local firstPass = 1
+    local firstPass = environment.instanceType == "pvp" and NAMED_BG or INSTANCE
     if environment.target and not exactOnly then
-        firstPass = (environment.murloc or environment.troll) and -1 or 0
+        firstPass = self:IsSpeciesRule(environment.target) and SPECIES or CREATURE
     end
-    for pass = firstPass, exactOnly and 1 or 4 do
+    for pass = firstPass, exactOnly and INSTANCE or 4 do
         for _, entry in ipairs(self.db.items) do
             local fixed = entry.slotMode ~= "auto"
             local wanted = fixed and entry.slot or nil
@@ -1257,7 +1240,7 @@ local function CooldownBackup(self, state, plan, slot, original, finish, environ
         end
         local restricted = exactOnly and environment.instanceType == "pvp"
         if (not restricted or (match and (match.slotMode == "auto" or match.slot == slot)
-            and MatchingPriority(match, environment, instance, instanceID) == 1))
+            and IsInstancePriority(MatchingPriority(match, environment, instance, instanceID))))
             and available(preferred, match) then
             return preferred, { id = preferred, environment = "cooldown", slotMode = "fixed", slot = slot,
                 swapOnCooldown = match and match.swapOnCooldown }
@@ -1278,7 +1261,7 @@ local function CooldownBackup(self, state, plan, slot, original, finish, environ
         if entry.enabled and (entry.slotMode == "auto" or entry.slot == slot)
             and (not allowed or allowed(entry)) then
             local priority = MatchingPriority(entry, environment, instance, instanceID)
-            if priority and (not exactOnly or priority == 1)
+            if priority and (not exactOnly or IsInstancePriority(priority))
                 and (not rank or priority < rank or (priority == rank and entry.id == current
                     and best.slotMode == "auto" and keepOnUse()))
                 and available(entry.id, entry) and (entry.environment ~= "cleanse"
@@ -1435,7 +1418,8 @@ function Trink:PreviewRulePair(hovered)
         end
         if hovered.environment == "instance" then
             instance, instanceID = hovered.instanceName or "", hovered.instanceID
-            environment.instanceType = "party"
+            environment.instanceType = (instance == self.ALL_BATTLEGROUNDS or hovered.instanceCategory == "battleground")
+                and "pvp" or "party"
         elseif hovered.environment == "zone" then
             environment.zoneName = hovered.zoneName or ""
         end
@@ -1907,32 +1891,47 @@ local function SlotStatus(slot, default, managed, note)
     return text
 end
 
+local function DescribeArea(env, zone, subzone)
+    local area = zone ~= "" and zone or "unknown"
+    if subzone ~= "" then area = area .. " / " .. subzone end
+    local matches = {}
+    for _, biome in ipairs(Trink.BIOMES) do
+        if env[biome.key] then matches[#matches + 1] = biome.label end
+    end
+    if env.water then matches[#matches + 1] = "Water" end
+    if env.mounted then matches[#matches + 1] = "Mounted" end
+    if env.movement then matches[#matches + 1] = "Movement" end
+    return area, #matches > 0 and table.concat(matches, ", ") or "none"
+end
+
+function Trink:Where()
+    local area, matches = DescribeArea(ReadArea(self))
+    Print("Area: " .. area .. ".")
+    Print("Matches: " .. matches .. ".")
+end
+
 function Trink:Status()
     local env, key, zone, subzone, instance, instanceID = self:ReadEnvironment()
     local kind, related, creatureID, reason = self:TargetInfo()
     if kind then
         local detail = ""
-        if kind == "humanoid" then
-            detail = related and (" (" .. self.TARGET_LABELS[related] .. ")") or " (no Murloc or Troll match)"
+        if related then
+            detail = " (" .. self.TARGET_LABELS[related] .. ")"
+        elseif kind == "humanoid" then
+            detail = " (no species match)"
+        elseif kind == "demon" then
+            detail = " (no Satyr match)"
         end
         local npc = creatureID and (" (NPC " .. creatureID .. ")") or ""
         Print("Target: " .. self.TARGET_LABELS[kind] .. detail .. npc .. ".")
     else
         Print("Target: " .. (reason or "none") .. ".")
     end
-    local matches = {}
-    for _, biome in ipairs(self.BIOMES) do
-        if env[biome.key] then matches[#matches + 1] = biome.label end
-    end
-    if env.water then matches[#matches + 1] = "Water" end
-    if env.mounted then matches[#matches + 1] = "Mounted" end
-    if env.movement then matches[#matches + 1] = "Movement" end
+    local area, matches = DescribeArea(env, zone, subzone)
     local mapID = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    Print("Area: " .. (zone ~= "" and zone or "unknown") ..
-        (subzone ~= "" and " / " .. subzone or "") .. " (map " .. tostring(mapID or "?") .. ").")
+    Print("Area: " .. area .. " (map " .. tostring(mapID or "?") .. ").")
     if instance ~= "" then Print("Instance: " .. instance .. " (" .. tostring(instanceID or "?") .. ").") end
-    Print("Matches: " .. (#matches > 0 and table.concat(matches, ", ") or "none") ..
-        "; auto " .. (self.db.enabled and "on" or "off") .. ".")
+    Print("Matches: " .. matches .. "; auto " .. (self.db.enabled and "on" or "off") .. ".")
     if OnTaxi() then Print("Automatic swaps paused until the flight path ends.") end
     for _, slot in ipairs(SLOTS) do
         local note
@@ -1949,7 +1948,9 @@ SlashCmdList.TRINK = function(input)
     local command = string.match(string.lower(input or ""), "^(%S*)")
     if command == "" then
         Trink:TogglePanel()
-    elseif command == "status" or command == "where" then
+    elseif command == "where" then
+        Trink:Where()
+    elseif command == "status" then
         Trink:Status()
     elseif command == "timing" then
         local timing = Trink.movementTiming
@@ -1983,7 +1984,7 @@ SlashCmdList.TRINK = function(input)
             Print("Left current trinkets in place; auto paused here until the environment changes.")
         end
     else
-        Print("Commands: /trink (list), /trink status, /trink timing, /trink on, /trink off, /trink forget")
+        Print("Commands: /trink (list), /trink where, /trink status, /trink timing, /trink on, /trink off, /trink forget")
     end
 end
 
@@ -2029,13 +2030,16 @@ frame:SetScript("OnEvent", function(_, event, ...)
         -- Upgrade the old Luffa suggestion once per character. A later
         -- choice of Water must survive saves, reloads and new sessions.
         local migrateLuffa = TrinkDB.luffaCleanseMigrated ~= true
+        local previousRecommendations = tonumber(TrinkDB.recommendationRevision)
+            or (TrinkDB.tabletMedallionDefaultsApplied and 1 or 0)
         for _, entry in ipairs(TrinkDB.items) do
-            -- Suggest a target once for unconfigured items. Keep existing
-            -- location rules, bank status, disabled rows and later opt-outs.
-            if not TrinkDB.targetDefaultsApplied and Trink.TARGET_TRINKETS[entry.id]
-                and entry.environment == "off" and not entry.customRule and #entry.extraPlaces == 0
+            -- Apply only the new recommendations to previously upgraded characters.
+            local suggest = (not TrinkDB.targetDefaultsApplied and Trink.TARGET_TRINKETS[entry.id])
+                or (previousRecommendations < 1 and (entry.id == 260205 or entry.id == 270275))
+                or (previousRecommendations < 2 and entry.id == 269741)
+            if suggest and entry.environment == "off" and not entry.customRule and #entry.extraPlaces == 0
                 and not entry.zoneName and not entry.instanceName and not entry.instanceID then
-                entry.environment = Trink.TARGET_TRINKETS[entry.id]
+                entry.environment = Trink:RecommendedEnvironment(entry.id)
             end
             -- Enable both riding trinkets once, including disabled rules.
             -- Subsequent logins must respect the player's saved opt-outs.
@@ -2060,6 +2064,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
         TrinkDB.luffaCleanseMigrated = true
         TrinkDB.targetDefaultsApplied = true
+        TrinkDB.recommendationRevision = math.max(previousRecommendations, 2)
         TrinkDB.ridingTargetDefaultsApplied = true
         TrinkDB.ridingPlacesMigrated = true
         TrinkDB.baseline = type(TrinkDB.baseline) == "table" and TrinkDB.baseline or {}

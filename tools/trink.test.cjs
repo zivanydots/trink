@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.54\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.54');
+if (!/^## Version: 0\.2\.55\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.55');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -473,7 +473,7 @@ function menuItemLabel(id)
   return "|T" .. C_Item.GetItemIconByID(id) .. ":16:16|t  " .. C_Item.GetItemNameByID(id)
 end
 function checkItemHover(menu, label, id, detail)
-  if not menu.Off then assert(not menu.tooltips.Automatic, "Automatic has no trinket tooltip") end
+  if not menu["Keep equipped"] then assert(not menu.tooltips["Next matching rule"], "Next matching rule has no trinket tooltip") end
   GameTooltip:SetText("previous item")
   menu.tooltips[label](GameTooltip)
   assert(GameTooltip.text == C_Item.GetItemNameByID(id) and not GameTooltip.link
@@ -591,6 +591,90 @@ end
   }
 }
 
+// Start with a recommended creature rule and edit it through the same menus as the player.
+const targetEditorUI = mockWorld();
+try {
+  run(targetEditorUI, `
+local lichbane, pouch = 275347, 276744
+local itemName = C_Item.GetItemNameByID
+C_Item.GetItemNameByID = function(id)
+  return id == lichbane and "Lichbane" or id == pouch and "Zarla's Snack Pouch" or itemName(id)
+end
+bag = { lichbane, pouch }
+TrinkDB = { items = { { id = lichbane, environment = "undead", slotMode = "auto" } } }
+local function click(widget) widget.scripts.OnClick(widget) end
+local function menu(widget) return contextMenu(widget, "OnClick", "LeftButton") end
+local function open()
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  Trink:TogglePanel()
+  click(TrinkOptions.rows[1].rule)
+  assert(not Trink:OptionsDirty())
+  return TrinkOptions.ruleEditor
+end
+local editor = open()
+local function addDungeon(name)
+  click(editor.tabs.dungeon)
+  editor.extraPlace:SetText(name)
+  click(editor.add)
+end
+local function summary(text) assert(editor.summary.text == text, editor.summary.text) end
+local anywhere = "Equip Lichbane when targeting Undead anywhere."
+local include = "Only in selected locations"
+local exclude = "Everywhere except selected locations"
+local mixed = "Include and exclude locations"
+assert(editor.kind.text == "Targeting a creature" and editor.biome:IsShown() and editor.biome.text == "Undead")
+assert(editor.locationMode.text == "Anywhere" and not editor.extraPlace:IsShown()
+  and not editor.tableBacking:IsShown() and #editor.configured == 0)
+summary(anywhere)
+local choices = menu(editor.locationMode)
+assert(#choices.order == 3 and choices.Anywhere and choices[include] and choices[exclude])
+choices[include]()
+assert(editor.extraPlace:IsShown() and not editor.extraNegative:IsShown() and not Trink:OptionsDirty(),
+  "opening the optional picker does not edit the rule")
+choices[exclude]()
+assert(editor.locationMode.text == include, "ignore a stale mode selection")
+addDungeon("Scholomance")
+summary("Equip Lichbane when targeting Undead in Scholomance.")
+addDungeon("Stratholme")
+local pair = "Equip Lichbane when targeting Undead in Scholomance or Stratholme."
+summary(pair)
+assert(#editor.configured == 2 and #TrinkDB.items[1].extraPlaces == 0)
+menu(editor.cooldownReplacement)[menuItemLabel(pouch)].choose()
+assert(editor.summary.text:find("Zarla's Snack Pouch", 1, true))
+menu(editor.cooldownReplacement)["Next matching rule"].choose()
+assert(editor.summary.text:find("next matching rule", 1, true))
+menu(editor.cooldownReplacement)["Keep equipped"].choose()
+summary(pair)
+menu(editor.locationMode)[exclude]()
+assert(not editor.extraNegative:IsShown() and Trink.db.items[1].extraPlaces[1].negative
+  and Trink.db.items[1].extraPlaces[2].negative and editor.summary.text:find("except in Scholomance", 1, true))
+menu(editor.locationMode)[include]()
+summary(pair)
+menu(editor.locationMode)[mixed]()
+editor.extraNegative:SetChecked(true)
+addDungeon("Dire Maul")
+assert(editor.summary.text:find("except in Dire Maul", 1, true))
+click(editor.done)
+assert(#TrinkDB.items[1].extraPlaces == 0, "Done only edits the draft")
+assert(Trink:FinishOptions(true))
+editor = open()
+assert(editor.locationMode.text == mixed and editor.extraNegative:IsShown() and #editor.configured == 3)
+assert(not Trink.db.items[1].extraPlaces[1].negative and Trink.db.items[1].extraPlaces[3].negative)
+menu(editor.locationMode).Anywhere()
+summary(anywhere)
+assert(#Trink.db.items[1].extraPlaces == 0 and not editor.tableBacking:IsShown() and not editor.extraPlace:IsShown())
+menu(editor.locationMode)[mixed]()
+assert(not Trink:OptionsDirty() and #editor.configured == 3 and editor.configured[3].negative,
+  "restore mixed choices directly after collapsing the location list")
+menu(editor.locationMode).Anywhere()
+assert(Trink:FinishOptions(false))
+assert(#TrinkDB.items[1].extraPlaces == 3 and TrinkDB.items[1].extraPlaces[3].negative,
+  "discarding an Anywhere change keeps saved mixed locations intact")
+`, 'Live target rule summary, location modes and cooldown choices');
+} finally {
+  lua.lua_close(targetEditorUI);
+}
+
 // Start with an empty item cache so a passive or uncached item cannot inherit
 // the previously edited trinket's cooldown picker in the shared rule editor.
 const cooldownUI = mockWorld();
@@ -623,8 +707,8 @@ local editor, save = TrinkOptions.ruleEditor, TrinkOptions.saveButton
 local picker, label, pouchName = editor.cooldownReplacement, editor.replacementLabel, menuItemLabel(pouch)
 local function choices(expected)
   local menu = contextMenu(picker, "OnClick", "LeftButton")
-  assert(menu.title == "When on cooldown" and #menu.titles == 1
-    and menu.order[1] == "Off" and menu.order[2] == "Automatic" and not menu["Swap to on cooldown"],
+  assert(menu.title == "When on cooldown" and #menu.titles == 2 and menu.titleAt[3] == "Swap to..."
+    and menu.order[1] == "Keep equipped" and menu.order[2] == "Next matching rule" and not menu["Swap to on cooldown"],
     "the rule picker opens directly onto the cooldown choices")
   if expected then
     assert(menu[expected] and menu[expected].selected(), "expected the selected rule option " .. expected)
@@ -636,34 +720,24 @@ local function choices(expected)
 end
 local function checkPickerPlacement()
   assert(label:IsShown() and label:GetText() == "When on cooldown" and picker:IsShown()
-    and label.anchorX >= 12 and picker.anchorX >= 12
-    and picker.anchorX + picker.width <= editor.width - 12 and picker.width <= 236
-    and picker.anchorY - picker.height > editor.topDivider.anchorY,
-    "keep the cooldown label and button inside the editor above the divider")
+    and label.anchorX == 12 and picker.anchorX == 149 and picker.anchorX > label.anchorX + label:GetStringWidth()
+    and math.abs(label.anchorY - picker.anchorY) <= 8
+    and picker.anchorX + picker.width <= editor.width - 12 and picker.width <= 320
+    and picker.anchorY < editor.topDivider.anchorY and picker.anchorY - picker.height > -editor.height,
+    "the cooldown control stays on one row below the equip condition and location section")
   assert(picker.label and picker.label:GetText() == picker:GetText()
-    and picker.width == math.min(236, math.ceil(picker.label:GetUnboundedStringWidth()) + 20)
+    and picker.width == math.min(320, math.ceil(picker.label:GetUnboundedStringWidth()) + 20)
     and picker.label.width == picker.width - 20,
     "the clickable value fits its text and reserves room for the dropdown arrow")
-  if not editor.biome:IsShown() then
-    assert(label.anchorX == 244 and picker.anchorX == 244
-      and label.anchorY == -45 and picker.anchorY == -62
-      and label.anchorY == editor.ruleLabel.anchorY and picker.anchorY == editor.kind.anchorY,
-      "align When on cooldown with Equip when beside the recommended rule")
-  elseif not editor.showMovementSpeed:IsShown() then
-    assert(label.anchorX == 12 and picker.anchorX > label.anchorX + label:GetStringWidth()
-      and math.abs(label.anchorY - picker.anchorY) <= 8 and picker.anchorY < editor.biome.anchorY - editor.biome.height,
-      "a custom biome puts When on cooldown inline on the next row")
-  else
-    local speed = editor.showMovementSpeed
-    assert(speed.anchorX == 12 and label.anchorX == 244 and picker.anchorX == 244
-      and speed.anchorX + speed.width + speed.caption:GetStringWidth() < label.anchorX
-      and speed.anchorY < editor.biome.anchorY - editor.biome.height
-      and label.anchorY < editor.biome.anchorY - editor.biome.height and picker.anchorY < label.anchorY,
-      "custom Stopwatch speed and cooldown options share the space below the biome")
+  local speed = editor.showMovementSpeed
+  if speed:IsShown() then
+    assert(speed.anchorX == 12 and speed.anchorY < editor.topDivider.anchorY
+      and (speed.anchorY - speed.height >= picker.anchorY or picker.anchorY - picker.height >= speed.anchorY),
+      "a custom Stopwatch keeps its speed checkbox separate from the cooldown picker")
   end
 end
-assert(not editor.swapOnCooldown and picker:GetText() == "Off",
-  "a single compact picker replaces the checkbox and starts Off")
+assert(not editor.swapOnCooldown and picker:GetText() == "Keep equipped",
+  "a single compact picker replaces the checkbox and starts Keep equipped")
 checkPickerPlacement()
 local offWidth = picker.width
 local function checkPickerColour(green, blue)
@@ -684,7 +758,15 @@ picker:Hide()
 checkPickerColour(1, 1)
 assert(not GameTooltip:IsShown(), "hiding a hovered picker dismisses its help")
 picker:Show()
-local menu = choices("Off")
+do
+  local original = bag
+  bag = { banana }
+  local empty = contextMenu(picker, "OnClick", "LeftButton")
+  assert(#empty.titles == 1 and empty.title == "When on cooldown" and #empty.order == 2,
+    "omit the Swap to heading when there are no replacements")
+  bag = original
+end
+local menu = choices("Keep equipped")
 assert(menu[pouchName] and not menu[menuItemLabel(banana)] and not menu[C_Item.GetItemNameByID(banana)],
   "a rule can pick a bag trinket without a rule, but never itself")
 assert(#menu.order == 7)
@@ -693,30 +775,31 @@ for index, id in ipairs({ luffa, icon, pouch, watch, delayed }) do
 end
 checkItemHover(menu, menuItemLabel(icon), icon, "Equip: Passive")
 checkItemHover(menu, pouchName, pouch, "Use: Test effect " .. pouch)
-GameTooltip:SetText("Automatic")
-menu.tooltips.Automatic(GameTooltip)
+GameTooltip:SetText("Next matching rule")
+menu.tooltips["Next matching rule"](GameTooltip)
 assert(GameTooltip.lines:find("matching rule", 1, true) and GameTooltip.allLinesWhite,
-  "the rule's Automatic option explains the normal priority fallback")
+  "the rule's Next matching rule option explains the normal priority fallback")
 combat = true
-menu.Automatic.choose()
+menu["Next matching rule"].choose()
 menu[pouchName].choose()
 combat = false
 assert(not Trink.db.items[1].swapOnCooldown and not Trink.db.cooldownReplacements[banana]
-  and not Trink:OptionsDirty() and picker:GetText() == "Off", "combat locks an open rule picker")
-choices("Off").Automatic.choose()
+  and not Trink:OptionsDirty() and picker:GetText() == "Keep equipped", "combat locks an open rule picker")
+choices("Keep equipped")["Next matching rule"].choose()
 assert(Trink.db.items[1].swapOnCooldown and not TrinkDB.items[1].swapOnCooldown and save.enabled
-  and picker:GetText() == "Automatic" and not Trink.db.cooldownReplacements[banana])
+  and picker:GetText() == "Next matching rule" and not Trink.db.cooldownReplacements[banana])
 local automaticWidth = picker.width
-assert(automaticWidth > offWidth, "the picker widens from Off to Automatic")
+assert(automaticWidth > offWidth, "the picker widens from Keep equipped to Next matching rule")
 checkPickerPlacement()
-choices("Automatic").Off.choose()
+choices("Next matching rule")["Keep equipped"].choose()
 assert(not Trink:OptionsDirty() and not save.enabled, "undoing the opt-in must leave the draft clean")
-choices("Off")[pouchName].choose()
+choices("Keep equipped")[pouchName].choose()
 assert(picker:GetText() == pouchName and Trink.db.items[1].swapOnCooldown and not TrinkDB.items[1].swapOnCooldown
   and Trink.db.cooldownReplacements[banana] == pouch and not TrinkDB.cooldownReplacements[banana],
-  "choosing the Pouch directly from Off enables the editable Banana rule")
+  "choosing the Pouch directly from Keep equipped enables the editable Banana rule")
 checkPickerPlacement()
-assert(picker.width > automaticWidth, "make room for the selected trinket and icon")
+assert(picker.width > offWidth and picker.width < automaticWidth,
+  "size the picker to the short item name and icon even when Next matching rule is longer")
 local previousName = C_Item.GetItemNameByID
 C_Item.GetItemNameByID = function(id)
   if id == pouch then return string.rep("Long item name ", 5) end
@@ -724,7 +807,7 @@ C_Item.GetItemNameByID = function(id)
 end
 editor:Refresh()
 checkPickerPlacement()
-assert(picker.width == 236, "long names use the available width without displacing the arrow")
+assert(picker.width == 320, "long names use the available width without displacing the arrow")
 C_Item.GetItemNameByID = previousName
 editor:Refresh()
 local getIcon, secret = C_Item.GetItemIconByID, {}
@@ -741,14 +824,18 @@ assert(picker:GetText() == C_Item.GetItemNameByID(pouch), "the selected option a
 C_Item.GetItemIconByID, issecretvalue = getIcon, nil
 editor:Refresh()
 local ruleTypes = contextMenu(editor.kind, "OnClick", "LeftButton")
-assert(ruleTypes.title == "Location" and not editor.biome:IsShown() and not editor.resetRule:IsShown()
+assert(ruleTypes.title == "Location" and editor.biome:IsShown() and not editor.resetRule:IsShown()
   and picker:GetText() == pouchName, "opening the recommended rule menu leaves the cooldown choice in place")
 ruleTypes["In a specific biome"]()
 assert(editor.biome:IsShown() and editor.biome:GetText() == "Forest & Grassland"
-  and editor.biome.label.width + 20 == editor.biome.width and picker:GetText() == pouchName,
-  "customising preserves the chosen trinket and exposes the current biome dropdown")
+  and editor.biome.label.width + 20 == editor.biome.width and picker:GetText() == pouchName
+  and not editor.resetRule:IsShown(), "choosing the current rule type leaves its recommendation intact")
+contextMenu(editor.biome, "OnClick", "LeftButton")["Marsh & Swamp"]()
+assert(editor.resetRule:IsShown() and picker:GetText() == pouchName,
+  "changing the biome directly preserves the chosen trinket and enables reset")
 checkPickerPlacement()
 click(editor.resetRule)
+assert(editor.biome:GetText() == "Forest & Grassland" and picker:GetText() == pouchName)
 checkPickerPlacement()
 click(editor.done)
 assert(not TrinkDB.items[1].swapOnCooldown and not TrinkDB.cooldownReplacements[banana], "Done alone must not commit a rule")
@@ -758,20 +845,20 @@ Trink:FinishOptions(false)
 open()
 assert(Trink.db.items[1].swapOnCooldown and picker:IsShown() and picker:GetText() == pouchName,
   "the per-item settings survive saving and reloading")
-choices(pouchName).Automatic.choose()
+choices(pouchName)["Next matching rule"].choose()
 assert(Trink.db.items[1].swapOnCooldown and not Trink.db.cooldownReplacements[banana]
-  and picker:GetText() == "Automatic" and save.enabled,
-  "Automatic restores the old replacement behaviour without disabling cooldown swapping")
-choices("Automatic")[pouchName].choose()
+  and picker:GetText() == "Next matching rule" and save.enabled,
+  "Next matching rule restores the old replacement behaviour without disabling cooldown swapping")
+choices("Next matching rule")[pouchName].choose()
 assert(not Trink:OptionsDirty())
 local stale = choices(pouchName)
 click(editor.done)
-stale.Off.choose()
+stale["Keep equipped"].choose()
 assert(not Trink:OptionsDirty(), "closing the rule editor invalidates its open picker")
 for i = 2, 5 do
   click(TrinkOptions.rows[i].rule)
   assert(not label:IsShown() and not picker:IsShown(), "hide cooldown swapping for passive, self-managed and unknown effects")
-  stale.Automatic.choose()
+  stale["Next matching rule"].choose()
   assert(not contextMenu(picker, "OnClick", "LeftButton"), "an unsupported item cannot open a stale picker")
   assert(not Trink:OptionsDirty(), "a stale click cannot edit an unsupported rule")
   if i == 5 then
@@ -780,28 +867,28 @@ for i = 2, 5 do
     editor.scripts.OnEvent(editor, "GET_ITEM_INFO_RECEIVED", banana, true)
     assert(not picker:IsShown(), "ignore unrelated item data")
     editor.scripts.OnEvent(editor, "GET_ITEM_INFO_RECEIVED", delayed, true)
-    assert(picker:IsShown() and label:IsShown() and picker:GetText() == "Off" and not editor.events.GET_ITEM_INFO_RECEIVED,
+    assert(picker:IsShown() and label:IsShown() and picker:GetText() == "Keep equipped" and not editor.events.GET_ITEM_INFO_RECEIVED,
       "show the independent option when item data arrives and stop watching the event")
   end
   click(editor.done)
 end
 click(TrinkOptions.rows[1].rule)
-choices(pouchName).Off.choose()
-assert(picker:GetText() == "Off" and picker.width == offWidth and not Trink.db.items[1].swapOnCooldown
+choices(pouchName)["Keep equipped"].choose()
+assert(picker:GetText() == "Keep equipped" and picker.width == offWidth and not Trink.db.items[1].swapOnCooldown
   and not Trink.db.cooldownReplacements[banana] and TrinkDB.items[1].swapOnCooldown
-  and TrinkDB.cooldownReplacements[banana] == pouch and save.enabled, "Off clears the draft choice and opt-in")
+  and TrinkDB.cooldownReplacements[banana] == pouch and save.enabled, "Keep equipped clears the draft choice and opt-in")
 click(editor.done)
 click(TrinkOptions.rows[3].rule)
 contextMenu(editor.kind, "OnClick", "LeftButton")["In a specific biome"]()
-assert(editor.biome:IsShown() and editor.showMovementSpeed:IsShown() and picker:GetText() == "Off")
+assert(editor.biome:IsShown() and editor.showMovementSpeed:IsShown() and picker:GetText() == "Keep equipped")
 checkPickerPlacement()
-choices("Off").Automatic.choose()
+choices("Keep equipped")["Next matching rule"].choose()
 assert(Trink.db.items[3].swapOnCooldown and not Trink.db.items[1].swapOnCooldown)
 checkPickerPlacement()
 stale[pouchName].choose()
-assert(not Trink.db.cooldownReplacements[watch] and picker:GetText() == "Automatic",
+assert(not Trink.db.cooldownReplacements[watch] and picker:GetText() == "Next matching rule",
   "a menu opened for the Banana cannot set a different rule's replacement")
-choices("Automatic")[pouchName].choose()
+choices("Next matching rule")[pouchName].choose()
 assert(Trink.db.cooldownReplacements[watch] == pouch)
 checkPickerPlacement()
 Trink:FinishOptions(false)
@@ -850,8 +937,8 @@ local function choices(preview)
   assert(table.concat(root.order, "|") == cooldown .. "|-|Clear slot" and not root.scrollHeight,
     "keep the item name and a single cooldown submenu above Clear slot")
   local child = root[cooldown]
-  assert(#child.titles == 0 and child.Off and child.Automatic,
-    "cooldown choices are immediately available in a pop-out without another heading")
+  assert(#child.titles == 1 and child.titleAt[3] == "Swap to..." and child["Keep equipped"] and child["Next matching rule"],
+    "the default slot pop-out separates the two behaviours from the trinkets")
   return child
 end
 local function selected(preview, expected)
@@ -868,14 +955,14 @@ end
 for _, preview in pairs(previews) do
   preview.scripts.OnEnter(preview)
   assert(GameTooltip:GetOwner() == preview and GameTooltip.lines:find("Right-click for trinket options.", 1, true))
-  local menu = selected(preview, "Off")
+  local menu = selected(preview, "Keep equipped")
   assert(not GameTooltip:IsShown())
-  assert(table.concat(menu.order, "|") == table.concat({"Off", "Automatic", name(banana), name(passive)}, "|"),
+  assert(table.concat(menu.order, "|") == table.concat({"Keep equipped", "Next matching rule", name(banana), name(passive)}, "|"),
     "show each bag trinket once in plain-name order, skipping the source, other default and non-trinkets")
-  GameTooltip:SetText("Automatic")
-  menu.tooltips.Automatic(GameTooltip)
-  assert(GameTooltip.text == "Automatic" and GameTooltip.lines ~= "" and GameTooltip.allLinesWhite,
-    "Automatic explains the default behaviour instead of showing an item's details")
+  GameTooltip:SetText("Next matching rule")
+  menu.tooltips["Next matching rule"](GameTooltip)
+  assert(GameTooltip.text == "Next matching rule" and GameTooltip.lines ~= "" and GameTooltip.allLinesWhite,
+    "Next matching rule explains the default behaviour instead of showing an item's details")
   checkItemHover(menu, name(passive), passive, "Trinket detail 2")
   checkItemHover(menu, name(banana), banana, "Use: Test effect " .. banana)
 end
@@ -892,59 +979,59 @@ C_Item.GetItemCooldown = function(id)
 end
 local long, timed = choices(first), name(banana) .. "  |cffffcc662:05|r"
 assert(#long.order == 13 and long.scrollHeight == 12 * 22 and long[timed],
-  "scroll the child alone past twelve options, counting Off and Automatic and retaining cooldowns")
+  "scroll the child alone past twelve options, counting Keep equipped and Next matching rule and retaining cooldowns")
 checkItemHover(long, timed, banana, "Use: Test effect " .. banana)
 bag, C_Item.GetItemCooldown = originalBag, clock
 local stale = defaultMenu(first)
 combat = true
-stale[cooldown].Automatic.choose()
+stale[cooldown]["Next matching rule"].choose()
 stale[cooldown][name(banana)].choose()
 stale["Clear slot"]()
 combat = false
-selected(first, "Off")
+selected(first, "Keep equipped")
 assert(not Trink:OptionsDirty(), "combat blocks menu edits")
 choices(first)[name(banana)].choose()
 selected(first, name(banana))
-selected(second, "Off")
+selected(second, "Keep equipped")
 assert(Trink.db.defaultCooldowns[pouch] and Trink.db.cooldownReplacements[pouch] == banana
   and not TrinkDB.defaultCooldowns[pouch] and not TrinkDB.cooldownReplacements[pouch] and save.enabled,
   "choosing a bag trinket enables swapping in one step, on this default only")
 local active = choices(first)
 combat = true
-active.Off.choose()
-active.Automatic.choose()
+active["Keep equipped"].choose()
+active["Next matching rule"].choose()
 active[name(passive)].choose()
 combat = false
 selected(first, name(banana))
-choices(first).Off.choose()
-selected(first, "Off")
+choices(first)["Keep equipped"].choose()
+selected(first, "Keep equipped")
 assert(not Trink.db.defaultCooldowns[pouch] and not Trink.db.cooldownReplacements[pouch]
-  and not save.enabled and not Trink:OptionsDirty(), "Off clears both settings and undoing the opt-in leaves the draft clean")
-choices(first).Automatic.choose()
-selected(first, "Automatic")
+  and not save.enabled and not Trink:OptionsDirty(), "Keep equipped clears both settings and undoing the opt-in leaves the draft clean")
+choices(first)["Next matching rule"].choose()
+selected(first, "Next matching rule")
 assert(Trink.db.defaultCooldowns[pouch] and not Trink.db.cooldownReplacements[pouch] and save.enabled,
-  "Automatic alone enables normal cooldown swaps")
+  "Next matching rule alone enables normal cooldown swaps")
 save.scripts.OnClick(save)
 assert(TrinkDB.defaultCooldowns[pouch] and not TrinkDB.defaultCooldowns[shard] and not Trink:OptionsDirty())
 choices(first)[name(banana)].choose()
 assert(Trink.db.cooldownReplacements[pouch] == banana and not TrinkDB.cooldownReplacements[pouch]
   and save.enabled, "a default replacement by itself enables Save and remains staged")
-choices(first).Automatic.choose()
-selected(first, "Automatic")
+choices(first)["Next matching rule"].choose()
+selected(first, "Next matching rule")
 assert(not Trink:OptionsDirty() and not save.enabled and not Trink.db.cooldownReplacements[pouch])
 choices(first)[name(banana)].choose()
 save.scripts.OnClick(save)
 assert(TrinkDB.cooldownReplacements[pouch] == banana and not Trink:OptionsDirty())
 stale = defaultMenu(first)
 Trink:FinishOptions(false)
-stale[cooldown].Off.choose()
+stale[cooldown]["Keep equipped"].choose()
 stale["Clear slot"]()
-stale[cooldown].Automatic.choose()
+stale[cooldown]["Next matching rule"].choose()
 assert(TrinkDB.defaultCooldowns[pouch] and TrinkDB.defaults[13] == pouch
   and TrinkDB.cooldownReplacements[pouch] == banana, "closed menu cannot edit saved defaults")
 open()
 selected(first, name(banana))
-selected(second, "Off")
+selected(second, "Keep equipped")
 stale[cooldown][name(passive)].choose()
 assert(not Trink:OptionsDirty(), "reopening settings does not reactivate a previous draft's choices")
 local savedBag = bag
@@ -953,19 +1040,19 @@ inventory[13] = banana
 selected(first, name(banana) .. " (equipped)")
 inventory[13] = pouch
 local missing = selected(first, name(banana) .. " (not carried)")
-missing.Automatic.choose()
-assert(not selected(first, "Automatic")[name(banana)], "a missing saved choice remains clearable")
+missing["Next matching rule"].choose()
+assert(not selected(first, "Next matching rule")[name(banana)], "a missing saved choice remains clearable")
 bag = savedBag
 choices(first)[name(banana)].choose()
 assert(not Trink:OptionsDirty(), "reopening the picker detects the returned bag item")
 stale = defaultMenu(first)
 assert(Trink:SetDefault(14, pouch))
-stale[cooldown].Off.choose()
+stale[cooldown]["Keep equipped"].choose()
 stale["Clear slot"]()
-stale[cooldown].Automatic.choose()
+stale[cooldown]["Next matching rule"].choose()
 stale[cooldown][name(passive)].choose()
 selected(second, name(banana))
-selected(first, "Off")
+selected(first, "Keep equipped")
 assert(not Trink.db.cooldownReplacements[shard] and not Trink.db.defaultCooldowns[shard],
   "a default's replacement follows the trinket and stale menu actions are ignored")
 choices(second)[name(passive)].choose()
@@ -985,7 +1072,7 @@ assert(not cursorKind and Trink.db.defaults[14] == passive and #passiveMenu.titl
   and table.concat(passiveMenu.order, "|") == "Clear slot", "passive defaults only offer Clear slot")
 passiveMenu["Clear slot"]()
 assert(not Trink.db.defaults[14] and Trink.db.defaults[13] == shard)
-choices(first).Automatic.choose()
+choices(first)["Next matching rule"].choose()
 Trink:FinishOptions(false)
 assert(TrinkDB.defaults[13] == pouch and TrinkDB.defaults[14] == shard
   and TrinkDB.defaultCooldowns[pouch] and not TrinkDB.defaultCooldowns[shard]
@@ -994,10 +1081,10 @@ open()
 assert(Trink:AddItem(pouch))
 TrinkOptions.rows[1].rule.scripts.OnClick(TrinkOptions.rows[1].rule)
 local picker = TrinkOptions.ruleEditor.cooldownReplacement
-assert(picker:IsShown() and picker:GetText() == "Off" and Trink.db.cooldownReplacements[pouch] == banana,
-  "a newly added rule starts Off even for a previously configured default")
+assert(picker:IsShown() and picker:GetText() == "Keep equipped" and Trink.db.cooldownReplacements[pouch] == banana,
+  "a newly added rule starts Keep equipped even for a previously configured default")
 local targets = contextMenu(picker, "OnClick", "LeftButton")
-assert(targets.Off.selected() and not targets[name(banana)].selected())
+assert(targets["Keep equipped"].selected() and not targets[name(banana)].selected())
 targets[name(banana)].choose()
 assert(picker:GetText() == name(banana) and Trink.db.items[1].swapOnCooldown,
   "after moving a default to a rule its previous replacement can be selected in one step")
@@ -1023,7 +1110,9 @@ for _, widget in ipairs(widgets) do
 end
 local function barMenu(slot) return contextMenu(Trink.barButtons[slot], "PostClick", "RightButton") end
 local menu = barMenu(13)
-assert(menu[submenu].Automatic.selected() and menu[submenu][name(passive)] and menu[submenu][name(banana)])
+assert(#menu[submenu].titles == 1 and menu[submenu].titleAt[2] == "Swap to...",
+  "the bar shortcut groups replacement trinkets below Next matching rule")
+assert(menu[submenu]["Next matching rule"].selected() and menu[submenu][name(passive)] and menu[submenu][name(banana)])
 local bananaLabel = "|Titem-icon-270226:16:16|t  item 270226"
 assert(menu[bananaLabel] and menu[submenu][bananaLabel] and menu[submenu][name(passive)],
   "the bar's equip-until-used action and cooldown replacement use identical 16px icon labels")
@@ -1033,8 +1122,8 @@ C_Item.GetItemCooldown = function(id)
   return 0, 0, 1
 end
 local timed, label = barMenu(13), bananaLabel .. "  |cffffcc662:05|r"
-assert(timed[label] and timed[submenu][label] and timed[submenu][name(passive)] and timed[submenu].Automatic,
-  "both menus show the same remaining time, leaving passive trinkets and Automatic unchanged")
+assert(timed[label] and timed[submenu][label] and timed[submenu][name(passive)] and timed[submenu]["Next matching rule"],
+  "both menus show the same remaining time, leaving passive trinkets and Next matching rule unchanged")
 checkItemHover(timed, label, banana, "Use: Test effect " .. banana)
 checkItemHover(timed[submenu], label, banana, "Use: Test effect " .. banana)
 checkItemHover(timed[submenu], name(passive), passive, "Trinket detail 2")
@@ -1046,7 +1135,7 @@ assert(TrinkDB.cooldownReplacements[pouch] == passive and inventory[13] == pouch
   "a bar preference saves immediately without an equip-until-used pick")
 local stale = barMenu(13)[submenu]
 Trink:TogglePanel()
-stale.Automatic.choose()
+stale["Next matching rule"].choose()
 assert(TrinkDB.cooldownReplacements[pouch] == passive, "an old bar action cannot bypass an open draft")
 barMenu(13)[submenu][name(banana)].choose()
 assert(Trink.db.cooldownReplacements[pouch] == banana and TrinkDB.cooldownReplacements[pouch] == passive
@@ -1062,14 +1151,14 @@ held[name(banana)].choose()
 assert(TrinkDB.cooldownReplacements[pouch] == banana and not TrinkDB.cooldownReplacements[passive])
 Trink.cooldownSwaps = nil
 inventory[13], bag = banana, { pouch, passive }
-held.Automatic.choose()
+held["Next matching rule"].choose()
 assert(TrinkDB.cooldownReplacements[pouch] == banana, "stale action after the slot changed")
 local rule = barMenu(13)[submenu]
-assert(rule.Automatic.selected() and rule[name(passive)])
+assert(rule["Next matching rule"].selected() and rule[name(passive)])
 rule[name(passive)].choose()
 assert(TrinkDB.cooldownReplacements[banana] == passive, "bar shortcut supports a configured rule as well")
 Trink.db.onUseSlots[13] = { id = banana, previous = pouch }
-rule.Automatic.choose()
+rule["Next matching rule"].choose()
 assert(not barMenu(13)[submenu] and TrinkDB.cooldownReplacements[banana] == passive,
   "a manual pick suppresses the shortcut and invalidates pending changes")
 `, 'Cooldown replacement bar shortcut');
@@ -1113,12 +1202,12 @@ local function speedOnly(preview)
   return menu[speed]
 end
 local claspCheck, watchMenu = speedOnly(first), defaultMenu(second)
-assert(#watchMenu.titles == 1 and #watchMenu[cooldown].titles == 0)
+assert(#watchMenu.titles == 1 and watchMenu[cooldown].titleAt[3] == "Swap to...")
 assert(table.concat(watchMenu.order, "|") == table.concat({speed, cooldown, "-", "Clear slot"}, "|")
   and table.concat(watchMenu[cooldown].order, "|") ==
-  table.concat({"Off", "Automatic", menuItemLabel(carrot), menuItemLabel(rose)}, "|"),
+  table.concat({"Keep equipped", "Next matching rule", menuItemLabel(carrot), menuItemLabel(rose)}, "|"),
   "the independent speed checkbox precedes the cooldown pop-out")
-assert(claspCheck.selected() and watchMenu[speed].selected() and watchMenu[cooldown].Off.selected())
+assert(claspCheck.selected() and watchMenu[speed].selected() and watchMenu[cooldown]["Keep equipped"].selected())
 local a, b = Trink.barButtons[13].speedFrame, Trink.barButtons[14].speedFrame
 assert(a.shown and b.shown and not save.enabled)
 combat = true
@@ -1130,10 +1219,10 @@ assert(not a.shown and b.shown and save.enabled and Trink.db.hiddenSpeedItems[cl
   and not TrinkDB.hiddenSpeedItems[clasp], "right-click toggles just the equipped Clasp's badge immediately")
 claspCheck.toggle()
 assert(a.shown and b.shown and not save.enabled and not Trink:OptionsDirty())
-watchMenu[cooldown].Automatic.choose()
-assert(defaultMenu(second)[speed].selected() and defaultMenu(second)[cooldown].Automatic.selected())
+watchMenu[cooldown]["Next matching rule"].choose()
+assert(defaultMenu(second)[speed].selected() and defaultMenu(second)[cooldown]["Next matching rule"].selected())
 watchMenu[speed].toggle()
-assert(a.shown and not b.shown and defaultMenu(second)[cooldown].Automatic.selected(),
+assert(a.shown and not b.shown and defaultMenu(second)[cooldown]["Next matching rule"].selected(),
   "Stopwatch speed and cooldown options are independent")
 defaultMenu(second)[cooldown][menuItemLabel(carrot)].choose()
 assert(not defaultMenu(second)[speed].selected() and Trink.db.cooldownReplacements[watch] == carrot)
@@ -1446,6 +1535,29 @@ slot1.scripts.OnEnter(slot1)
 assert(speedLine("Desert Rose") == nil and speedLine("Carrot on a Stick") == "3%"
   and speedLine("Total") == "165%")
 slot1.scripts.OnLeave(slot1)
+do
+  local hands = inventory[10]
+  inventory[10] = 287010
+  for _, link in ipairs({ "item:287010:0", "item:287010:930" }) do
+    inventoryLinks[10] = link
+    slot1.scripts.OnEnter(slot1)
+    assert(speedLine("Outrider's Gloves") == "5%" and speedLine("Total") == "165%"
+      and not speedLine("Carrot on a Stick") and not speedLine("Riding Skill")
+      and not speedLine("Other effects"), "the built-in 5% does not stack")
+    slot1.scripts.OnLeave(slot1)
+  end
+  inventoryLinks[8] = "item:501:464:0"
+  for _, total in ipairs({ 167, 169 }) do
+    speedCurrent, speedMaximum = total * .07, total * .07
+    slot1.scripts.OnEnter(slot1)
+    assert(speedLine("Total") == total .. "%" and speedLine("Carrot on a Stick") == "3%"
+      and speedLine("Mithril Spurs") == "4%" and not speedLine("Outrider's Gloves")
+      and speedLine("Riding Skill") == (total == 169 and "2%" or nil)
+      and not speedLine("Other effects"), "don't add Outrider's 5% to a stronger combination")
+    slot1.scripts.OnLeave(slot1)
+  end
+  inventory[10], inventoryLinks[8], inventoryLinks[10] = hands, nil, "item:502:930:0"
+end
 inventory[14] = 100
 zone, subzone = "Tanaris", "Gadgetzan"
 speedCurrent, speedMaximum = 11.83, 11.83
@@ -2815,7 +2927,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.54" then title = widget end
+  if widget.text == "Trink v0.2.55" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -2971,8 +3083,11 @@ Trink:RefreshPanel()
 local overrideHeading, enabledHeading, locationHeading, dropHint
 local function checkOverrideHeader()
   local toggle, tabs, divider = TrinkOptions.autoToggle, TrinkOptions.overrideTabs, TrinkOptions.overrideDivider
-  assert(toggle.point == "LEFT" and toggle.relative == overrideHeading and toggle.relativePoint == "RIGHT"
-    and toggle.anchorX == 12 and toggle.anchorY == 0, "the master switch follows the heading")
+  local label = TrinkOptions.autoLabel
+  assert(label.text == "Auto-equip" and label.relative == overrideHeading and label.relativePoint == "RIGHT"
+    and toggle.point == "LEFT" and toggle.relative == label and toggle.relativePoint == "RIGHT"
+    and toggle.anchorX == 8 and toggle.anchorY == 0, "the master switch follows its own label")
+  assert(tabs.enabled.text:find("Active (", 1, true) and tabs.disabled.text:find("Disabled (", 1, true))
   assert(tabs.disabled.point == "BOTTOMRIGHT" and tabs.disabled.relative == divider
     and tabs.disabled.relativePoint == "TOPRIGHT" and tabs.disabled.anchorX == 0 and tabs.disabled.anchorY == 10
     and divider.anchorX + divider.width == TrinkOptions.width - 24, "right-align the tabs on the divider")
@@ -2987,8 +3102,8 @@ for _, widget in ipairs(widgets) do
   if widget.text == "Trink" then wordmark = widget end
   if widget.text == "By Zivany Dots" then credit = widget end
   if widget.text == "Default trinkets" then defaultHeading = widget end
-  if widget.text == "Auto-equip rules" then overrideHeading = widget end
-  if widget.text == "Enabled" and widget.parent == TrinkOptions then enabledHeading = widget end
+  if widget.text == "My trinkets" then overrideHeading = widget end
+  if widget.text == "Active" and widget.parent == TrinkOptions then enabledHeading = widget end
   if widget.text == "Equip when" and widget.parent == TrinkOptions then locationHeading = widget end
   if widget.text == "Drag and drop a trinket to add." then dropHint = widget end
   if widget.text == "Where am I?" and widget.parent == TrinkOptions then whereControl = widget end
@@ -3034,8 +3149,42 @@ assert(TrinkOptions.overrideDivider == dividers[2] and TrinkOptions.overrideBloc
 assert(TrinkOptions.autoToggle.checked and TrinkOptions.autoToggle.stateLabel.text == "ON")
 checkOverrideHeader()
 assert(TrinkOptions.autoToggle.fill and TrinkOptions.autoToggle.thumb)
-assert(not rawget(TrinkOptions, "autoLabel") and not TrinkOptions.overrideBlocker.shown)
+assert(TrinkOptions.autoLabel.text == "Auto-equip" and not TrinkOptions.overrideBlocker.shown)
 assert(whereControl.anchorX == 24 and whereControl.anchorY == 20)
+do
+  local previous, flying = messages, taxi
+  local savedArea = { zone, subzone, instanceName, instanceType, instanceID }
+  local prefix = "|cffedc867Trink:|r "
+  zone, subzone, instanceName, instanceType, instanceID = "Scholomance", "The Viewing Room", "Scholomance", "party", 289
+  taxi = true
+  local function checkWhere()
+    assert(#messages == 2 and messages[1] == prefix .. "Area: Scholomance / The Viewing Room."
+      and messages[2] == prefix .. "Matches: Haunted, Stronghold & City.",
+      "Where reports only the area and matching conditions")
+  end
+  messages = {}
+  whereControl.scripts.OnClick(whereControl)
+  checkWhere()
+  messages = {}
+  SlashCmdList.TRINK("where")
+  checkWhere()
+  messages = {}
+  SlashCmdList.TRINK("status")
+  assert(#messages == 7 and messages[1]:find("Target: ", 1, true)
+    and messages[2] == prefix .. "Area: Scholomance / The Viewing Room (map 42)."
+    and messages[3] == prefix .. "Instance: Scholomance (289)."
+    and messages[4] == prefix .. "Matches: Haunted, Stronghold & City; auto on."
+    and messages[5]:find("flight path", 1, true)
+    and messages[6]:find("Slot 1: ", 1, true) and messages[7]:find("Slot 2: ", 1, true),
+    "status retains all diagnostics")
+  zone, subzone, instanceName, instanceType, instanceID = "Unknown Isle", "", "", "none", nil
+  messages = {}
+  whereControl.scripts.OnClick(whereControl)
+  assert(#messages == 2 and messages[1] == prefix .. "Area: Unknown Isle."
+    and messages[2] == prefix .. "Matches: none.", "Where handles an empty subzone and no matches")
+  zone, subzone, instanceName, instanceType, instanceID = table.unpack(savedArea, 1, 5)
+  messages, taxi = previous, flying
+end
 end
 assert(TrinkOptions.saveButton.text == "Save" and TrinkOptions.saveButton.point == "BOTTOMRIGHT"
   and TrinkOptions.saveButton.anchorY == 20 and not TrinkOptions.saveButton.enabled)
@@ -3095,12 +3244,12 @@ Trink:RefreshPanel()
 assert(not otherDefault.link.shown and otherDefault.itemID == nil and not Trink:OptionsDirty())
 Trink:RefreshPanel()
 assert(luffaRow and luffaRow.link.shown and luffaRow.up.width == 18 and luffaRow.down.width == 18)
-assert(luffaRow.condition.text == "Swimming and submerged")
+assert(luffaRow.condition.text == "While swimming")
 assert(not luffaRow.cog and luffaRow.condition.parent == luffaRow.rule
   and luffaRow.condition.textColor[3] == 1 and not luffaRow.detail.shown)
 luffaRow.rule.scripts.OnEnter(luffaRow.rule)
 assert(GameTooltip.text == "Water"
-  and GameTooltip.lines:find("Equips while swimming or submerged.", 1, true)
+  and GameTooltip.lines:find("Equips while swimming.", 1, true)
   and GameTooltip.lines:find("Click to edit this rule.", 1, true)
   and luffaRow.condition.textColor[2] == .82 and luffaRow.condition.textColor[3] == 0)
 luffaRow.rule.scripts.OnLeave(luffaRow.rule)
@@ -3111,12 +3260,14 @@ do
   Trink.db.items = Trink:NormalizeItems(original)
   luffaRow.rule.scripts.OnClick(luffaRow.rule)
   local editor = TrinkOptions.ruleEditor
-  assert(editor.kind.text == "Water" and not editor.movementDelay:IsShown(), "saved Water preference changed")
+  assert(editor.kind.text == "While swimming" and not editor.movementDelay:IsShown(),
+    "saved Water preference changed")
   editor.kind.scripts.OnClick(editor.kind)
-  assert(editor.kind.text == "Cleanse" and editor.configured[1].category == "Cleanse"
-    and editor.extraHeading.text == "Location restrictions (optional)" and not editor.movementDelay:IsShown())
+  assert(editor.kind.text == "When a debuff can be removed" and #editor.configured == 0
+    and editor.extraHeading.text == "Where" and editor.locationMode.text == "Anywhere"
+    and not editor.extraPlace:IsShown() and not editor.movementDelay:IsShown())
   assert(not luffaRow.kind and luffaRow.condition.text == "Removable debuff")
-  for _, hit in ipairs({ editor.placeRows[1], luffaRow.rule }) do
+  for _, hit in ipairs({ editor.summaryHit, luffaRow.rule }) do
     hit.scripts.OnEnter(hit)
     assert(GameTooltip.text == "Cleanse" and GameTooltip.lines:find("Bleed — Anywhere", 1, true)
       and GameTooltip.lines:find("Poison and Disease", 1, true)
@@ -3132,12 +3283,13 @@ do
     luffaRow.rule.scripts.OnClick(luffaRow.rule)
     assert(not editor.movementDelay:IsShown())
     editor.kind.scripts.OnClick(editor.kind)
-    assert(editor.kind.text == "Movement" and luffaRow.rule:IsShown()
-      and editor.extraHeading.text == "Location restrictions (optional)" and editor.configured[1].category == "Movement"
+    local activity = id == 260308 and "running or swimming" or "running"
+    assert(editor.kind.text == "While " .. activity and luffaRow.rule:IsShown()
+      and editor.extraHeading.text == "Where" and editor.locationMode.text == "Anywhere"
+      and editor.summary.text:find(activity, 1, true) and editor.summary.text:find("2 seconds", 1, true)
       and editor.movementDelay:IsShown() and editor.movementDelay.value == 2
       and luffaRow.condition.text == label:gsub(" and ", " or ") .. " (2s)", "Movement picker and default delay")
     luffaRow.rule.scripts.OnEnter(luffaRow.rule)
-    local activity = id == 260308 and "running or swimming" or "running"
     assert(GameTooltip.text == "Movement"
       and GameTooltip.lines:find("Equips after 2 seconds of " .. activity .. ".", 1, true)
       and GameTooltip.lines:find("1 second at rest", 1, true)
@@ -3150,12 +3302,13 @@ do
     editor.movementDelay.scripts.OnEnter(editor.movementDelay)
     assert(GameTooltip.lines == " | How long you must keep moving before this trinket equips.")
     editor.movementDelay.scripts.OnLeave(editor.movementDelay)
-    testRow.movementDelay = 1
-    editor.placeRows[1].scripts.OnEnter(editor.placeRows[1])
+    editor.movementDelay:SetValue(1)
+    assert(editor.summary.text:find("1 second", 1, true) and not editor.summary.text:find("1 seconds", 1, true))
+    editor.summaryHit.scripts.OnEnter(editor.summaryHit)
     assert(GameTooltip.lines:find("Equips after 1 second of " .. activity .. ".", 1, true)
       and not GameTooltip.lines:find("Click to edit", 1, true))
-    editor.placeRows[1].scripts.OnLeave(editor.placeRows[1])
-    testRow.movementDelay = 2
+    editor.summaryHit.scripts.OnLeave(editor.summaryHit)
+    editor.movementDelay:SetValue(2)
     editor.done.scripts.OnClick(editor.done)
   end
   Trink.db.items = original
@@ -3301,14 +3454,44 @@ GameTooltip.AddLine = function(self, line)
   priorAddLine(self, line)
 end
 roseRow.ride.scripts.OnEnter(roseRow.ride)
-assert(GameTooltip.text == "Riding gear (0/2 found)"
+assert(GameTooltip.text == "Riding gear (0/2 slots ready)"
   and capturedGearLines[1]:find("Enchant Gloves - Riding Skill\\n          Not found", 1, true)
   and capturedGearLines[3]:find("Mithril Spurs\\n          Not found", 1, true)
   and capturedGearLines[1]:find("spell_holy_greaterheal", 1, true)
   and capturedGearLines[3]:find("ability_rogue_sprint", 1, true)
   and capturedGearLines[4] == " "
   and capturedGearLines[5] == "Riding gear equips with this trinket while mounted.")
+assert(not table.concat(capturedGearLines):find("Outrider", 1, true), "hide the leather option for cloth wearers")
 roseRow.ride.scripts.OnLeave(roseRow.ride)
+do
+  local gloves = { name = "Outrider's Gloves", id = 287010, icon = 123456, outrider = true }
+  Trink.RidingGearStatus = function() return "some", 1, 2, {
+    [10] = gloves, showOutrider = true, outrider = gloves, ridingSkill = gloves.enchanted and gloves or nil } end
+  for _, enchanted in ipairs({ false, true }) do
+    gloves.enchanted, gloves.equipped = enchanted, enchanted
+    capturedGearLines = {}
+    roseRow.ride.scripts.OnEnter(roseRow.ride)
+    assert(GameTooltip.text == "Riding gear (1/2 slots ready)" and capturedGearLines[1]:find("|T123456:", 1, true)
+      and capturedGearLines[1]:find("Outrider's Gloves (+5%)", 1, true)
+      and capturedGearLines[1]:find(enchanted and "Equipped" or "In bags", 1, true)
+      and capturedGearLines[3]:find(enchanted and "Outrider's Gloves|r (equipped)" or "Not found", 1, true)
+      and capturedGearLines[5]:find("Mithril Spurs", 1, true)
+      and capturedGearLines[8]:find("doesn't stack", 1, true))
+    roseRow.ride.scripts.OnLeave(roseRow.ride)
+  end
+  Trink.RidingGearStatus = function() return "none", 0, 2, { showOutrider = true, unboundOutrider = true } end
+  capturedGearLines = {}
+  roseRow.ride.scripts.OnEnter(roseRow.ride)
+  assert(capturedGearLines[1]:find("In bags (equip once to bind)", 1, true))
+  roseRow.ride.scripts.OnLeave(roseRow.ride)
+  Trink.RidingGearStatus = function() return "some", 1, 2, {
+      showOutrider = true, ridingSkill = { name = "Mystical Gloves", equipped = true } } end
+  capturedGearLines = {}
+  roseRow.ride.scripts.OnEnter(roseRow.ride)
+  assert(capturedGearLines[1]:find("Outrider's Gloves (+5%)\\n          Not found", 1, true)
+    and capturedGearLines[3]:find("Mystical Gloves|r (equipped)", 1, true))
+  roseRow.ride.scripts.OnLeave(roseRow.ride)
+end
 Trink.RidingGearStatus = function()
   return "some", 1, 2, { [8] = { name = "Spurred Boots", bag = 0 } }
 end
@@ -3319,7 +3502,7 @@ assert(roseRow.ride.gearState == "some" and roseRow.ride.text.textColor[1] == 1
   and roseRow.ride.text.textColor[2] == .7,
   "some badge: " .. tostring(roseRow.ride.gearState) .. ", "
     .. tostring(roseRow.ride.text.textColor[2]))
-assert(GameTooltip.text == "Riding gear (1/2 found)",
+assert(GameTooltip.text == "Riding gear (1/2 slots ready)",
   "some tooltip header: " .. tostring(GameTooltip.text))
 assert(table.concat(capturedGearLines, " | "):find("|cff1eff00Spurred Boots|r (in bags)", 1, true),
   "some tooltip lines: " .. table.concat(capturedGearLines, " | "))
@@ -3327,14 +3510,14 @@ roseRow.ride.scripts.OnLeave(roseRow.ride)
 Trink.RidingGearStatus = function()
   return "all", 2, 2, {
     [8] = { name = "Spurred Boots", bag = 0 },
-    [10] = { name = "Riding Gloves", equipped = true },
+    ridingSkill = { name = "Riding Gloves", equipped = true },
   }
 end
 Trink:RefreshPanel()
 capturedGearLines = {}
 roseRow.ride.scripts.OnEnter(roseRow.ride)
 assert(roseRow.ride.gearState == "all" and roseRow.ride.text.textColor[2] == .82
-  and GameTooltip.text == "Riding gear (2/2 found)"
+  and GameTooltip.text == "Riding gear (2/2 slots ready)"
   and table.concat(capturedGearLines, " | "):find("|cff1eff00Riding Gloves|r (equipped)", 1, true))
 roseRow.ride.scripts.OnLeave(roseRow.ride)
 local oldDefaultForRiding = Trink.db.defaults[13]
@@ -3347,7 +3530,7 @@ Trink:RefreshPanel()
 assert(filledDefault.ride and filledDefault.ride.shown and filledDefault.ride.gearState == "all",
   "a mounted-speed default should also show the riding gear badge")
 filledDefault.ride.scripts.OnEnter(filledDefault.ride)
-assert(GameTooltip.shown and GameTooltip.text == "Riding gear (2/2 found)",
+assert(GameTooltip.shown and GameTooltip.text == "Riding gear (2/2 slots ready)",
   "the default panel's riding badge should retain its own status tooltip")
 filledDefault.scripts.OnLeave(filledDefault)
 assert(GameTooltip.shown, "leaving a default panel must not close its badge tooltip")
@@ -3572,25 +3755,15 @@ assert(itemHover and lastRow and enabledCheck and itemHover.scripts.OnDragStart)
 assert(lastRow.number.text == tostring(#Trink.db.items) .. ".")
 assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text == "Auto",
   "new conditional trinkets should use automatic slot placement")
-lastRow.slot.scripts.OnEnter(lastRow.slot)
-assert(GameTooltip.text == "Auto slot" and GameTooltip.shown
-  and GameTooltip.lines:find("Uses either slot.", 1, true)
-  and GameTooltip.lines:find("replace a passive trinket", 1, true)
-  and GameTooltip.lines:find("Ties go to Slot 2.", 1, true))
-lastRow.slot.scripts.OnLeave(lastRow.slot)
-lastRow.slot.scripts.OnClick(lastRow.slot)
-assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
-  and Trink.db.items[#Trink.db.items].slot == 13 and lastRow.slot.text == "Slot 1")
-lastRow.slot.scripts.OnClick(lastRow.slot)
-assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
-  and Trink.db.items[#Trink.db.items].slot == 14 and lastRow.slot.text == "Slot 2")
-lastRow.slot.scripts.OnClick(lastRow.slot)
-assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text == "Auto")
+assert(lastRow.manualSlot.shown and not lastRow.slot.shown and not lastRow.up.shown
+  and not lastRow.down.shown and lastRow.remove.shown, "Manual rows have no automatic controls")
 itemHover.scripts.OnEnter(itemHover)
 assert(not GameTooltip.shown and lastRow.iconHit,
   "row/name hover should not open the item tooltip")
 lastRow.iconHit.scripts.OnEnter(lastRow.iconHit)
 assert(not GameTooltip.link and GameTooltip.text == "item 501" and GameTooltip.shown)
+assert(not lastRow.hoverGlow.shown and not slot1.previewArt.shown and not slot2.previewArt.shown,
+  "a Manual item keeps the equipped bar intact")
 lastRow.iconHit.scripts.OnLeave(lastRow.iconHit)
 itemHover.scripts.OnLeave(itemHover)
 assert(not GameTooltip.shown)
@@ -3609,7 +3782,7 @@ for _, widget in ipairs(widgets) do
   if widget.index == #Trink.db.items and widget:IsShown() then disabledRow = widget end
 end
 assert(disabledRow and disabledRow.bankLocation.text == "Missing"
-  and disabledRow.condition.text == "Configure rule..."
+  and disabledRow.condition.text == "Manual" and not disabledRow.manualSlot.shown
   and disabledRow.rule.shown and not disabledRow.cog
   and disabledRow.autoBank.shown and disabledRow.autoBank.checked,
   "disabled rows must retain their rule and show bank location and Auto-bank")
@@ -3617,7 +3790,7 @@ disabledRow.bankLocationHit.scripts.OnEnter(disabledRow.bankLocationHit)
 assert(GameTooltip.text == "Missing" and GameTooltip.lines:find("bags, equipment or bank", 1, true))
 disabledRow.bankLocationHit.scripts.OnLeave(disabledRow.bankLocationHit)
 disabledRow.rule.scripts.OnEnter(disabledRow.rule)
-assert(GameTooltip.lines:find("Click to configure this rule.", 1, true))
+assert(GameTooltip.text == "Manual" and GameTooltip.lines:find("Click to add an auto-equip rule.", 1, true))
 disabledRow.rule.scripts.OnLeave(disabledRow.rule)
 disabledRow.remove.scripts.OnEnter(disabledRow.remove)
 assert(GameTooltip.text == "Remove this trinket from Trink"
@@ -3629,21 +3802,22 @@ assert(not Trink.db.items[#Trink.db.items].enabled)
 bag[#bag + 1] = 501
 Trink:RefreshPanel()
 assert(disabledRow.bankLocation.text == "In bags"
-  and disabledRow.condition.text == "Configure rule...")
+  and disabledRow.condition.text == "Manual")
 disabledRow.enabled:SetChecked(true)
 disabledRow.enabled.scripts.OnClick(disabledRow.enabled)
 assert(Trink.db.items[#Trink.db.items].enabled)
 TrinkOptions.overrideTabs.enabled.scripts.OnClick(TrinkOptions.overrideTabs.enabled)
 assert(not disabledRow.autoBank.shown and not disabledRow.bankStore.shown)
 
--- A click anywhere in the summary opens the editor, including unconfigured rows.
+-- Manual is a valid choice, styled like every other completed rule.
 lastRow.rule.scripts.OnEnter(lastRow.rule)
+assert(lastRow.condition.textColor[2] == .82 and lastRow.condition.textColor[3] == 0)
 lastRow.rule.scripts.OnLeave(lastRow.rule)
-assert(lastRow.condition.textColor[1] < .5 and lastRow.condition.textColor[3] == 1
-  and lastRow.condition.anchorY == 0, "unconfigured rules return to blue after hovering")
+assert(lastRow.condition.textColor[1] == 1 and lastRow.condition.textColor[3] == 1
+  and lastRow.condition.anchorY == 0, "Manual returns to white after hovering")
 lastRow.rule.scripts.OnClick(lastRow.rule)
 local ruleEditor = TrinkOptions.ruleEditor
-assert(ruleEditor and ruleEditor.shown and lastRow.condition.text == "Configure rule...")
+assert(ruleEditor and ruleEditor.shown and lastRow.condition.text == "Manual" and ruleEditor.kind.text == "Manual")
 assert(TrinkOptions.message.point == "BOTTOMLEFT"
   and TrinkOptions.message.anchorX == 24 and TrinkOptions.message.anchorY == 50
   and TrinkOptions.message.fadeDriver,
@@ -3655,35 +3829,68 @@ assert(TrinkOptions.message.point == "BOTTOMLEFT"
 assert(ruleEditor.width == 492 and ruleEditor.height < 400
   and ruleEditor.backdropColor[1] == .07 and ruleEditor.CloseButton
   and ruleEditor.tableScroll and not ruleEditor.tabs.zone.shown and not ruleEditor.tabs.raid.shown
-  and not ruleEditor.extraHeading.shown and not ruleEditor.extraHere.shown and not ruleEditor.lowerDivider.shown,
+  and not ruleEditor.extraHeading.shown and not ruleEditor.extraHere.shown and not ruleEditor.locationMode.shown
+  and not ruleEditor.tableBacking.shown,
   "the rule editor must size its settings window to its conditions")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "forest"
-  and lastRow.condition.text == "Forest & Grassland" and ruleEditor.tabs.zone.selected.shown
-  and ruleEditor.extraHeading.shown and ruleEditor.lowerDivider.shown)
+  and lastRow.condition.text == "Forest & Grassland" and not ruleEditor.tabs.zone.shown
+  and ruleEditor.extraHeading.shown and ruleEditor.extraHeading.text == "Where"
+  and ruleEditor.locationMode.text == "No extra locations" and ruleEditor.locationMode.shown)
+assert(lastRow.slot.shown and lastRow.up.shown and lastRow.down.shown and not lastRow.manualSlot.shown)
+lastRow.slot.scripts.OnEnter(lastRow.slot)
+assert(GameTooltip.text == "Auto slot" and GameTooltip.shown
+  and GameTooltip.lines:find("Uses either slot.", 1, true)
+  and GameTooltip.lines:find("replace a passive trinket", 1, true)
+  and GameTooltip.lines:find("Ties go to Slot 2.", 1, true))
+lastRow.slot.scripts.OnLeave(lastRow.slot)
+lastRow.slot.scripts.OnClick(lastRow.slot)
+assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
+  and Trink.db.items[#Trink.db.items].slot == 13 and lastRow.slot.text == "Slot 1")
+lastRow.slot.scripts.OnClick(lastRow.slot)
+assert(Trink.db.items[#Trink.db.items].slotMode == "fixed"
+  and Trink.db.items[#Trink.db.items].slot == 14 and lastRow.slot.text == "Slot 2")
+lastRow.slot.scripts.OnClick(lastRow.slot)
+assert(Trink.db.items[#Trink.db.items].slotMode == "auto" and lastRow.slot.text == "Auto")
 ruleEditor.biome.scripts.OnClick(ruleEditor.biome)
 assert(Trink.db.items[#Trink.db.items].environment == "marsh"
   and lastRow.condition.text == "Marsh & Swamp")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "instance"
-  and ruleEditor.pick.shown and not ruleEditor.place.shown,
-  "legacy instance rules must use a dropdown")
+  and ruleEditor.kind.text == "In a dungeon" and ruleEditor.conditionLabel.text == "Dungeon"
+  and ruleEditor.pick.shown and not ruleEditor.place.shown)
 ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
 assert(Trink.db.items[#Trink.db.items].instanceName == "Alcaz Prison"
-  and ruleEditor.placeRows[1].category.text == "Dungeon"
+  and ruleEditor.pick.menuCycleOptions == ruleEditor.placeOptions.dungeon
+  and ruleEditor.summary.text:find("Alcaz Prison", 1, true) and #ruleEditor.configured == 0
   and lastRow.condition.text == "Alcaz Prison")
-Trink.db.items[#Trink.db.items].instanceName = "Barrow Deeps"
-ruleEditor:Refresh()
+ruleEditor.summaryHit.scripts.OnEnter(ruleEditor.summaryHit)
+assert(GameTooltip.text == "Dungeon")
+ruleEditor.summaryHit.scripts.OnLeave(ruleEditor.summaryHit)
+ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
+assert(ruleEditor.kind.text == "In a raid" and ruleEditor.conditionLabel.text == "Raid"
+  and ruleEditor.pick.text == "Choose a raid" and not Trink.db.items[#Trink.db.items].instanceID)
+ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
+assert(ruleEditor.pick.text == "Barrow Deeps" and ruleEditor.pick.menuCycleOptions == ruleEditor.placeOptions.raid)
 ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
 assert(Trink.db.items[#Trink.db.items].instanceName == "Hyjal Summit"
   and Trink.db.items[#Trink.db.items].instanceID == nil
-  and ruleEditor.placeRows[1].category.text == "Raid"
+  and ruleEditor.summary.text:find("Hyjal Summit", 1, true)
   and lastRow.condition.text == "Hyjal Summit",
-  "the instance dropdown must offer raids")
+  "the raid dropdown must cycle through raids")
+ruleEditor.summaryHit.scripts.OnEnter(ruleEditor.summaryHit)
+assert(GameTooltip.text == "Raid")
+ruleEditor.summaryHit.scripts.OnLeave(ruleEditor.summaryHit)
+ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
+assert(ruleEditor.kind.text == "In a battleground" and ruleEditor.conditionLabel.text == "Battleground"
+  and ruleEditor.pick.text == "All battlegrounds" and lastRow.condition.text == "All battlegrounds"
+  and not Trink.db.items[#Trink.db.items].instanceID, "select all maps immediately outside a battleground")
+ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
+assert(ruleEditor.pick.text == "Alterac Valley" and ruleEditor.pick.menuCycleOptions == ruleEditor.placeOptions.battleground)
 local uiSavedZone = zone
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "zone"
-  and ruleEditor.kind.text == "Zone")
+  and ruleEditor.kind.text == "In a specific zone")
 local beforeInvalidHere = Trink.db.items[#Trink.db.items].zoneName
 ruleEditor.here.scripts.OnClick(ruleEditor.here)
 assert(Trink.db.items[#Trink.db.items].zoneName == beforeInvalidHere,
@@ -3695,7 +3902,8 @@ assert(Trink.db.items[#Trink.db.items].zoneName == "Western Plaguelands"
 ruleEditor.place:SetText("Eastern Plaguelands")
 ruleEditor.place.scripts.OnEditFocusLost(ruleEditor.place)
 assert(Trink.db.items[#Trink.db.items].zoneName == "Eastern Plaguelands"
-  and lastRow.condition.text == "Eastern Plaguelands")
+  and lastRow.condition.text == "Eastern Plaguelands"
+  and ruleEditor.summary.text:find("Eastern Plaguelands", 1, true))
 zone, instanceName, instanceType, instanceID =
   uiSavedZone, "The Temple of Atal'Hakkar", "party", 109
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
@@ -3712,10 +3920,15 @@ lastRow.rule.scripts.OnLeave(lastRow.rule)
 assert(not GameTooltip.shown)
 local compactHeight = ruleEditor.height
 local mainFeedbackBefore = TrinkOptions.message.text
+assert(ruleEditor.locationMode.text == "No extra locations" and not ruleEditor.tabs.zone.shown
+  and not ruleEditor.extraHere.shown and not ruleEditor.tableBacking.shown)
+contextMenu(ruleEditor.locationMode, "OnClick", "LeftButton")["Also in selected locations"]()
+assert(ruleEditor.height > compactHeight and ruleEditor.tabs.zone.shown and not ruleEditor.extraNegative.shown
+  and #ruleEditor.configured == 0, "choosing a location mode expands the picker without adding places")
 ruleEditor.extraHere.scripts.OnClick(ruleEditor.extraHere)
 assert(ruleEditor.extraCategoryValue == "dungeon" and ruleEditor.tabs.dungeon.selected.shown
   and ruleEditor.extraPlace.text == "The Temple of Atal'Hakkar"
-  and ruleEditor.pendingInstanceID == 109 and #ruleEditor.configured == 1,
+  and ruleEditor.pendingInstanceID == 109 and #ruleEditor.configured == 0,
   "Here should select the correct tab and wait for Add")
 ruleEditor.tabs.raid.scripts.OnClick(ruleEditor.tabs.raid)
 assert(ruleEditor.pendingInstanceID == nil and ruleEditor.extraPlace.text == "")
@@ -3743,21 +3956,20 @@ assert(ruleEditor.title.text == "item " .. Trink.db.items[#Trink.db.items].id
   and ruleEditor.ruleLabel.text == "Equip when"
   and ruleEditor.extraPlace.shown and ruleEditor.extraHere.shown
   and ruleEditor.extraHere.text == "Here"
-  and ruleEditor.extraPlace.anchorX == 80 and ruleEditor.extraPick.anchorX == 304
-  and ruleEditor.add.anchorX == 422 and ruleEditor.extraNegative.anchorX == 338
+  and ruleEditor.extraPlace.anchorX == 80 and ruleEditor.extraPick.anchorX == 392
+  and ruleEditor.add.anchorX == 422 and not ruleEditor.extraNegative.shown
   and ruleEditor.extraPlaceholder.text == "Select Raid..."
   and ruleEditor.extraPick.text == "v" and not ruleEditor.note
   and ruleEditor.tabs.raid.selected.shown
-  and ruleEditor.placeRows[1].category.text == "Argent Dawn"
-  and ruleEditor.placeRows[1].place.text == "Argent Dawn areas")
-ruleEditor.placeRows[1].scripts.OnEnter(ruleEditor.placeRows[1])
+  and #ruleEditor.configured == 0 and ruleEditor.summary.text:find("Argent Dawn", 1, true))
+ruleEditor.summaryHit.scripts.OnEnter(ruleEditor.summaryHit)
 assert(GameTooltip.shown and GameTooltip.text == "Argent Dawn areas"
   and GameTooltip.lines:find("Western Plaguelands", 1, true)
   and GameTooltip.lines:find("Eastern Plaguelands", 1, true)
   and GameTooltip.lines:find("Scholomance", 1, true)
   and GameTooltip.lines:find("Stratholme", 1, true),
-  "the configured Argent Dawn row must show the same areas as the main window")
-ruleEditor.placeRows[1].scripts.OnLeave(ruleEditor.placeRows[1])
+  "the Argent Dawn summary must show the same areas as the main window")
+ruleEditor.summaryHit.scripts.OnLeave(ruleEditor.summaryHit)
 assert(not GameTooltip.shown)
 ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
 assert(ruleEditor.extraPlace.text == "Barrow Deeps"
@@ -3766,16 +3978,10 @@ assert(ruleEditor.extraPlace.text == "Barrow Deeps"
   "a dropdown selection must only fill the field")
 do
   local raids = ruleEditor.extraPick.menuCycleOptions
-  local instances = ruleEditor.pick.menuCycleOptions
-  local options = ruleEditor.placeOptions
   local expected = { "Barrow Deeps", "Hyjal Summit", "Onyxia's Lair" }
   assert(#raids == #expected, "only live Forever raids should appear in the Raid tab")
-  assert(#instances == #options.dungeon + #expected + #options.battleground,
-    "the combined instance picker must not offer additional raids")
   for index, name in ipairs(expected) do
-    local choice = instances[#options.dungeon + index]
-    assert(raids[index].label == name and raids[index].value == name
-      and choice.label == name and choice.value == name, "missing raid in picker: " .. name)
+    assert(raids[index].label == name and raids[index].value == name, "missing raid in picker: " .. name)
   end
 end
 ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
@@ -3787,8 +3993,9 @@ assert(ruleEditor.extraPlace.text == "Hyjal Summit"
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[1].name == "Hyjal Summit"
   and lastRow.condition.text == "Argent Dawn areas" and lastRow.detail.text == "Also in Hyjal Summit"
-  and ruleEditor.placeRows[2].place.text == "Hyjal Summit"
-  and ruleEditor.placeRows[2].remove.text == "X"
+  and ruleEditor.placeRows[1].place.text == "Hyjal Summit"
+  and ruleEditor.placeRows[1].remove.text == "X" and ruleEditor.tableBacking.shown
+  and ruleEditor.summary.text:find("Hyjal Summit", 1, true)
   and ruleEditor.height > compactHeight,
   "Add must commit the selected place and grow the editor")
 ruleEditor.tabs.dungeon.scripts.OnClick(ruleEditor.tabs.dungeon)
@@ -3818,12 +4025,17 @@ assert(ruleEditor.extraPlace.text == "The Temple of Atal'Hakkar"
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[3].instanceID == 109,
   "Add must retain an instance ID captured by Here")
+contextMenu(ruleEditor.locationMode, "OnClick", "LeftButton")["Include and exclude locations"]()
+assert(ruleEditor.extraNegative.shown and ruleEditor.extraPick.anchorX == 304
+  and ruleEditor.extraNegative.anchorX == 338 and ruleEditor.extraNegativeLabel.shown,
+  "mixed mode makes space for the Exclude checkbox")
+ruleEditor.tabs.dungeon.scripts.OnClick(ruleEditor.tabs.dungeon)
 ruleEditor.extraNegative:SetChecked(true)
 ruleEditor.extraPlace:SetText("Stratholme")
 ruleEditor.extraPlace.scripts.OnTextChanged(ruleEditor.extraPlace, true)
 ruleEditor.add.scripts.OnClick(ruleEditor.add)
 assert(Trink.db.items[#Trink.db.items].extraPlaces[4].negative
-  and ruleEditor.placeRows[5].action.text == "Exclude"
+  and ruleEditor.placeRows[4].action.text == "Exclude"
   and lastRow.detail.text:find("Excludes 1 dungeon", 1, true)
   and not ruleEditor.extraNegative:GetChecked(),
   "the Exclude checkbox must store and display a negative place")
@@ -3837,6 +4049,10 @@ assert(ruleEditor.tabs.battleground.selected.shown
   and ruleEditor.extraCategoryValue == "battleground"
   and ruleEditor.extraPick.shown and ruleEditor.extraPlace.shown
   and ruleEditor.extraPlaceholder.text == "Select Battleground...")
+ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
+assert(ruleEditor.extraPlace.text == "All battlegrounds" and #Trink.db.items[#Trink.db.items].extraPlaces == 4,
+  "All battlegrounds comes first and waits for Add")
+ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
 for index = 1, 2 do
   ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
   ruleEditor.extraPick.scripts.OnClick(ruleEditor.extraPick)
@@ -3911,16 +4127,16 @@ assert(Trink.db.items[#Trink.db.items].extraPlaces[7].name == "Elwynn Forest"
 zone, instanceName, instanceType, instanceID = uiSavedZone,
   "The Temple of Atal'Hakkar", "party", 109
 assert(ruleEditor.tableScroll.ScrollBar.shown
-  and ruleEditor.placeRows[8].place.text == "Elwynn Forest",
+  and ruleEditor.placeRows[7].place.text == "Elwynn Forest",
   "the configured-place table must scroll when more than five conditions are selected: "
     .. tostring(ruleEditor.tableScroll.ScrollBar.shown) .. ", "
-    .. tostring(ruleEditor.placeRows[8] and ruleEditor.placeRows[8].place.text))
+    .. tostring(ruleEditor.placeRows[7] and ruleEditor.placeRows[7].place.text))
 for index = #Trink.db.items[#Trink.db.items].extraPlaces, 3, -1 do
   table.remove(Trink.db.items[#Trink.db.items].extraPlaces, index)
 end
 Trink:RefreshPanel(); ruleEditor:Refresh()
 assert(not ruleEditor.tableScroll.ScrollBar.shown)
-ruleEditor.placeRows[1].remove.scripts.OnClick(ruleEditor.placeRows[1].remove)
+contextMenu(ruleEditor.kind, "OnClick", "LeftButton")["In a custom list of locations"]()
 assert(Trink.db.items[#Trink.db.items].environment == "places"
   and lastRow.condition.text == "1 raid, 1 dungeon" and not lastRow.detail.shown
   and ruleEditor.placeRows[1].category.text == "Raid",
@@ -3928,14 +4144,16 @@ assert(Trink.db.items[#Trink.db.items].environment == "places"
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "water")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
-assert(Trink.db.items[#Trink.db.items].environment == "murloc" and ruleEditor.kind.text == "Target"
+assert(Trink.db.items[#Trink.db.items].environment == "murloc" and ruleEditor.kind.text == "Targeting a creature"
   and ruleEditor.biome:IsShown() and ruleEditor.biome.text == "Murloc"
   and ruleEditor.conditionLabel.text == "Creature type" and lastRow.condition.text == "Targeting a Murloc"
-  and ruleEditor.extraHeading.text == "Location restrictions (optional)"
-  and ruleEditor.placeRows[2].action.text == "Limit to",
+  and ruleEditor.extraHeading.text == "Where" and ruleEditor.locationMode.text == "Only in selected locations"
+  and ruleEditor.summary.text:find("Murloc", 1, true) and ruleEditor.summary.text:find("Hyjal Summit", 1, true)
+  and ruleEditor.summary.text:find("Alcaz Prison", 1, true) and ruleEditor.placeRows[2].action.text == "Limit to",
   "a generic trinket can use target rules with its existing places as limits")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
-assert(Trink.db.items[#Trink.db.items].environment == "off",
+assert(Trink.db.items[#Trink.db.items].environment == "off" and lastRow.condition.text == "Manual"
+  and lastRow.manualSlot.shown and not lastRow.slot.shown and not lastRow.up.shown and not lastRow.down.shown,
   "generic trinkets must not offer a redundant Mounted rule")
 Trink.db.items[#Trink.db.items].environment = "forest"
 Trink.db.items[#Trink.db.items].mountedOnly = true
@@ -4184,8 +4402,8 @@ assert(not filledDefault.dropOutline.shown and not otherDefault.dropOutline.show
   "default outlines must clear after dropping")
 assert(Trink.db.defaults[13] == 501 and #Trink.db.items == 1
   and Trink.db.items[1].id == 270226 and not Trink.db.items[1].enabled
-  and Trink.db.items[1].environment == "off",
-  "dragging a rule onto a default must exchange locations safely")
+  and Trink.db.items[1].environment == "forest",
+  "dragging a rule onto a default keeps the displaced item's recommendation on Disabled")
 assert(Trink:SetDefault(14, 501) and Trink.db.defaults[13] == 100
   and Trink.db.defaults[14] == 501, "defaults must not duplicate each other")
 assert(Trink:AddItem(100) and Trink.db.defaults[13] == nil)

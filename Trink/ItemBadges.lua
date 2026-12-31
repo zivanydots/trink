@@ -1,7 +1,7 @@
 local addonName, Trink = ...
 
 -- Mark configured trinkets and favourites in bags, the bank and on the character sheet.
--- Riding gear is matched by its enchant, so a plain copy stays unmarked.
+-- Let the riding gear picker distinguish enhanced items and bound Outrider's Gloves.
 local ICON = "Interface\\AddOns\\Trink\\Media\\BagBadge.tga"
 local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local EQUIPMENT_BUTTONS = {

@@ -170,6 +170,39 @@ do
     Trink.RefreshItemBadges = oldRefresh
 end
 
+-- Manual rows are independent of favourites and only carried on-use items are selectable.
+do
+    setup()
+    bag = { talisman, one, passive }
+    Trink:BeginOptions()
+    assert(Trink:AddItem(talisman))
+    assert(Trink:AddItem(one))
+    assert(Trink:AddItem(passive))
+    Trink.db.items[2].enabled = false
+    assert(Trink:FinishOptions(true))
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(2)
+    assert(TrinkDB.items[1].id == talisman and TrinkDB.items[1].enabled
+        and TrinkDB.items[1].environment == "off" and not next(TrinkDB.favourites))
+    assert(inventory[13] == 200 and inventory[14] == 100 and #open(first).buttons == 2)
+
+    local star = option(first, one).star
+    star.scripts.OnClick(star, "LeftButton")
+    bag = { talisman, passive }
+    local choices = open(first)
+    assert(#choices.buttons == 1 and #choices.titles == 1, "no banked favourite or passive in the picker")
+    choose(first, talisman)
+    frame.script(frame, "ADDON_LOADED", "Trink")
+    advance(2)
+    assert(Trink:OnUsePick(13) and inventory[13] == talisman)
+    cast(talisman)
+    assert(not Trink:OnUsePick(13) and inventory[13] == 200 and inventory[14] == 100)
+    assert(TrinkDB.items[1].environment == "off" and not TrinkDB.items[2].enabled and TrinkDB.favourites[one])
+    bag[#bag+1] = one
+    choices = open(second)
+    assert(choices.titles[2] == "Favourites" and choices.buttons[1].label:find("item "..one, 1, true))
+end
+
 setup()
 assert(not next(TrinkDB.favourites), "a different character starts with no favourites")
 first.scripts.OnEnter(first)
@@ -322,6 +355,67 @@ advance(2)
 assert(not Trink:OnUsePick(14) and inventory[14] == 700, "respect outside gear changes")
 bag = { passive, weapon }
 assert(#open(first).buttons == 0 and menu.titles[2]:find("No on%-use trinkets"))
+
+-- Smotts' Compass has a passive effect as well as its outdoor treasure search.
+do
+    local compass, search = 4130, 1317740
+    local getSpell = C_Item.GetItemSpell
+    C_Item.GetItemSpell = function(id)
+        if id == compass then return "Other effect", 999888 end
+        return getSpell(id)
+    end
+    setup()
+    bag = { compass, one }
+    choose(first, compass)
+    choose(second, one)
+    Trink:OnUsePick(13).spellID = 999888 -- A stale selection saved before the fix.
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 999888)
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "target", "cast", search)
+    assert(Trink:OnUsePick(13), "only the player's actual Compass use counts")
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", search)
+    advance(2)
+    assert(not Trink:OnUsePick(13) and inventory[13] == 200 and Trink:OnUsePick(14),
+        "the search spell restores only the temporary Compass slot")
+
+    setup()
+    bag = { compass }
+    local previous = GetTime() - 10
+    choose(second, compass)
+    cooldowns[14] = { previous, 180, 1 }
+    cooldown()
+    assert(Trink:OnUsePick(14), "an old Compass cooldown is not a new use")
+    cooldowns[14] = { 0, 0, 1 }
+    second.scripts.PreClick(second, "LeftButton")
+    cooldowns[14] = { GetTime(), 20, 1 }
+    cooldown()
+    assert(Trink:OnUsePick(14), "a failed click followed by a shared lock must keep the Compass")
+    advance(21)
+    cooldowns[14] = { GetTime(), 180, 1 }
+    frame.script(frame, "LOOT_READY")
+    cooldown()
+    assert(not Trink:OnUsePick(14) and inventory[14] == compass,
+        "a new Compass cooldown confirms use outside the Trink bar but looting defers the swap")
+    frame.script(frame, "LOOT_CLOSED")
+    advance(2)
+    assert(inventory[14] == 100, "resume normal rules when looting is done")
+
+    setup()
+    bag = { compass }
+    choose(first, compass)
+    first.scripts.PreClick(first, "LeftButton")
+    local start = GetTime()
+    local oldSecret, hidden = issecretvalue, {}
+    issecretvalue = function(value) return rawequal(value, hidden) end
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", hidden)
+    assert(Trink:OnUsePick(13), "a hidden spell alone cannot confirm a use")
+    C_Item.GetItemCooldown = function(id)
+        if id == compass then return start, 180, true end
+    end
+    cooldown()
+    assert(not Trink:OnUsePick(13) and inventory[13] == 200,
+        "the item clock can confirm the Compass use when the slot clock hasn't updated")
+    C_Item.GetItemCooldown, C_Item.GetItemSpell, issecretvalue = oldCooldown, getSpell, oldSecret
+end
 
 MenuUtil, C_Container, C_TooltipInfo = oldMenu, oldBags, oldTooltip
 MenuTemplates, C_Texture = oldTemplates, oldTexture

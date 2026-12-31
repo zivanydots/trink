@@ -1,5 +1,5 @@
 -- Exercise target changes through the same equipment events as the movement tests.
-local EYE, LICHBANE, TROLL = 273840, 275347, 10455
+local EYE, LICHBANE, TROLL, TABLET, BROOCH = 273840, 275347, 10455, 260205, 269741
 local target
 function UnitExists(unit) return unit == "target" and target ~= nil end
 function UnitIsFriend(_, unit) return unit == "target" and target and target.friend == true end
@@ -10,7 +10,7 @@ function UnitIsPlayer(unit) return unit == "player" or (target and target.player
 function UnitIsDeadOrGhost(unit) return unit == "target" and target and target.dead == true end
 function UnitCreatureType() if target then return target.kind, target.typeID end end
 function UnitCreatureFamily() return target and target.family end
-function UnitRace() if target then return target.race, target.race end end
+function UnitRace() if target then return target.race, target.race, target.raceID end end
 function UnitCreatureID() return target and target.id end
 function UnitName() return target and target.name end
 function issecretvalue(value) return value == "secret" or value == "Murloc Guard" end
@@ -23,15 +23,19 @@ local function selectTarget(unit)
     target = unit
     fire("PLAYER_TARGET_CHANGED")
 end
-local function setup(items)
+local function setup(items, targetDefaultsApplied, tabletMedallionDefaultsApplied)
     reset()
-    target, tickers, bag = nil, {}, { EYE, LICHBANE, TROLL }
-    TrinkDB = { items = items or { row(EYE, "murloc"), row(LICHBANE, "undead"), row(TROLL, "troll") } }
+    target, tickers, bag = nil, {}, { EYE, LICHBANE, TROLL, TABLET, BROOCH }
+    TrinkDB = { targetDefaultsApplied = targetDefaultsApplied,
+        tabletMedallionDefaultsApplied = tabletMedallionDefaultsApplied,
+        items = items or { row(EYE, "murloc"), row(LICHBANE, "undead"), row(TROLL, "troll") } }
     fire("ADDON_LOADED", "Trink")
     advance(1)
 end
 local raider = { kind = "Humanoid", name = "Murloc Raider" }
 local ghoul = { kind = "Undead", typeID = 6, name = "Ghoul" }
+local naga = { kind = "Humanoid", id = 6190 } -- Spitelash Warrior, name unavailable
+local satyr = { kind = "Demon", id = 280426 } -- Legashi Slayer, name unavailable
 
 -- A public name or type ID is sufficient even when the other value is hidden.
 do
@@ -116,12 +120,43 @@ do
     selectTarget(hidden)
     check(inventory[14], 901, "an unknown target cannot trigger the Eye outdoors")
     selectTarget({ kind = "Humanoid", name = "secret", id = "secret" })
-    assert(status():find("no Murloc or Troll match", 1, true))
+    assert(status():find("no species match", 1, true))
     check(inventory[14], 901, "a general Humanoid cannot trigger the Eye")
     selectTarget(raider)
     assert(status():find("Target: Humanoid (Murloc)", 1, true))
     check(inventory[14], EYE, "recognise a Murloc outdoors")
     advance(2)
+
+    setup({ row(TABLET, "nagaOrSatyr", "fixed", 14) })
+    selectTarget(naga)
+    assert(status():find("Target: Humanoid (Naga) (NPC 6190)", 1, true))
+    advance(2)
+    check(inventory[14], TABLET, "equip Highborne Research Tablet against a Naga")
+    selectTarget({ kind = "Humanoid", name = "Bandit" })
+    advance(2)
+    check(inventory[14], 901, "restore after targeting a different Humanoid")
+    selectTarget(satyr)
+    assert(status():find("Target: Demon (Satyr) (NPC 280426)", 1, true))
+    advance(2)
+    check(inventory[14], TABLET, "equip the same Tablet against a Satyr")
+    selectTarget({ kind = "Demon", name = "Wildspawn Imp", id = 13276 })
+    advance(2)
+    check(inventory[14], 901, "a Wildspawn Imp is not a Satyr")
+    selectTarget(hidden)
+    check(inventory[14], 901, "a hidden creature type cannot trigger the Tablet")
+
+    setup({ row(501, "humanoid", "fixed", 13), row(BROOCH, "furbolg", "fixed", 13) })
+    bag = { 501, BROOCH }
+    selectTarget({ kind = "Humanoid", id = 7153 }) -- Deadwood Warrior, name unavailable
+    advance(2)
+    assert(status():find("Target: Humanoid (Furbolg) (NPC 7153)", 1, true))
+    check(inventory[13], BROOCH, "a Furbolg takes precedence over a general Humanoid rule")
+    selectTarget({ kind = "Humanoid", name = "Bandit" })
+    advance(2)
+    check(inventory[13], 501, "switch back to the general rule for another Humanoid")
+    selectTarget(nil)
+    advance(2)
+    check(inventory[13], 900, "clearing the target restores the original trinket")
 end
 
 setup({})
@@ -130,12 +165,55 @@ UnitCreatureType = function() error("No active Target rule should mean no NPC in
 selectTarget(raider)
 selectTarget(nil)
 UnitCreatureType = readType
-for _, suggestion in ipairs({ { EYE, "murloc" }, { LICHBANE, "undead" }, { TROLL, "troll" } }) do
+for _, suggestion in ipairs({ { EYE, "murloc" }, { LICHBANE, "undead" }, { TROLL, "troll" },
+    { TABLET, "nagaOrSatyr" }, { BROOCH, "furbolg" } }) do
     check(Trink:AddItem(suggestion[1]), true, "add target trinket")
     local entry = Trink.db.items[#Trink.db.items]
     check(entry.environment, suggestion[2], "suggested target type")
     check(Trink:UsesRecommendedRule(entry), true, "target recommendation is active")
 end
+
+check(Trink.TARGET_LABELS.furbolg, "Furbolg", "Brooch creature choice")
+check(Trink.TARGET_SUMMARIES.furbolg, "Targeting a Furbolg", "Brooch rule summary")
+setup({ row(BROOCH, "furbolg") })
+for _, unit in ipairs({
+    { kind = "Humanoid", family = "Furbolg" },
+    { kind = "Humanoid", race = "Furbolg" },
+    { kind = "Humanoid", name = "Deadwood Warrior" },
+    { kind = "Humanoid", name = "Furbolg Shaman" },
+    { kind = "Humanoid", name = "Winterfall Shaman" },
+    { kind = "Beast", id = 247209 }, -- Elder Shaman Bloodmane
+}) do
+    target = unit
+    check(Trink:ReadEnvironment().furbolg, true, "recognise a Furbolg by public ID, family, race or name")
+end
+for _, unit in ipairs({
+    raider, { kind = "Beast", name = "Deadwood Wolf" },
+    { kind = "Humanoid", id = 7153, friend = true },
+    { kind = "Humanoid", id = 7153, dead = true },
+    { kind = "Humanoid", id = 7153, player = true },
+    { kind = "Humanoid", id = 7153, protected = true },
+    { kind = "secret", typeID = "secret", name = "Deadwood Warrior" },
+    { kind = "Humanoid", id = "secret", race = "secret", family = "secret", name = "secret" },
+}) do
+    target = unit
+    check(next(Trink:CurrentRulePlan()), nil, "the Brooch requires an identifiable, attackable Furbolg")
+end
+
+-- The Brooch can stay equipped while the other slot's creature type changes.
+setup({ row(501, "humanoid"), row(502, "beast"), row(BROOCH, "furbolg") })
+bag = { 501, 502, BROOCH }
+selectTarget({ kind = "Humanoid", id = 259874 }) -- Deadwood Warden
+advance(2)
+check(inventory[13], BROOCH, "equip the Brooch for a Humanoid Furbolg")
+check(inventory[14], 501, "pair the Brooch with the Humanoid trinket")
+selectTarget({ kind = "Beast", id = 247207 }) -- Blackmaw Behemoth
+advance(2)
+check(inventory[13], BROOCH, "keep the Brooch for a Beast Furbolg")
+check(inventory[14], 502, "refresh the second slot for the Beast rule")
+selectTarget({ kind = "Beast", name = "Wolf" })
+advance(2)
+assert(inventory[13] ~= BROOCH and inventory[14] ~= BROOCH, "a normal Beast releases the Brooch")
 
 -- The generic Humanoid type alone cannot identify Murlocs or Trolls.
 setup()
@@ -189,6 +267,49 @@ for _, kind in ipairs({ "Demon", "Undead" }) do
     target = { kind = kind }
     check(Trink:CurrentRulePlan()[13].id, 23206, "Mark of the Champion against " .. kind)
 end
+
+-- Species and the combined Tablet rule must coexist with broader target rules.
+setup({ row(501, "humanoid"), row(502, "demon"), row(TABLET, "nagaOrSatyr") })
+bag = { 501, 502, TABLET }
+for _, unit in ipairs({ naga, satyr, { kind = "Humanoid", family = "Naga" },
+    { kind = "Humanoid", race = "Naga_" }, { kind = "Humanoid", race = "secret", raceID = 13 },
+    { kind = "Demon", family = "Satyr" }, { kind = "Humanoid", name = "Spitelash Warrior" },
+    { kind = "Demon", name = "Legashi Slayer" }, { kind = "Demon", id = 247234 },
+    { kind = "Demon", id = 258668 } }) do
+    target = unit
+    local plan = Trink:CurrentRulePlan()
+    check(plan[13].id, TABLET, "the Tablet takes precedence over a general " .. unit.kind .. " rule")
+    check(plan[14].id, unit.kind == "Humanoid" and 501 or 502, "the broad target rule still matches")
+end
+for _, kind in ipairs({ "Humanoid", "Demon" }) do
+    target = { kind = kind, name = "secret", id = "secret", race = "secret", raceID = "secret", family = "secret" }
+    local plan = Trink:CurrentRulePlan()
+    check(plan[13].id, kind == "Humanoid" and 501 or 502, "only the public type is usable")
+    check(plan[14], nil, "never infer species from the general type")
+end
+selectTarget(naga)
+advance(2)
+check(inventory[14], 501, "pair the Tablet with the Humanoid item")
+selectTarget(satyr)
+advance(2)
+check(inventory[13], TABLET, "the Tablet remains equipped across a Naga to Satyr switch")
+check(inventory[14], 502, "retargeting must also refresh the companion trinket")
+
+setup({ row(23206, "demonOrUndead"), row(501, "naga"), row(502, "satyr") })
+bag = { 23206, 501, 502 }
+target = naga
+local speciesPlan = Trink:CurrentRulePlan()
+check(speciesPlan[13].id, 501, "a separate Naga rule matches the Warrior")
+check(speciesPlan[14], nil, "a Satyr rule does not match a Naga")
+target = satyr
+speciesPlan = Trink:CurrentRulePlan()
+check(speciesPlan[13].id, 502, "a separate Satyr rule matches the Slayer")
+check(speciesPlan[14].id, 23206, "a Satyr is still a Demon for Mark of the Champion")
+target = ghoul
+speciesPlan = Trink:CurrentRulePlan()
+check(speciesPlan[13].id, 23206, "Mark of the Champion still matches Undead")
+check(speciesPlan[14], nil, "an Undead target does not qualify as a Satyr")
+
 for _, pair in ipairs({ { 278487, 291869, "Beast" }, { 278990, 280573, "Demon" } }) do
     setup({})
     bag = { pair[1], pair[2], 501 }
@@ -232,6 +353,28 @@ check(inventory[13], 900, "do not replace a custom Eye rule with the recommendat
 Trink.db.items[1].environment = "off"
 fire("ADDON_LOADED", "Trink")
 check(Trink.db.items[1].environment, "off", "never reapply a removed recommendation on login")
+
+-- Older characters have already received the original target suggestions.
+setup({ row(TABLET, "off"), row(EYE, "off") }, true)
+check(Trink.db.items[1].environment, "nagaOrSatyr", "upgrade an unconfigured Tablet once")
+check(Trink.db.items[2].environment, "off", "do not reapply other target suggestions")
+Trink.db.items[1].environment = "off"
+fire("ADDON_LOADED", "Trink")
+check(Trink.db.items[1].environment, "off", "respect a later Tablet opt-out")
+local customTablet = row(TABLET, "zone")
+customTablet.zoneName = "Azshara"
+setup({ customTablet }, true)
+check(Trink.db.items[1].environment, "zone", "preserve a player's existing Tablet rule")
+check(Trink.db.items[1].zoneName, "Azshara", "preserve the Tablet's custom location")
+
+setup({ row(BROOCH, "off"), row(TABLET, "off") }, true, true)
+check(Trink.db.items[1].environment, "furbolg", "upgrade a Brooch after both earlier migrations")
+check(Trink.db.items[2].environment, "off", "leave an opted-out Tablet alone")
+Trink.db.items[1].environment = "off"
+fire("ADDON_LOADED", "Trink")
+check(Trink.db.items[1].environment, "off", "respect a later Brooch opt-out")
+setup({ row(BROOCH, "humanoid") }, true, true)
+check(Trink.db.items[1].environment, "humanoid", "preserve a custom Brooch rule")
 
 -- No movement or mounted rules are needed. A second target can be selected
 -- while the first equip is still awaiting PLAYER_EQUIPMENT_CHANGED.
@@ -307,6 +450,10 @@ eye.extraPlaces = { { category = "battleground", name = instanceName } }
 check(Trink:CurrentRulePlan()[14], eye, "explicit battleground target rule joins the profile")
 target = ghoul
 check(Trink:CurrentRulePlan()[14], nil, "explicit battleground target rule still requires a match")
+eye.extraPlaces[1].name = "All battlegrounds"
+check(Trink:CurrentRulePlan()[14], nil, "all battlegrounds cannot bypass the target requirement")
+target = raider
+check(Trink:CurrentRulePlan()[14], eye, "all battlegrounds allows a matching target alongside a map rule")
 
 setup({ row(EYE, "murloc", "fixed", 13) })
 Trink.db.onUseSlots[13] = { id = 900, spellID = 777 }

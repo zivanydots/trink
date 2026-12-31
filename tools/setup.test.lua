@@ -140,6 +140,40 @@ do
     bags = {}
 end
 
+-- Active rows are filtered. A disabled item above the winner must never
+-- shift its glow to the next Manual row or count as a priority step.
+do
+    local clasp, pouch, passive = 260308, 276744, 503
+    bags = { [0] = { clasp, pouch, passive, 19141 } }
+    load({ items = {
+        { id = 501, enabled = false, environment = "forest" },
+        { id = clasp, enabled = true, environment = "movement", slotMode = "auto" },
+        { id = pouch, enabled = true, environment = "off", slotMode = "auto" },
+        { id = 502, enabled = false, environment = "water" },
+        { id = passive, enabled = true, environment = "off", slotMode = "auto" },
+        { id = 19141, enabled = true, environment = "cleanse", slotMode = "auto" },
+    } }, 101, 102)
+    open()
+    local first, manual, other, last = panel.rows[1], panel.rows[2], panel.rows[3], panel.rows[4]
+    first.item.scripts.OnEnter(first.item)
+    assert(first.hoverGlow.shown and not manual.hoverGlow.shown, "highlight the visible winner")
+    first.item.scripts.OnLeave(first.item)
+    manual.rule.scripts.OnEnter(manual.rule)
+    assert(GameTooltip.lines:find("right-click a Trink button", 1, true))
+    manual.rule.scripts.OnLeave(manual.rule)
+    other.rule.scripts.OnEnter(other.rule)
+    assert(not GameTooltip.lines:find("right-click", 1, true), "passive items have no on-use menu entry")
+    other.rule.scripts.OnLeave(other.rule)
+    click(first.down)
+    assert(Trink.db.items[last.index].id == clasp and Trink.db.items[first.index].id == 19141
+        and Trink.db.items[3].id == pouch and Trink.db.items[4].id == 502 and Trink.db.items[5].id == passive,
+        "one priority click passes both Manual entries and the disabled rule")
+    click(last.up)
+    assert(Trink.db.items[first.index].id == clasp and first.slot:IsShown() and manual.manualSlot:IsShown(),
+        "priority changes refresh the correct controls on reused rows")
+    bags = {}
+end
+
 -- An equipped Golden Banana can be a live Forest override. Loading a default
 -- must not silently take it out of the rule list.
 local banana = 270226
@@ -169,7 +203,7 @@ assert(#Trink.db.items == 3 and not Trink:OptionsDirty(), "stale callback must n
 clearDefault(preview[13])
 click(preview[13].emptyButton)
 left(13)
-assert(not Trink.db.defaults[13] and panel.message.text:find("already has a rule"))
+assert(not Trink.db.defaults[13] and panel.message.text:find("Already in My trinkets"))
 assert(Trink:SetDefault(13, 101))
 Trink:FinishOptions(true)
 load(TrinkDB, banana, 102)
@@ -208,13 +242,17 @@ local function checkRowLayout(disabled, hasScroll, itemWidth, ruleWidth)
         assert(autoBank.point == "TOP" and autoBank.anchorX == 25 + row.autoBank.anchorX + row.autoBank.width / 2,
             "centre the Auto-bank heading over the checkbox at every width")
     else
-        heading("Enabled")
+        heading("Active")
         heading("Priority")
     end
     assert(controls[1].anchorX == row.width - (disabled and 144 or 136))
     local right = row.rule.anchorX + row.rule.width
+    local manual = not disabled and Trink.db.items[row.index].environment == "off"
+    assert(row.manualSlot:IsShown() == manual and row.manualSlot.text == "—"
+        and row.manualSlot.relative == row.slot, "only active Manual rows show a slot placeholder")
     for _, control in ipairs(controls) do
-        assert(control:IsShown() == (control ~= row.bankStore), "hide Store away from the bank")
+        assert(control:IsShown() == (control ~= row.bankStore and (not manual or control == row.remove)),
+            "hide Store away from the bank, and hide slot and priority controls for Manual rows")
         assert(control.anchorX >= right, "row controls must not overlap, even when Store is hidden")
         right = control.anchorX + control.width
     end
@@ -279,7 +317,7 @@ open()
 bags = { [0] = {} }
 for i = 1, 33 do bags[0][i] = 8000 + i end
 click(button)
-assert(#Trink.db.items == 30 and panel.message.text:find("Skipped 3") and panel.message.text:find("30%-rule"))
+assert(#Trink.db.items == 30 and panel.message.text:find("Skipped 3") and panel.message.text:find("30%-trinket"))
 assert(scroll.ScrollBar:IsShown() and scroll.anchorY == 70 + hint.height)
 do
     local width, height = panel:GetWidth(), panel:GetHeight()
@@ -384,7 +422,8 @@ local speedCheck = editor.showMovementSpeed
 assert(TrinkDB.showSpeedOnBar == nil and TrinkDB.hiddenSpeedItems[260308] and TrinkDB.hiddenSpeedItems[2820]
     and TrinkDB.hiddenSpeedItems[11122] and TrinkDB.hiddenSpeedItems[274648],
     "the old opt-out applies to every supported item, even those without a rule")
-local restrictedHeading = "Location restrictions (optional)"
+local onlyPlaces, exceptPlaces = "Only in selected locations", "Everywhere except selected locations"
+local alsoPlaces, mixedPlaces = "Also in selected locations", "Include and exclude locations"
 local function checkHint(widget, line)
     widget.scripts.OnEnter(widget)
     assert(GameTooltip.shown and GameTooltip:GetOwner() == widget and GameTooltip.lines:find(line, 1, true),
@@ -419,13 +458,33 @@ local function checkTabs(showAll)
     end
     assert(right == editor.width - 12, "visible tabs should fill the row right up to the margin")
 end
-local function checkRemove(row, locked)
+local function checkRemove(row)
     local remove = row.remove
-    assert(remove:IsShown() and remove.text == "X" and remove:IsEnabled() == not locked
-        and remove.alpha == (locked and .55 or 1), "only a recommended main rule has a dimmed, disabled X")
+    assert(remove:IsShown() and remove.text == "X" and remove:IsEnabled(), "places are always removable")
 end
 local function menu(button)
     return contextMenu(button, "OnClick", "LeftButton")
+end
+local function checkMode(mode)
+    local expanded = mode ~= "Anywhere" and mode ~= "No extra locations"
+    assert(editor.extraHeading.text == "Where" and editor.locationMode:IsShown()
+        and editor.locationMode.text == mode, "expected location mode " .. mode)
+    assert(editor.add:IsShown() == expanded and editor.extraPlace:IsShown() == expanded
+        and editor.extraPick:IsShown() == expanded and editor.extraHere:IsShown() == expanded)
+    assert(editor.extraNegative:IsShown() == (mode == mixedPlaces))
+    if expanded then
+        assert(editor.extraPick.anchorX == (mode == mixedPlaces and 304 or 392)
+            and editor.extraPick.anchorX + editor.extraPick.width <= editor.add.anchorX,
+            "wide location picker except when Exclude is needed")
+    else
+        for _, tab in pairs(editor.tabs) do assert(not tab:IsShown()) end
+        assert(not editor.tableBacking:IsShown() and #editor.configured == 0)
+    end
+end
+local function chooseMode(mode)
+    local choices = menu(editor.locationMode)
+    assert(choices[mode], "missing location option " .. mode)()
+    checkMode(mode)
 end
 local function checkRuleMenu(activity, combatOptions)
     local choices = menu(editor.kind)
@@ -439,12 +498,12 @@ local function checkRuleMenu(activity, combatOptions)
             expected[#expected + 1] = label
         end
     end
-    section("Location", { "In a specific biome", "In a specific zone", "In a dungeon, raid or battleground",
+    section("Location", { "In a specific biome", "In a specific zone", "In a dungeon", "In a raid", "In a battleground",
         "In Argent Dawn areas", "In a custom list of locations" })
-    local water = "While swimming or submerged"
+    local water = "While swimming"
     section("Activity", activity and { activity, water } or { water })
     if combatOptions then section("Combat", combatOptions) end
-    section("Other", { "No auto-equip rule" })
+    section("Other", { "Manual" })
     assert(#choices.titles == sections and table.concat(choices.order, "|") == table.concat(expected, "|"),
         "only applicable rules, with one divider between visible groups")
     return choices
@@ -460,34 +519,39 @@ local function checkRulePicker()
     rule.scripts.OnLeave(rule)
     assert(rule.label.textColor[2] == 1 and rule.label.textColor[3] == 1)
 end
-local function checkRecommended(caption, placesHeading)
+local function checkRecommended(caption, choice)
     checkRulePicker()
-    assert(editor.kind.text == caption, "expected a clickable recommendation: " .. caption)
-    assert(not editor.biome:IsShown() and not editor.conditionLabel:IsShown())
+    assert(editor.kind.text == caption, "expected rule " .. caption .. ", got " .. editor.kind.text)
+    assert(editor.biome:IsShown() == (choice ~= nil) and editor.conditionLabel:IsShown() == (choice ~= nil))
+    if choice then assert(editor.biome.text == choice, "expected recommendation " .. choice) end
     assert(not editor.customise and not editor.resetRule:IsShown())
-    checkRemove(editor.placeRows[1], true)
-    checkAction(editor.placeRows[1], "Equip")
-    assert(editor.extraHeading.text == placesHeading and editor.add:IsShown() and editor.extraPlace:IsShown())
+    assert(editor.summary.text ~= "" and #editor.configured == #(Trink.db.items[editor.index].extraPlaces or {}),
+        "the summary replaces the duplicated main condition row")
 end
 local function checkCustom()
     checkRulePicker()
     assert(editor.resetRule:IsShown() and editor.resetRule.text == "Reset to recommended")
-    checkRemove(editor.placeRows[1], false)
+    checkHint(editor.resetRule, "Restore this trinket's recommended rule.")
 end
-checkRecommended("Running and swimming", restrictedHeading)
+local function checkManualReset()
+    assert(editor.resetRule:IsShown() and editor.resetRule.text == "Reset to Manual")
+    checkHint(editor.resetRule, "Clear this trinket's rule and locations and return to Manual.")
+end
+checkRecommended("While running or swimming")
+checkMode("Anywhere")
 checkHint(editor.kind, "Click to choose a rule.")
 checkHint(slider, "How long you must keep moving before this trinket equips.")
-click(editor.placeRows[1].remove) -- Invoke the callback even though a real click is disabled.
+menu(editor.kind)["While running or swimming"]()
 assert(Trink.db.items[1].environment == "movement" and not Trink:OptionsDirty())
-assert(slider:IsShown() and slider.parent == editor and slider.anchorX > editor.kind.anchorX + editor.kind.width
+assert(slider:IsShown() and slider.parent == editor and slider.anchorX == 254
     and slider.anchorX + slider.width <= editor.width - 12 and not editor.conditionLabel:IsShown())
 assert(slider.minValue == 1 and slider.maxValue == 10 and slider.valueStep == 1
     and TrinkMovementDelaySliderLow.text == "1s" and TrinkMovementDelaySliderHigh.text == "10s"
     and slider.value == 2 and TrinkMovementDelaySliderText.text == "Movement delay (2s)")
 assert(not Trink:OptionsDirty(), "opening the editor must not change a rule")
 assert(speedCheck:IsShown() and not speedCheck:GetChecked() and speedCheck.caption.text == "Show movement speed")
-assert(speedCheck.anchorY < slider.anchorY - slider.height
-    and speedCheck.anchorY - speedCheck.height > editor.topDivider.anchorY)
+assert(speedCheck.anchorX == 12 and speedCheck.anchorY < editor.topDivider.anchorY
+    and slider.anchorY < editor.topDivider.anchorY, "movement settings are together below the main condition")
 checkHint(speedCheck, "percentage on this trinket's icon")
 speedCheck:SetChecked(true)
 click(speedCheck)
@@ -495,27 +559,26 @@ assert(Trink:OptionsDirty() and panel.saveButton.enabled and not Trink.db.hidden
     and TrinkDB.hiddenSpeedItems[260308] and Trink.db.hiddenSpeedItems[2820],
     "editing the Clasp previews only that item in the draft")
 slider:SetValue(1)
-checkHint(editor.placeRows[1], "Equips after 1 second of running or swimming.")
+checkHint(editor.summaryHit, "Equips after 1 second of running or swimming.")
+assert(editor.summary.text:find("1 second", 1, true) and not editor.summary.text:find("1 seconds", 1, true))
 slider:SetValue(5)
 assert(Trink.db.items[1].movementDelay == 5 and TrinkDB.items[1].movementDelay == 2
     and Trink:OptionsDirty() and panel.saveButton.enabled)
 assert(TrinkMovementDelaySliderText.text == "Movement delay (5s)"
-    and editor.placeRows[1].place.text == "Running and swimming (5s)")
+    and editor.summary.text:find("running or swimming for 5 seconds", 1, true))
 checkSummary(1, "Running or swimming (5s)")
-assert(not checkHint(editor.placeRows[1], "Equips after 5 seconds of running or swimming."):find("Click to edit"),
-    "the Active rules table is read-only")
+assert(not checkHint(editor.summaryHit, "Equips after 5 seconds of running or swimming."):find("Click to edit"),
+    "the live summary is read-only")
 click(editor.done)
 checkHint(panel.rows[1].rule, "Click to edit this rule.")
 click(panel.overrideTabs.disabled)
 assert(not hint:IsShown() and scroll.anchorY == 70, "disabled rows use the full list height")
 click(panel.rows[1].rule)
-checkRecommended("Running", restrictedHeading)
+checkRecommended("While running")
 assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
-assert(slider.value == 2 and editor.placeRows[1].place.text == "Running (2s)")
+assert(slider.value == 2 and editor.summary.text:find("running for 2 seconds", 1, true))
 checkRuleMenu("While running", { "Targeting a creature type" })["While running"]()
-checkCustom()
-assert(editor.kind.text == "Movement", "the custom rule value stays short after picking a descriptive option")
-checkHint(editor.resetRule, "Restore this trinket's recommended rule.")
+checkRecommended("While running")
 slider:SetValue(8)
 click(editor.done)
 Trink:FinishOptions(true)
@@ -523,8 +586,8 @@ load(TrinkDB, 101, 102)
 open()
 click(panel.overrideTabs.disabled)
 click(panel.rows[1].rule)
-checkCustom()
-assert(slider.value == 8, "custom mode persists even when the rule still matches the recommendation")
+checkRecommended("While running")
+assert(slider.value == 8, "the delay persists without switching the rule to custom mode")
 click(editor.done)
 click(panel.overrideTabs.enabled)
 click(panel.rows[1].rule)
@@ -534,16 +597,17 @@ assert(speedCheck:GetChecked() and not TrinkDB.hiddenSpeedItems[260308] and Trin
     and not Trink:OptionsDirty(), "speed preferences survive save and reload")
 speedCheck:SetChecked(false)
 click(speedCheck)
-checkRuleMenu("While running or swimming", { "Targeting a creature type" })["While running or swimming"]()
+checkRuleMenu("While running or swimming", { "Targeting a creature type" })["Manual"]()
 checkCustom()
-click(editor.placeRows[1].remove)
-assert(Trink.db.items[1].environment == "off", "unlocked main rule can be removed")
+assert(Trink.db.items[1].environment == "off" and editor.kind.text == "Manual"
+    and not editor.locationMode:IsShown() and panel.rows[1].manualSlot:IsShown(),
+    "Manual removes the condition and hides locations")
 click(editor.kind) -- Biome
 assert(not slider:IsShown() and editor.biome:IsShown())
 assert(speedCheck:IsShown() and not speedCheck:GetChecked() and speedCheck.anchorY < editor.biome.anchorY,
     "custom rules still allow changing the badge without covering the biome control")
 click(editor.resetRule)
-checkRecommended("Running and swimming", restrictedHeading)
+checkRecommended("While running or swimming")
 assert(slider:IsShown() and slider.value == 5 and not editor.biome:IsShown())
 slider:SetValue(4)
 click(editor.done)
@@ -570,15 +634,15 @@ load({ items = { { id = 11122, environment = "mounted" },
 open()
 click(panel.rows[1].rule)
 local targetCheck = editor.unequipOnTarget
-checkRecommended("Mounted", restrictedHeading)
+checkRecommended("While mounted")
 do
     local carrot = checkRuleMenu("While mounted") -- Riding rules have no Combat choices.
-    checkRecommended("Mounted", restrictedHeading)
-    assert(not Trink:OptionsDirty(), "opening the rule list must leave the recommendation locked")
+    checkRecommended("While mounted")
+    assert(not Trink:OptionsDirty(), "opening the rule list must keep the recommendation")
     combat = true
     carrot["In a specific biome"]()
     combat = false
-    checkRecommended("Mounted", restrictedHeading)
+    checkRecommended("While mounted")
     click(editor.done)
     carrot["In a specific biome"]()
     assert(not Trink:OptionsDirty(), "combat and a closed editor invalidate pending rule changes")
@@ -589,13 +653,14 @@ do
     click(panel.rows[1].rule)
     menu(editor.kind)["In a specific biome"]()
     checkCustom()
-    assert(editor.biome:IsShown() and editor.kind.text == "Biome" and Trink:OptionsDirty(),
+    assert(editor.biome:IsShown() and Trink.db.items[1].environment == "forest" and Trink:OptionsDirty(),
         "selecting a different rule type applies it immediately")
     click(editor.resetRule)
-    checkRecommended("Mounted", restrictedHeading)
+    checkRecommended("While mounted")
 end
-assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY < targetCheck.anchorY - targetCheck.height,
-    "the speed checkbox starts on below the targeting option for Carrot")
+assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY == targetCheck.anchorY
+    and speedCheck.anchorX == 12 and targetCheck.anchorX == 244
+    and speedCheck.anchorY < editor.topDivider.anchorY, "show Carrot's options side by side")
 speedCheck:SetChecked(false)
 click(speedCheck)
 assert(Trink.db.hiddenSpeedItems[11122] and not Trink.db.hiddenSpeedItems[274648])
@@ -608,9 +673,9 @@ targetCheck.scripts.OnEnter(targetCheck)
 local mountedHelp = " | Restores your usual trinkets and riding gear when you target an enemy."
 assert(GameTooltip.text == "Unequip when targeting enemy" and GameTooltip.lines == mountedHelp)
 targetCheck.scripts.OnLeave(targetCheck)
-editor.placeRows[1].scripts.OnEnter(editor.placeRows[1])
+editor.summaryHit.scripts.OnEnter(editor.summaryHit)
 assert(GameTooltip.lines == " | Equips while mounted." .. mountedHelp, "show the main rule and targeting option")
-editor.placeRows[1].scripts.OnLeave(editor.placeRows[1])
+editor.summaryHit.scripts.OnLeave(editor.summaryHit)
 targetCheck:SetChecked(false)
 click(targetCheck)
 assert(Trink.db.items[1].unequipOnTarget == false and TrinkDB.items[1].unequipOnTarget
@@ -618,7 +683,7 @@ assert(Trink.db.items[1].unequipOnTarget == false and TrinkDB.items[1].unequipOn
 click(editor.done)
 click(panel.rows[2].rule)
 checkCustom()
-assert(editor.kind.text == "Mounted", "preserve a Rose deliberately set to Mounted everywhere")
+assert(editor.kind.text == "While mounted", "preserve a Rose deliberately set to Mounted everywhere")
 assert(targetCheck:IsShown() and targetCheck:GetChecked(), "both riding trinkets start enabled independently")
 click(editor.done)
 click(panel.rows[3].rule)
@@ -635,55 +700,48 @@ click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[1].unequipOnTarget == false, "discard restores the saved Mounted opt-out")
 
--- Recognised items loaded from bags receive protected recommendations. Places
--- and per-trinket controls remain editable without enabling custom rules.
+-- Recommendations from bag loading are directly editable. Locations and
+-- trinket options leave the main recommendation intact.
 bags = { [0] = { 274648, 11122, banana, 19812, 19141, 7080 } }
 load(nil, 101, 102)
 open()
 click(button)
 checkSummary(1, "Mounted in a desert")
 checkSummary(2, "While mounted")
-checkSummary(6, "Configure rule...")
-checkHint(panel.rows[6].rule, "Click to configure this rule.")
+checkSummary(6, "Manual")
+checkHint(panel.rows[6].rule, "Click to add an auto-equip rule.")
 checkHint(panel.rows[1].rule, "Equips while mounted in desert areas.")
 local function addZone(name, exclude, expectedAction)
     click(editor.tabs.zone)
     editor.extraPlace:SetText(name)
-    editor.extraNegative:SetChecked(exclude)
+    if editor.extraNegative:IsShown() then editor.extraNegative:SetChecked(exclude) end
     click(editor.add)
     local added = editor.placeRows[#editor.configured]
     assert(added.place.text == name)
     checkAction(added, expectedAction)
-    checkRemove(added, false)
-    checkRemove(editor.placeRows[1], true)
+    checkRemove(added)
+    assert(not editor.resetRule:IsShown(), "location edits keep the recommended condition")
 end
 click(panel.rows[1].rule)
-checkRecommended("Mounted in a desert", restrictedHeading)
-assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY < targetCheck.anchorY,
+checkRecommended("While mounted in a biome", "Desert")
+checkMode("Anywhere")
+assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY == targetCheck.anchorY,
     "the recommended Desert Rose rule also has its own speed option")
 editor.extraHeadingHit.scripts.OnEnter(editor.extraHeadingHit)
-assert(GameTooltip:GetOwner() == editor.extraHeadingHit and GameTooltip.text == restrictedHeading
-    and GameTooltip.lines:find("Leave empty", 1, true) and GameTooltip.lines:find("Add locations", 1, true))
+assert(GameTooltip:GetOwner() == editor.extraHeadingHit and GameTooltip.text == "Where"
+    and #GameTooltip.lines > 3)
 editor.extraHeadingHit.scripts.OnLeave(editor.extraHeadingHit)
 assert(not GameTooltip.shown)
-checkHint(editor.extraNegative, "Prevent this trinket from equipping in the selected location.")
+chooseMode(exceptPlaces)
 checkHint(editor.extraHere, "Select your current location.")
 assert(editor.title.text == "item 274648 — Equip rules" and editor.ruleLabel.text == "Equip when")
-assert(editor.configuredHeading.text == "Active rules" and editor.categoryHeading.text == "Type"
-    and editor.placeHeading.text == "Location / Activity" and editor.actionHeading.text == "Action")
-assert(editor.categoryHeading.anchorX < editor.placeHeading.anchorX
-    and editor.placeHeading.anchorX < editor.actionHeading.anchorX)
-assert(editor.placeRows[1].category.text == "Mounted" and editor.placeRows[1].place.text == "Desert areas")
-assert(editor.extraPick.anchorX + editor.extraPick.width <= editor.extraNegative.anchorX
-    and editor.extraNegative.anchorX + editor.extraNegative.width + editor.extraNegativeLabel:GetStringWidth()
-        <= editor.add.anchorX and editor.add.anchorX + editor.add.width <= editor.width,
-    "the Exclude control should fit between the place picker and Add")
+assert(not editor.tableBacking:IsShown() and #editor.configured == 0)
 assert(targetCheck:IsShown() and targetCheck:GetChecked() and not slider:IsShown())
 checkTabs(false)
 assert(editor.extraCategoryValue == "zone")
 editor.extraPlace:SetText("Elwynn Forest")
 click(editor.add)
-assert(#editor.configured == 1 and editor.feedback.text:find("desert area"), "reject impossible Rose limits")
+assert(#editor.configured == 0 and editor.feedback.text:find("desert area"), "reject impossible Rose limits")
 click(editor.tabs.dungeon)
 click(editor.extraPick)
 assert(editor.extraPlace.text == "Uldaman")
@@ -693,16 +751,15 @@ assert(editor.extraPlace.text == "Zul'Farrak")
 assert(not editor.tabs.raid:IsEnabled() and #editor.placeOptions.raid == 0,
     "no live Forever raid is a desert location")
 local oldZone, oldSubzone, oldInstance, oldType, oldID = zone, subzone, instanceName, instanceType, instanceID
-editor.extraNegative:SetChecked(true)
 zone, subzone, instanceName, instanceType, instanceID = "Onyxia's Lair", "", "Onyxia's Lair", "raid", 249
 click(editor.extraHere)
 assert(editor.extraCategoryValue == "dungeon" and editor.extraPlace.text == "Zul'Farrak"
-    and editor.extraNegative:GetChecked() and editor.feedback.text:find("desert area"),
+    and editor.locationMode.text == exceptPlaces and editor.feedback.text:find("desert area"),
     "Here in a raid must retain the pending desert dungeon")
 zone, subzone, instanceName, instanceType, instanceID = "Warsong Gulch", "", "Warsong Gulch", "pvp", 489
 click(editor.extraHere)
 assert(editor.extraCategoryValue == "dungeon" and editor.extraPlace.text == "Zul'Farrak"
-    and editor.extraNegative:GetChecked() and editor.feedback.text:find("desert area"),
+    and editor.locationMode.text == exceptPlaces and editor.feedback.text:find("desert area"),
     "Here must not switch to a hidden tab or overwrite a valid pending choice")
 zone, subzone, instanceName, instanceType, instanceID = "Elwynn Forest", "", "", "none", nil
 click(editor.extraHere)
@@ -710,8 +767,8 @@ assert(editor.extraCategoryValue == "dungeon" and editor.feedback.text:find("des
 zone, subzone, instanceName, instanceType, instanceID = "Tanaris", "", "", "none", nil
 click(editor.extraHere)
 assert(editor.extraCategoryValue == "zone" and editor.tabs.zone.selected:IsShown()
-    and editor.extraPlace.text == "Tanaris" and editor.extraNegative:GetChecked()
-    and not editor.pendingInstanceID and #editor.configured == 1,
+    and editor.extraPlace.text == "Tanaris" and editor.locationMode.text == exceptPlaces
+    and not editor.pendingInstanceID and #editor.configured == 0,
     "Here switches from Dungeon to the current zone without adding a rule")
 zone, subzone, instanceName, instanceType, instanceID = oldZone, oldSubzone, oldInstance, oldType, oldID
 click(editor.tabs.zone)
@@ -723,46 +780,64 @@ editor.extraPlace.scripts.OnTextChanged(editor.extraPlace, true)
 assert(editor.zoneSuggestions:IsShown() and editor.zoneSuggestionRows[1].name == "Tanaris")
 addZone("Tanaris", true, "Exclude")
 checkSummary(1, "Mounted in a desert", "Excludes Tanaris")
+checkMode(exceptPlaces)
+chooseMode(mixedPlaces)
+checkHint(editor.extraNegative, "Prevent this trinket from equipping in the selected location.")
+assert(editor.extraPick.anchorX + editor.extraPick.width <= editor.extraNegative.anchorX
+    and editor.extraNegative.anchorX + editor.extraNegative.width + editor.extraNegativeLabel:GetStringWidth()
+        <= editor.add.anchorX and editor.add.anchorX + editor.add.width <= editor.width,
+    "the Exclude control should fit between the place picker and Add")
 addZone("Silithus", false, "Limit to")
+checkMode(mixedPlaces)
+checkAction(editor.placeRows[1], "Exclude")
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 assert(Trink.db.items[1].unequipOnTarget and Trink.db.items[2].unequipOnTarget,
     "bulk loading defaults both riding trinkets to on")
 click(editor.done)
 click(panel.rows[2].rule)
-checkRecommended("Mounted", restrictedHeading)
+checkRecommended("While mounted")
+checkMode("Anywhere")
+chooseMode(onlyPlaces)
 checkTabs(true)
 assert(editor.tabs.battleground:IsEnabled(), "Carrot still has the full location picker")
 addZone("Elwynn Forest", false, "Limit to")
 checkSummary(2, "While mounted", "Only in Elwynn Forest")
-click(editor.placeRows[2].remove)
+click(editor.placeRows[1].remove)
 assert(#Trink.db.items[2].extraPlaces == 0 and Trink.db.items[2].environment == "mounted")
 checkSummary(2, "While mounted")
 click(editor.done)
 for index, spec in ipairs({
-    { "Forest & Grassland", "Also use in" },
-    { "Argent Dawn areas", "Also use in" },
-    { "Removable debuff", restrictedHeading },
+    { "In a specific biome", "Forest & Grassland" },
+    { "In Argent Dawn areas" },
+    { "When a debuff can be removed" },
 }) do
     click(panel.rows[index + 2].rule)
     checkRecommended(spec[1], spec[2])
-    checkTabs(true)
     assert(not targetCheck:IsShown() and not slider:IsShown())
     assert(not speedCheck:IsShown(), "unrelated trinkets do not offer speed settings")
-    if spec[1] == "Removable debuff" then
+    if index == 3 then
         checkRuleMenu(nil, { "Targeting a creature type", "When a debuff can be removed" })
         checkRecommended(spec[1], spec[2])
+        checkMode("Anywhere")
+        chooseMode(onlyPlaces)
+    else
+        checkMode("No extra locations")
+        chooseMode(alsoPlaces)
+        addZone("Tanaris", false, "Equip")
     end
-    if spec[2] == "Also use in" then addZone("Tanaris", false, "Equip") end
+    checkTabs(true)
     click(editor.done)
 end
 checkSummary(3, "Forest & Grassland", "Also in Tanaris")
 click(panel.rows[6].rule)
 checkRulePicker()
-assert(not editor.resetRule:IsShown())
+assert(editor.kind.text == "Manual" and not editor.resetRule:IsShown())
 click(editor.kind)
-assert(editor.biome:IsShown() and not editor.resetRule:IsShown(), "unknown items keep the full editor")
+assert(editor.biome:IsShown(), "unknown items keep the full editor")
+checkManualReset()
+chooseMode(alsoPlaces)
 checkTabs(true)
-checkRemove(editor.placeRows[1], false)
+assert(#editor.configured == 0 and not editor.tableBacking:IsShown())
 click(editor.done)
 Trink:FinishOptions(true)
 
@@ -779,16 +854,19 @@ end
 reopenRose()
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 checkSummary(3, "Forest & Grassland", "Also in Tanaris")
-checkRecommended("Mounted in a desert", restrictedHeading)
+checkRecommended("While mounted in a biome", "Desert")
+checkMode(mixedPlaces)
 menu(editor.kind)["In a specific biome"]()
-checkCustom()
+checkRecommended("While mounted in a biome", "Desert")
+assert(not Trink:OptionsDirty(), "choosing the current rule is a no-op")
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 assert(editor.biome:IsShown() and editor.biome.text == "Desert" and Trink.db.items[1].environment == "desert",
-    "choosing Biome on the recommended Rose reveals the current biome")
+    "the recommended Rose shows the current biome immediately")
 assert(speedCheck:IsShown() and speedCheck.anchorY == targetCheck.anchorY
     and speedCheck.anchorX < targetCheck.anchorX and speedCheck.anchorY < editor.biome.anchorY,
-    "custom Rose speed and enemy targeting controls fit side by side below the biome")
+    "Rose speed and enemy targeting controls fit side by side below the biome")
 click(editor.biome)
+checkCustom()
 local customBiome = Trink.db.items[1].environment
 assert(customBiome ~= "desert" and Trink:OptionsDirty())
 click(editor.done)
@@ -796,7 +874,7 @@ Trink:FinishOptions(true)
 reopenRose()
 checkCustom()
 click(editor.resetRule)
-checkRecommended("Mounted in a desert", restrictedHeading)
+checkRecommended("While mounted in a biome", "Desert")
 assert(Trink.db.items[1].environment == "desert" and Trink:OptionsDirty())
 click(editor.done)
 Trink:FinishOptions(false)
@@ -806,9 +884,50 @@ click(editor.resetRule)
 click(editor.done)
 Trink:FinishOptions(true)
 reopenRose()
-checkRecommended("Mounted in a desert", restrictedHeading)
+checkRecommended("While mounted in a biome", "Desert")
 click(editor.done)
 Trink:FinishOptions(false)
+
+-- A trinket without a recommendation resets to Manual, including on Disabled.
+do
+    load({ items = { { id = 7080, enabled = false, autoStoreInBank = false, slot = 13,
+        swapOnCooldown = true, environment = "instance", instanceCategory = "battleground",
+        instanceName = "Warsong Gulch", instanceID = 489, zoneName = "Tanaris",
+        extraPlaces = { { category = "zone", name = "Elwynn Forest", negative = true } },
+    } } }, 101, 102)
+    for _, save in ipairs({ false, true }) do
+        open()
+        click(panel.overrideTabs.disabled)
+        click(panel.rows[1].rule)
+        checkManualReset()
+        combat = true
+        click(editor.resetRule)
+        combat = false
+        assert(not Trink:OptionsDirty(), "reset is unavailable in combat")
+        click(editor.resetRule)
+        local item = Trink.db.items[1]
+        assert(item.environment == "off" and not item.instanceCategory and not item.instanceName
+            and not item.instanceID and not item.zoneName and #(item.extraPlaces or {}) == 0,
+            "reset must clear all of this item's location choices")
+        checkSummary(1, "Manual")
+        assert(editor.kind.text == "Manual" and not editor.resetRule:IsShown()
+            and not editor.locationMode:IsShown() and not editor.pick:IsShown() and #editor.configured == 0)
+        assert(Trink:OptionsDirty() and panel.saveButton.enabled and TrinkDB.items[1].instanceID == 489,
+            "reset should change only the draft until Save")
+        click(editor.done)
+        click(panel.overrideTabs.enabled)
+        Trink:FinishOptions(save)
+        load(TrinkDB, 101, 102)
+        local saved = TrinkDB.items[1]
+        assert(saved.id == 7080 and not saved.enabled and not saved.autoStoreInBank
+            and saved.slot == 13 and saved.swapOnCooldown, "reset must preserve unrelated item preferences")
+        if save then
+            assert(saved.environment == "off" and not saved.instanceID and #saved.extraPlaces == 0)
+        else
+            assert(saved.instanceID == 489 and saved.extraPlaces[1].negative, "discard restores custom locations")
+        end
+    end
+end
 
 load({ luffaCleanseMigrated = true, items = {
     { id = 19141, environment = "water" },
@@ -820,13 +939,13 @@ load({ luffaCleanseMigrated = true, items = {
 open()
 click(panel.rows[1].rule)
 checkCustom()
-assert(editor.kind.text == "Water" and editor.placeRows[1].remove:IsShown())
+assert(editor.kind.text == "While swimming" and #editor.configured == 0)
 click(editor.done)
 click(panel.rows[2].rule)
 checkCustom()
-assert(editor.extraHeading.text == "Use in")
+checkMode(onlyPlaces)
 checkAction(editor.placeRows[1], "Equip")
-assert(editor.kind.text == "Specific places" and editor.placeRows[1].place.text == "Naxxramas"
+assert(editor.kind.text == "In a custom list of locations" and editor.placeRows[1].place.text == "Naxxramas"
     and editor.placeRows[1].remove:IsShown() and not Trink:OptionsDirty())
 click(editor.tabs.raid)
 editor.extraPlace:SetText("Hyj")
@@ -838,28 +957,134 @@ assert(not editor.zoneSuggestions:IsShown() and editor.placeRows[1].place.text =
     and not Trink:OptionsDirty(), "saved legacy raids stay editable without returning to autocomplete")
 click(editor.done)
 click(panel.rows[4].rule)
-assert(editor.pick.text == "Naxxramas" and editor.placeRows[1].category.text == "Raid"
-    and editor.placeRows[1].place.text == "Naxxramas" and not Trink:OptionsDirty(),
-    "a saved instance name without a category or ID must retain its Raid label")
+assert(editor.pick.text == "Naxxramas" and editor.kind.text == "In a raid"
+    and editor.summary.text:find("Naxxramas", 1, true) and not Trink:OptionsDirty(),
+    "a saved instance name without a category or ID must retain its name")
+assert(not menu(editor.pick)["Naxxramas"], "legacy raid rules do not add retired raids to the menu")
 click(editor.done)
 click(panel.rows[3].rule)
 checkCustom()
-assert(editor.extraHeading.text == "Also use in" and editor.placeRows[2].place.text == "Elwynn Forest"
+checkMode(alsoPlaces)
+assert(editor.placeRows[1].place.text == "Elwynn Forest"
     and not Trink:OptionsDirty(), "a legacy Rose with extra places must keep its additive rule")
-checkAction(editor.placeRows[2], "Equip")
+checkAction(editor.placeRows[1], "Equip")
 -- Cycle a custom Rose back to Desert without resetting the recommendation.
 for _ = 1, #Trink.BIOMES do click(editor.biome) end
 assert(Trink.db.items[3].environment ~= "desert" and editor.feedback.text:find("Remove Elwynn Forest")
-    and editor.placeRows[2].place.text == "Elwynn Forest",
+    and editor.placeRows[1].place.text == "Elwynn Forest",
     "an incompatible custom place must not silently become an impossible restriction")
-checkAction(editor.placeRows[2], "Equip")
+checkAction(editor.placeRows[1], "Equip")
 click(editor.resetRule)
-checkRecommended("Mounted in a desert", restrictedHeading)
+checkRecommended("While mounted in a biome", "Desert")
+checkMode("Anywhere")
 assert(#Trink.db.items[3].extraPlaces == 0 and editor.feedback.text:find("non%-desert")
     and #TrinkDB.items[3].extraPlaces == 1, "reset must not turn an old extra into an impossible limit")
 click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[3].extraPlaces[1].name == "Elwynn Forest", "discard keeps the original custom place")
+
+-- Each primary location has its own list. Switching categories must never
+-- retain another category's map ID or accept a stale item from the old menu.
+do
+    bags = { [0] = { 7080, 7081 } }
+    load({ items = {
+        { id = 7080, environment = "instance", instanceName = "Sunken Temple", instanceID = 109,
+            extraPlaces = { { category = "zone", name = "Tanaris", negative = true } } },
+        { id = 7081, environment = "instance", instanceID = 76543 },
+    } }, 101, 102)
+    open()
+    click(panel.rows[2].rule)
+    assert(editor.kind.text == "Instance #76543" and not editor.pick:IsShown() and not Trink:OptionsDirty(),
+        "an unclassified ID-only rule stays intact")
+    click(editor.done)
+    click(panel.rows[1].rule)
+    assert(editor.kind.text == "In a dungeon" and editor.pick.text == "Sunken Temple" and not Trink:OptionsDirty())
+    local dungeons = menu(editor.pick)
+    assert(dungeons["Dire Maul"] and not dungeons["Warsong Gulch"] and not dungeons["Onyxia's Lair"])
+    zone, instanceName, instanceType, instanceID = "Warsong Gulch", "Warsong Gulch", "pvp", 489
+    menu(editor.kind)["In a raid"]()
+    local draft = Trink.db.items[1]
+    assert(draft.instanceCategory == "raid" and not draft.instanceName and not draft.instanceID
+        and editor.pick.text == "Choose a raid" and editor.summary.text:find("Select a raid", 1, true))
+    dungeons["Dire Maul"]()
+    assert(not draft.instanceName and not draft.instanceID)
+    local raids = menu(editor.pick)
+    assert(raids["Onyxia's Lair"] and not raids["Dire Maul"] and not raids["Warsong Gulch"])
+    raids["Onyxia's Lair"]()
+    checkSummary(1, "Onyxia's Lair", "Excludes Tanaris")
+    menu(editor.kind)["In a battleground"]()
+    assert(draft.instanceName == "All battlegrounds" and not draft.instanceID and draft.instanceCategory == "battleground"
+        and editor.pick.text == "All battlegrounds", "default to all maps even while inside Warsong Gulch")
+    checkSummary(1, "All battlegrounds", "Excludes Tanaris")
+    local bgs = menu(editor.pick)
+    assert(bgs.order[1] == "All battlegrounds" and bgs["Warsong Gulch"] and not bgs["Dire Maul"] and not bgs["Onyxia's Lair"])
+    bgs["Warsong Gulch"]()
+    checkSummary(1, "Warsong Gulch", "Excludes Tanaris")
+    menu(editor.kind)["In a dungeon"]()
+    assert(not draft.instanceID and not draft.instanceName and editor.pick.text == "Choose a dungeon")
+    menu(editor.pick)["Dire Maul"]()
+    click(editor.done)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    assert(editor.kind.text == "In a dungeon" and editor.pick.text == "Dire Maul"
+        and Trink.db.items[1].instanceCategory == "dungeon" and not Trink:OptionsDirty())
+    checkSummary(1, "Dire Maul", "Excludes Tanaris")
+    click(editor.done)
+    Trink:FinishOptions(false)
+    zone, subzone, instanceName, instanceType, instanceID = oldZone, oldSubzone, oldInstance, oldType, oldID
+end
+
+-- The primary and extra-place pickers both store one all-BG selection.
+do
+    local all = "All battlegrounds"
+    bags = { [0] = { 7080, 7081 } }
+    load({ items = {
+        { id = 7080, environment = "instance", instanceName = "Warsong Gulch", instanceID = 489 },
+        { id = 7081, environment = "places" },
+    } }, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    assert(editor.kind.text == "In a battleground" and editor.conditionLabel.text == "Battleground")
+    menu(editor.kind)["In a battleground"]()
+    menu(editor.pick)["Warsong Gulch"]()
+    assert(Trink.db.items[1].instanceID == 489 and not Trink:OptionsDirty(), "retain captured ID on reselect")
+    menu(editor.pick)[all]()
+    assert(editor.pick.text == all and not Trink.db.items[1].instanceID
+        and editor.summary.text:find("in all battlegrounds.", 1, true))
+    checkSummary(1, all)
+    click(editor.done)
+    click(panel.rows[2].rule)
+    click(editor.tabs.dungeon)
+    editor.extraPlace:SetText(all)
+    click(editor.add)
+    assert(#editor.configured == 0 and editor.feedback.text:find("Battleground tab", 1, true))
+    click(editor.tabs.battleground)
+    menu(editor.extraPick)[all]()
+    assert(editor.extraPlace.text == all and #editor.configured == 0, "wait for Add")
+    click(editor.add)
+    assert(#editor.configured == 1 and editor.placeRows[1].place.text == all)
+    checkSummary(2, all)
+    editor.extraPlace:SetText("all BATTLEGROUNDS")
+    click(editor.add)
+    assert(#editor.configured == 1, "ignore duplicate typed selection")
+    chooseMode(mixedPlaces)
+    click(editor.tabs.battleground)
+    menu(editor.extraPick)["Warsong Gulch"]()
+    editor.extraNegative:SetChecked(true)
+    click(editor.add)
+    assert(editor.summary.text:find("in all battlegrounds except in Warsong Gulch.", 1, true))
+    checkSummary(2, all, "Excludes Warsong Gulch")
+    checkAction(editor.placeRows[2], "Exclude")
+    click(editor.done)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    local places = Trink.db.items[2].extraPlaces
+    assert(Trink.db.items[1].instanceName == all and #places == 2 and places[1].name == all
+        and places[1].category == "battleground" and not places[1].instanceID
+        and places[2].name == "Warsong Gulch" and places[2].negative, "persist All and the map exception")
+end
 
 -- Multiple places roll up by type without hiding the names from the tooltip.
 load({ items = {
@@ -882,7 +1107,57 @@ do
     cell.scripts.OnLeave(cell)
     assert(not GameTooltip.shown and not Trink:OptionsDirty())
 end
+click(panel.rows[2].rule)
+checkMode("Except in selected locations")
+assert(editor.summary.text:find("except in Elwynn Forest or Duskwood", 1, true))
+chooseMode("No extra locations")
+checkSummary(2, "Forest & Grassland")
+assert(#Trink.db.items[2].extraPlaces == 0 and #TrinkDB.items[2].extraPlaces == 2,
+    "clearing exclusions changes only the draft")
+chooseMode("Except in selected locations")
+checkSummary(2, "Forest & Grassland", "Excludes 2 zones")
+assert(not Trink:OptionsDirty(), "restoring the same exclusions in the editor shouldn't change the saved rule")
+click(editor.done)
 Trink:FinishOptions(false)
+
+-- The Medallion and Icon have separate item IDs despite sharing a biome.
+do
+    local medal = 270275
+    bags = { [0] = { medal } }
+    load(nil, 101, 102)
+    open()
+    click(button)
+    checkSummary(1, "Forest & Grassland")
+    click(panel.rows[1].rule)
+    checkRecommended("In a specific biome", "Forest & Grassland")
+    click(editor.done)
+    Trink:FinishOptions(false)
+    load({ recommendationRevision = 2, defaults = { [13] = 101 } }, 101, 102)
+    open()
+    assert(Trink:AddItem(medal))
+    checkSummary(1, "Forest & Grassland")
+    assert(Trink:SetDefault(13, medal))
+    assert(Trink:SetDefault(13, 101))
+    click(panel.overrideTabs.disabled)
+    checkSummary(1, "Forest & Grassland")
+    click(panel.overrideTabs.enabled)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    local displaced = TrinkDB.items[1]
+    assert(displaced.id == medal and not displaced.enabled and Trink:UsesRecommendedRule(displaced),
+        "a displaced Medallion keeps its suggested biome on Disabled after saving and reloading")
+    load({ targetDefaultsApplied = true, items = {
+        { id = medal, environment = "off", enabled = false, autoStoreInBank = false, slot = 13 }
+    } }, 101, 102)
+    local row = TrinkDB.items[1]
+    assert(row.environment == "forest" and not row.enabled and not row.autoStoreInBank and row.slot == 13,
+        "suggest the Medallion's biome on existing unconfigured rows without enabling them")
+    row.environment = "off"
+    load(TrinkDB, 101, 102)
+    assert(TrinkDB.items[1].environment == "off", "keep a later opt-out")
+    load({ items = { { id = medal, environment = "zone", zoneName = "Tanaris" } } }, 101, 102)
+    assert(TrinkDB.items[1].environment == "zone" and TrinkDB.items[1].zoneName == "Tanaris")
+end
 
 -- Cleansed Vilebranch Icon has the same suggested biome as Golden Banana.
 local icon = 270276
@@ -893,15 +1168,23 @@ load({ items = { { id = icon, environment = "forest", slot = 14, extraPlaces = {
 } } } }, 101, 102)
 open()
 click(panel.rows[1].rule)
-checkRecommended("Forest & Grassland", "Also use in")
+checkRecommended("In a specific biome", "Forest & Grassland")
+checkMode(mixedPlaces)
 checkTabs(true)
 assert(not targetCheck:IsShown() and not slider:IsShown() and not Trink:OptionsDirty())
-assert(editor.placeRows[2].place.text == "Naxxramas" and editor.placeRows[3].place.text == "Elwynn Forest")
-checkAction(editor.placeRows[2], "Equip")
-checkAction(editor.placeRows[3], "Exclude")
+assert(editor.placeRows[1].place.text == "Naxxramas" and editor.placeRows[2].place.text == "Elwynn Forest")
+checkAction(editor.placeRows[1], "Equip")
+checkAction(editor.placeRows[2], "Exclude")
 assert(Trink:PlanRules({ instanceType = "raid" }, "Naxxramas", 533)[14].id == icon
     and not next(Trink:PlanRules({ forest = true, instanceType = "none", zoneName = "Elwynn Forest" }, "")),
     "recognising an existing Icon must preserve additional raids and exclusions")
+chooseMode(alsoPlaces)
+checkAction(editor.placeRows[2], "Equip")
+chooseMode(mixedPlaces)
+checkAction(editor.placeRows[1], "Equip")
+checkAction(editor.placeRows[2], "Exclude")
+assert(Trink.db.items[1].extraPlaces[1].instanceID == 533 and not Trink:OptionsDirty(),
+    "returning to mixed mode preserves signs and instance IDs")
 click(editor.done)
 Trink:FinishOptions(false)
 
@@ -909,11 +1192,12 @@ load(nil, 101, 102)
 open()
 assert(Trink:AddItem(icon) and Trink.db.items[1].environment == "forest")
 click(panel.rows[1].rule)
-checkRecommended("Forest & Grassland", "Also use in")
+checkRecommended("In a specific biome", "Forest & Grassland")
 menu(editor.kind)["In a specific biome"]()
-checkCustom()
-assert(editor.biome:IsShown() and editor.biome.text == "Forest & Grassland")
+menu(editor.biome)["Forest & Grassland"]()
+checkRecommended("In a specific biome", "Forest & Grassland")
 click(editor.biome)
+checkCustom()
 local iconBiome = Trink.db.items[1].environment
 assert(iconBiome ~= "forest")
 click(editor.done)
@@ -924,7 +1208,7 @@ click(panel.rows[1].rule)
 checkCustom()
 assert(editor.biome:IsShown() and Trink.db.items[1].environment == iconBiome)
 click(editor.resetRule)
-checkRecommended("Forest & Grassland", "Also use in")
+checkRecommended("In a specific biome", "Forest & Grassland")
 click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[1].environment == iconBiome, "discard keeps the Icon's saved custom biome")
@@ -932,6 +1216,36 @@ assert(TrinkDB.items[1].environment == iconBiome, "discard keeps the Icon's save
 -- Target recommendations use the normal editor and can be customised on any
 -- non-riding trinket. Test the menu a player sees as well as the fallback cycle.
 do
+    bags = { [0] = { 269741 } }
+    load(nil, 101, 102)
+    open()
+    click(button)
+    checkSummary(1, "Targeting a Furbolg")
+    click(panel.rows[1].rule)
+    checkRecommended("Targeting a creature", "Furbolg")
+    assert(editor.summary.text:find("Furbolg", 1, true))
+    click(editor.done)
+    Trink:FinishOptions(false)
+
+    bags = { [0] = { 260205 } }
+    load(nil, 101, 102)
+    open()
+    click(button)
+    checkSummary(1, "Targeting Naga or Satyrs")
+    click(panel.rows[1].rule)
+    checkRecommended("Targeting a creature", "Naga or Satyr")
+    menu(editor.kind)["Targeting a creature type"]()
+    assert(editor.biome.text == "Naga or Satyr")
+    local species = menu(editor.biome)
+    assert(species.Naga and species.Satyr and species["Naga or Satyr"])
+    species.Satyr()
+    checkCustom()
+    checkSummary(1, "Targeting a Satyr")
+    click(editor.resetRule)
+    checkRecommended("Targeting a creature", "Naga or Satyr")
+    click(editor.done)
+    Trink:FinishOptions(false)
+
     bags = { [0] = { 273840, 275347, 10455, 7080, 11122, 274648 } }
     load(nil, 101, 102)
     open()
@@ -940,12 +1254,11 @@ do
         local caption = Trink.TARGET_SUMMARIES[key]
         checkSummary(index, caption)
         click(panel.rows[index].rule)
-        checkRecommended(caption, restrictedHeading)
-        assert(editor.placeHeading.text == "Target / Location"
-            and editor.placeRows[1].category.text == "Target"
-            and editor.placeRows[1].place.text == Trink.TARGET_LABELS[key]
+        checkRecommended("Targeting a creature", Trink.TARGET_LABELS[key])
+        checkMode("Anywhere")
+        assert(editor.conditionLabel.text == "Creature type"
             and not targetCheck:IsShown() and not slider:IsShown())
-        checkHint(editor.placeRows[1], caption)
+        checkHint(editor.summaryHit, caption)
         assert(GameTooltip.text == "Target" and GameTooltip.allLinesWhite)
         click(editor.done)
     end
@@ -955,7 +1268,8 @@ do
     for _, option in ipairs(Trink.TARGET_TYPES) do assert(types[option.label]) end
     types.Beast()
     checkSummary(4, Trink.TARGET_SUMMARIES.beast)
-    assert(editor.biome.text == "Beast" and not editor.resetRule:IsShown())
+    assert(editor.biome.text == "Beast")
+    checkManualReset()
     click(editor.done)
     for index = 5, 6 do
         click(panel.rows[index].rule)
@@ -980,14 +1294,15 @@ do
     checkSummary(1, "1 raid, 1 dungeon")
     click(panel.rows[1].rule)
     checkCustom()
-    assert(editor.kind.text == "Specific places" and not Trink:OptionsDirty())
+    assert(editor.kind.text == "In a custom list of locations" and not Trink:OptionsDirty())
     click(editor.resetRule)
-    checkRecommended(Trink.TARGET_SUMMARIES.troll, restrictedHeading)
+    checkRecommended("Targeting a creature", "Troll")
+    checkMode(onlyPlaces)
     checkSummary(1, Trink.TARGET_SUMMARIES.troll, "Only in 1 raid, 1 dungeon")
+    checkAction(editor.placeRows[1], "Limit to")
     checkAction(editor.placeRows[2], "Limit to")
-    checkAction(editor.placeRows[3], "Limit to")
     menu(editor.kind)["Targeting a creature type"]()
-    checkCustom()
+    checkRecommended("Targeting a creature", "Troll")
     assert(editor.biome.text == "Troll" and editor.conditionLabel.text == "Creature type")
     click(editor.resetRule)
     click(editor.done)
@@ -1008,7 +1323,9 @@ load(nil, 101, 102)
 open()
 click(button)
 click(panel.rows[1].rule)
-checkRecommended("Snowy", restrictedHeading)
+checkRecommended("In a specific biome", "Snowy")
+checkMode("Anywhere")
+chooseMode(onlyPlaces)
 assert(editor.tabs.zone.selected:IsShown() and not editor.tabs.dungeon:IsShown()
     and not editor.tabs.raid:IsShown() and editor.tabs.battleground:IsShown()
     and editor.tabs.zone.width == 232 and editor.tabs.battleground.anchorX == 248)
@@ -1019,9 +1336,11 @@ assert(editor.extraPlace.text == "" and editor.feedback.text:find("No supported 
 zone, instanceName, instanceType, instanceID = "Alterac Valley", "Alterac Valley", "pvp", 30
 click(editor.extraHere)
 assert(editor.tabs.battleground.selected:IsShown() and editor.pendingInstanceID == 30
-    and editor.extraPlace.text == "Alterac Valley" and #editor.configured == 1)
+    and editor.extraPlace.text == "Alterac Valley" and #editor.configured == 0)
+assert(#editor.placeOptions.battleground == 1 and editor.placeOptions.battleground[1].value == "Alterac Valley",
+    "a required biome still limits the picker to eligible maps")
 click(editor.add)
-checkAction(editor.placeRows[2], "Limit to")
+checkAction(editor.placeRows[1], "Limit to")
 local snowBG = { snowy = true, instanceType = "pvp", zoneName = "Alterac Valley" }
 assert(Trink:HasBattlegroundRule(snowBG, "Alterac Valley", 30)
     and Trink:PlanRules(snowBG, "Alterac Valley", 30, true)[14].id == 7080)
@@ -1032,8 +1351,8 @@ assert(not Trink:HasBattlegroundRule(snowBG, "Alterac Valley", 30)
 assert(not next(Trink:PlanRules({ snowy = true, zoneName = "Winterspring", instanceType = "none" }, "", nil, false)),
     "positive restrictions must narrow the required biome")
 menu(editor.kind)["In a specific biome"]()
-assert(not editor.tabs.raid:IsShown() and editor.extraHeading.text == restrictedHeading,
-    "unlocking alone should not change which locations apply")
+assert(not editor.tabs.raid:IsShown() and editor.locationMode.text == onlyPlaces,
+    "choosing the current rule must not change which locations apply")
 click(editor.done)
 Trink:FinishOptions(false)
 Trink.REQUIRED_BIOMES[7080] = nil

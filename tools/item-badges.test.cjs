@@ -304,6 +304,25 @@ assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked
   "removing a standalone favourite should clear all its badges")
 assert(marked(default) and marked(disabled) and marked(active),
   "removing favourites must keep badges from defaults and enabled or disabled rules")
+
+-- A Manual row protects an item independently of its star and auto-equip.
+local manual = { id = 1490, environment = "off", enabled = true }
+local function checkManual(expected, message)
+  Trink:RefreshItemBadges()
+  flush()
+  assert(marked(ContainerFrame1Item1) == expected and marked(unrelated) == expected
+    and marked(CharacterTrinket1Slot) == expected, message)
+end
+table.insert(TrinkDB.items, manual)
+checkManual(true, "an unstarred Manual row needs badges in bags, bank and equipment")
+manual.enabled, TrinkDB.enabled = false, false
+checkManual(true, "disabling a Manual row and auto-equip must retain all its badges")
+TrinkDB.favourites[1490] = true
+table.remove(TrinkDB.items)
+checkManual(true, "removing a Manual row must retain the favourite's badges")
+TrinkDB.favourites[1490], TrinkDB.enabled = nil, true
+checkManual(false, "removing the last reference must clear the badges")
+
 TrinkDB.cooldownReplacements = { [100] = 1490 }
 TrinkDB.defaultCooldowns = { [100] = true }
 Trink:RefreshItemBadges()
@@ -321,4 +340,4 @@ flush()
 assert(marked(unrelated), "a rule's chosen backup is also marked")
 `, 'badge scenarios');
 
-process.stdout.write('Item badges: favourites, bags, equipment, bank pages, transfers, deferred updates and settings passed.\n');
+process.stdout.write('Item badges: Manual rows, favourites, bags, equipment, bank pages, transfers, deferred updates and settings passed.\n');

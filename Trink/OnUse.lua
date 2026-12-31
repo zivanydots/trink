@@ -1,5 +1,8 @@
 local _, Trink = ...
 local attempts = {}
+local COMPASS, COMPASS_SEARCH, COMPASS_COOLDOWN = 4130, 1317740, 180
+-- A choice can survive a reload. Only count cooldowns that begin this session.
+local compassSince = GetTime()
 
 local function Public(value)
     if issecretvalue and issecretvalue(value) then return nil end
@@ -11,6 +14,7 @@ local function Message(text)
 end
 
 local function UseSpell(id, checkTooltip)
+    if id == COMPASS then return COMPASS_SEARCH end
     local readable = true
     if C_Item.GetItemSpell then
         local name, spell = C_Item.GetItemSpell(id)
@@ -264,6 +268,7 @@ function Trink:ConfirmOnUse(pending)
     local previous = pending.base
     if type(prior) == "table" and prior.id == previous then previous = prior.previous end
     picks[slot] = { id = pending.item, spellID = pending.pick.spellID, previous = previous }
+    if pending.item == COMPASS then compassSince = GetTime() end
     self.db.suspend[slot], attempts[slot] = nil, nil
 end
 
@@ -280,7 +285,7 @@ function Trink:OnUseSucceeded(spellID)
     local matched
     for slot, pick in pairs(self.db.onUseSlots) do
         if self:OnUsePick(slot) == pick then
-            if not pick.spellID then
+            if not pick.spellID or pick.id == COMPASS then
                 local spell = UseSpell(pick.id)
                 if type(spell) == "number" then pick.spellID = spell end
             end
@@ -297,6 +302,13 @@ function Trink:OnUseSucceeded(spellID)
     if matched then Release(matched, self.db.onUseSlots[matched]) end
 end
 
+-- A macro or action bar need not fire Trink's PreClick. The Compass's full
+-- search cooldown is distinct from the equip delay and short shared locks.
+local function CompassUsed(slot)
+    local start, finish = Clock(COMPASS, slot)
+    return start and start > compassSince and start <= GetTime() and finish == start + COMPASS_COOLDOWN
+end
+
 -- A click alone is not a use. If the client doesn't expose a matching spell,
 -- require a ready slot and a new cooldown starting at that click. Ignore GCDs,
 -- equip delays already in progress and shared cooldowns without a click.
@@ -311,6 +323,15 @@ function Trink:CheckOnUseCooldowns()
                     self:Schedule(.1)
                     break
                 end
+            end
+        end
+    end
+    local picks = self.db and self.db.onUseSlots
+    if picks then
+        for slot, pick in pairs(picks) do
+            if type(pick) == "table" and pick.id == COMPASS and self:OnUsePick(slot) == pick
+                and (CompassUsed(slot) or CompassUsed()) then
+                Release(slot, pick)
             end
         end
     end
@@ -335,7 +356,7 @@ function Trink:OnUsePressed(slot)
     -- A normal trinket in the other slot can also trigger a shared cooldown.
     attempts[slot == 13 and 14 or 13] = nil
     local pick = self:OnUsePick(slot)
-    if not pick or not GetInventoryItemCooldown then return end
+    if not pick or pick.id == COMPASS or not GetInventoryItemCooldown then return end
     local start, duration, enabled = GetInventoryItemCooldown("player", slot)
     start, duration, enabled = Public(start), Public(duration), Public(enabled)
     if not start or not duration or enabled == false or enabled == 0

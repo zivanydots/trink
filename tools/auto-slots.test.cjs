@@ -144,6 +144,29 @@ check(migrated[2].slotMode, 'auto', 'saved auto slot mode')
 reset()
 check(Trink:AddItem(103), true, 'AddItem succeeds')
 check(Trink.db.items[1].slotMode, 'auto', 'new rule defaults to Auto')
+check(Trink.db.items[1].environment, 'off', 'unrecognised trinkets start in Manual')
+
+-- A Manual row may retain a previous fixed slot and places. Neither is active.
+do
+  local manual = row(103, 'off', 'fixed', 13)
+  manual.extraPlaces = {
+    { category = 'zone', name = 'Elwynn Forest' },
+    { category = 'battleground', name = 'All battlegrounds' },
+  }
+  bag = { 103, 111, 112, 113 }
+  Trink.db.items = { manual, row(111, 'forest'), row(112, 'forest'), row(113, 'forest') }
+  check(Trink:RuleGroupKey(manual), nil, 'Manual has no automatic rule group')
+  local chosen = Trink:CurrentRulePlan()
+  check(chosen[13].id, 111, 'Manual leaves slot 1 for the first matching rule')
+  check(chosen[14].id, 112, 'Manual leaves slot 2 for the second matching rule')
+  manual.slotMode = 'auto'
+  Trink:TrackPriorityChanges({ { id = 111 }, { id = 103 }, { id = 112 }, { id = 113 } })
+  check(Trink.priorityChanges, nil, 'moving Manual above an auto rule cannot queue a priority swap')
+  Trink.db.items = { manual }
+  zone, instanceName, instanceType, instanceID = 'Warsong Gulch', 'Warsong Gulch', 'pvp', 489
+  check(select(8, Trink:ReadEnvironment()), false, 'Manual cannot activate a battleground profile')
+  check(next(Trink:CurrentRulePlan()), nil, 'Manual never equips by location')
+end
 
 -- The first available pair fills slots in visible order and keeps a matching
 -- trinket in its already equipped slot when possible.
@@ -200,6 +223,56 @@ check(unmountedBGKey, bgKey, 'BG manual pause key ignores mount')
 bag = { 132, 133 }
 local _, _, _, _, _, _, _, unavailableBG = Trink:ReadEnvironment()
 check(unavailableBG, false, 'missing BG row does not lock profile')
+
+-- A single choice covers unlisted maps too. Map-specific picks override it
+-- one slot at a time, regardless of the order of the general pair.
+do
+  reset()
+  local all = 'All battlegrounds'
+  local general = row(131, 'instance', 'fixed', 13)
+  general.instanceName = all
+  local extra = row(132, 'places', 'fixed', 14)
+  extra.extraPlaces = { { category = 'battleground', name = all } }
+  local map = row(133, 'instance', 'fixed', 13)
+  map.instanceName, map.instanceID = 'Warsong Gulch', 489
+  local normal = row(134, 'mounted', 'fixed', 14)
+  Trink.db.items = { normal, general, extra, map }
+  bag = { 131, 132, 133, 134 }
+  mounted = true
+  check(Trink:PreviewRulePair(general)[13], general, 'all BG primary has a preview')
+  check(Trink:PreviewRulePair(extra)[14], extra, 'all BG place has a preview')
+  for _, kind in ipairs({ 'none', 'party', 'raid', 'arena' }) do
+    instanceType = kind
+    local outside = Trink:CurrentRulePlan()
+    check(outside[13], nil, 'all BG does not equip in ' .. kind)
+    check(outside[14], normal, 'regular rules still apply in ' .. kind)
+  end
+  instanceType, instanceName, instanceID = 'pvp', 'Unlisted map', 99999
+  local _, generalKey, _, _, _, _, _, profile = Trink:ReadEnvironment()
+  check(profile, true, 'unlisted battleground activates the BG loadout')
+  local pair = Trink:CurrentRulePlan()
+  check(pair[13], general, 'primary all BG pick')
+  check(pair[14], extra, 'all BG place wins over mounted')
+  instanceName, instanceID = 'Warsong Gulch', 489
+  local _, namedKey = Trink:ReadEnvironment()
+  assert(namedKey ~= generalKey, 'changing maps ends a manual pause')
+  pair = Trink:CurrentRulePlan()
+  check(pair[13], map, 'named BG wins over all BG')
+  check(pair[14], extra, 'general BG rule fills remaining slot')
+  map.enabled = false
+  check(Trink:CurrentRulePlan()[13], general, 'disabled map falls back to general')
+  general.extraPlaces = { { category = 'battleground', name = 'Warsong Gulch', negative = true } }
+  check(Trink:CurrentRulePlan()[13], nil, 'map exception blocks a primary all BG choice')
+  extra.extraPlaces[2] = { category = 'battleground', name = 'Warsong Gulch', negative = true }
+  check(Trink:CurrentRulePlan()[14], normal, 'excluding all BG picks restores ordinary rules')
+  normal.extraPlaces = { { category = 'battleground', name = all, negative = true } }
+  check(next(Trink:CurrentRulePlan()), nil, 'exclude all BG blocks an otherwise matching rule')
+  instanceName, instanceID = 'Darkspear Islands', 99998
+  bag = { 134 }
+  check(select(8, Trink:ReadEnvironment()), false, 'unavailable all BG items cannot lock the profile')
+  instanceType, instanceName, instanceID = 'none', '', nil
+  check(Trink:CurrentRulePlan()[14], normal, 'all BG exclusion ends on exit')
+end
 
 -- Manual changes pause the affected slot until the environment changes.
 reset()

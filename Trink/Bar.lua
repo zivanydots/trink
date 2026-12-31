@@ -95,13 +95,22 @@ local function SpeedDetails(first, second, zone, subzone, instance)
         bonuses[#bonuses + 1] = { "Mithril Spurs", 4 }
         known = known + 4
     end
-    if mounted and HasRidingEnchant(10) then
-        bonuses[#bonuses + 1] = { "Riding gloves", 2 }
-        known = known + 2
-    end
-    local remaining = full - 100 - known
+    local outrider = mounted and Public(GetInventoryItemID("player", 10)) == Trink.OUTRIDER_GLOVES
+    local ridingSkill = mounted and HasRidingEnchant(10)
+    local expected = known + (ridingSkill and 2 or 0)
+    local remaining = full - 100 - expected
     local mount = mounted and (math.abs(remaining - 60) <= math.abs(remaining - 100) and 60 or 100)
-    local other = remaining - (mount or 0)
+    local measured = full - 100 - (mount or 0)
+    -- The built-in 5% competes with the usual riding bonuses. Never add it
+    -- on top of the enchant, spurs or trinkets. WoW supplies the total.
+    if outrider and (measured == 5 or expected < 5) then
+        bonuses = { { "Outrider's Gloves", 5 } }
+        known = 5
+    elseif ridingSkill and not (outrider and measured == known) then
+        bonuses[#bonuses + 1] = { outrider and "Riding Skill" or "Riding gloves", 2 }
+        known = expected
+    end
+    local other = measured - known
     return { full = full, mount = mount, bonuses = bonuses, other = other }
 end
 

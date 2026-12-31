@@ -92,7 +92,9 @@ C_Container = {
   GetContainerItemLink = function(bag, slot)
     return bag == 0 and bags[slot] and bags[slot].link or nil
   end,
-  GetContainerItemInfo = function() return { isLocked = false } end,
+  GetContainerItemInfo = function(bag, slot)
+    return { isLocked = false, isBound = bags[slot] and bags[slot].bound }
+  end,
   PickupContainerItem = function(bag, slot)
     assert(bag == 0)
     if cursor then
@@ -110,7 +112,7 @@ C_Container = {
 C_Item = {
   GetItemInfoInstant = function(id)
     local location = id == 5001 and "INVTYPE_FEET"
-      or id == 6001 and "INVTYPE_HAND" or nil
+      or (id == 6001 or id == 287010) and "INVTYPE_HAND" or nil
     return id, nil, nil, location
   end,
   IsEquippableItem = function() return true end,
@@ -283,6 +285,73 @@ advance(2)
 assert(equipment[8] == manualBoots and equipment[10] == ordinaryGloves,
   "dismount must retain manually chosen boots and restore managed gloves")
 `, 'restore and manual override');
+
+run(`
+local plain = { id = 287010, link = "item:287010:0", bound = true }
+local enchanted = { id = 287010, link = "item:287010:930", bound = true }
+local saleable = { id = 287010, link = enchanted.link, bound = false }
+local unknown = { id = 287010, link = plain.link, bound = "secret" }
+local oldSecret = issecretvalue
+issecretvalue = function(value) return value == "secret" end
+equipment = { [8] = ordinaryBoots, [10] = ordinaryGloves, [13] = carrot }
+bags, swaps, mounted = { saleable, unknown }, {}, true
+Trink:EvaluateRidingGear()
+assert(#swaps == 0 and #Trink:RidingGearCandidates(10) == 0,
+  "never bind Outrider's Gloves automatically, even with a riding enchant")
+bags[3] = plain
+local oldClass, oldLevel = UnitClass, UnitLevel
+for _, class in ipairs({ "WARLOCK", "PRIEST", "MAGE" }) do
+  UnitClass = function() return class, class end
+  local _, _, _, cloth = Trink:RidingGearStatus()
+  assert(#Trink:RidingGearCandidates(10) == 0 and not cloth.showOutrider,
+    "cloth-only classes should not see a missing leather option")
+end
+UnitClass = function() return "Rogue", "ROGUE" end
+UnitLevel = function() return 38 end
+assert(#Trink:RidingGearCandidates(10) == 0, "Outrider's Gloves require level 39")
+UnitLevel = function() return 39 end
+local status, count, total, details = Trink:RidingGearStatus()
+assert(status == "some" and count == 1 and total == 2 and details[10].bagSlot == 3
+  and details.showOutrider and details.outrider == details[10] and not details.ridingSkill,
+  "bound Outrider's Gloves work without an enchant")
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and bags[3] == ordinaryGloves and #swaps == 1)
+bags[4] = ridingGloves
+assert(Trink:RidingGearCandidates(10)[1].equipped, "keep an already worn riding pair")
+mounted = false
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ordinaryGloves and bags[3] == plain and #swaps == 2,
+  "restore ordinary gloves after riding with Outrider's Gloves")
+assert(Trink:RidingGearCandidates(10)[1].link == plain.link,
+  "prefer Outrider's built-in 5% over a 2% enchant on another pair")
+equipment[10], bags[4] = ridingGloves, ordinaryGloves
+status, count, total, details = Trink:RidingGearStatus()
+assert(details.ridingSkill.equipped and details.outrider.bagSlot == 3 and count == 1,
+  "report the worn enchant separately from the better gloves in the bags")
+mounted = true
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and bags[3] == ridingGloves)
+mounted = false
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and bags[3] == plain, "restore the player's enchanted gloves")
+equipment[10], bags[4] = ordinaryGloves, ridingGloves
+bags[5], bags[6] = enchanted, spurredBoots
+status, count, total, details = Trink:RidingGearStatus()
+assert(status == "all" and count == 2 and total == 2 and details[10].bagSlot == 5
+  and details.outrider == details[10] and details.ridingSkill == details[10],
+  "count a single hand slot and prefer bound enchanted Outrider's Gloves")
+mounted = true
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == enchanted and equipment[8] == spurredBoots and bags[1] == saleable,
+  "equip the exact bound copy even when an unbound copy has the same link")
+UnitClass, UnitLevel = oldClass, oldLevel
+issecretvalue = oldSecret
+`, "Outrider's Gloves selection and restoration");
 
 // Exercise target changes through the live planner and gear event handlers.
 run(`
@@ -519,4 +588,4 @@ checkLoadout(true)
 `, 'Mounted rule target and riding gear transitions');
 
 lua.lua_close(state);
-console.log('Mounted gear: enchanted-link detection, safe swaps, target changes, reload and manual override passed.');
+console.log("Mounted gear: Outrider's Gloves, enchant detection, safe swaps, target changes, reload and manual override passed.");

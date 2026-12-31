@@ -14,6 +14,10 @@ Trink.TARGET_TYPES = {
     { key = "giant", label = "Giant", summary = "Targeting a Giant", id = 5 },
     { key = "humanoid", label = "Humanoid", summary = "Targeting a Humanoid", id = 7 },
     { key = "mechanical", label = "Mechanical", summary = "Targeting a Mechanical unit", id = 9 },
+    { key = "naga", label = "Naga", summary = "Targeting Naga" },
+    { key = "satyr", label = "Satyr", summary = "Targeting a Satyr" },
+    { key = "nagaOrSatyr", label = "Naga or Satyr", summary = "Targeting Naga or Satyrs" },
+    { key = "furbolg", label = "Furbolg", summary = "Targeting a Furbolg" },
 }
 local typeKeys = {}
 Trink.TARGET_LABELS, Trink.TARGET_SUMMARIES = {}, {}
@@ -28,6 +32,8 @@ Trink.TARGET_TRINKETS = {
     [273840] = "murloc", -- Cursed Murloc Eye
     [275347] = "undead", -- Lichbane
     [10455] = "troll", -- Chained Essence of Eranikus
+    [260205] = "nagaOrSatyr", -- Highborne Research Tablet
+    [269741] = "furbolg", -- Scented Runewood Brooch
     [278487] = "beast", [291869] = "beast", -- Wild God's Favor / Blessing
     [278990] = "demon", [280573] = "demon", -- Left / Right Tusk of Umbrinoth
     [23206] = "demonOrUndead", [23207] = "demonOrUndead", -- Mark of the Champion
@@ -43,8 +49,15 @@ Trink.EXCLUSIVE_PARTNER = {
     [278990] = 280573, [280573] = 278990,
 }
 
--- Murlocs and Trolls usually report "Humanoid". Include named enemies
--- and common tribes so an English name is not required for known NPCs.
+-- Species share a broader creature type. Keep both matches available.
+local parents = { murloc = "humanoid", troll = "humanoid", naga = "humanoid", satyr = "demon",
+    furbolg = "humanoid" }
+local beastFurbolgTarget = "beast:furbolg"
+
+function Trink:IsSpeciesRule(key)
+    return parents[key] ~= nil or key == "nagaOrSatyr" or key == beastFurbolgTarget
+end
+
 local species = {}
 for _, id in ipairs({
     46, 126, 127, 171, 285, 391, 422, 456, 458, 513, 515, 517, 519, 520, 544, 545, 548, 578,
@@ -68,6 +81,24 @@ for _, id in ipairs({
     11356, 11380, 11382, 11387, 11388, 11389, 11390, 11391, 11830, 11831, 14507, 14509,
     14510, 14515, 14517, 14748, 14750, 217783, 218029, 218032, 218721, 220076, 221426,
 }) do species[id] = "troll" end
+for _, id in ipairs({
+    2183, 2369, 2596, 2775, 3711, 3712, 3944, 4364, 4371, 4711, 4831,
+    5331, 5332, 5333, 5334, 5335, 5336, 5337, 5343, 6190, 6196, 7016, 7886, 14229, 204068, 275662,
+}) do species[id] = "naga" end
+for _, id in ipairs({
+    3752, 3754, 3755, 3757, 3758, 3763, 3765, 4670, 7105, 7106,
+    11451, 11452, 11453, 11456, 11457, 11490, 11492, 12236, 236874, 244129, 247234, 247248, 255347, 258668,
+    280426, 280427,
+}) do species[id] = "satyr" end
+for _, id in ipairs({
+    2010, 2012, 2039, 2324, 3743, 3748, 3922, 3924, 6188, 7153, 7154, 7157, 7439, 7440, 7441,
+    9462, 10738, 11516, 11690, 11713, 237732, 237736, 237738, 247237, 247996, 249216, 249217,
+    250027, 252063, 252096, 252116, 255394, 258508, 258516, 259874, 259876, 267532, 267533,
+    267799, 280424, 280425,
+}) do species[id] = "furbolg" end
+
+-- Blackmaw Behemoth and Elder Shaman Bloodmane are classified as Beasts.
+local beastFurbolgs = { [247207] = true, [247209] = true }
 
 local tribes = {
     Bluegill = "murloc", Greymist = "murloc", Saltscale = "murloc", Saltspittle = "murloc",
@@ -76,6 +107,13 @@ local tribes = {
     Witherbark = "troll", Vilebranch = "troll", Mossflayer = "troll", Gurubashi = "troll",
     Smolderthorn = "troll", Shatterspear = "troll", Winterax = "troll", ["Atal'ai"] = "troll",
     Hakkari = "troll",
+    Spitelash = "naga", Hatecrest = "naga", Wrathtail = "naga", Daggerspine = "naga",
+    Slitherblade = "naga", Strashaz = "naga", Stormscale = "naga",
+    Legashi = "satyr", Xavian = "satyr", Felmusk = "satyr", Bleakheart = "satyr",
+    Hatefury = "satyr", Jadefire = "satyr",
+    Deadwood = "furbolg", Winterfall = "furbolg", Timbermaw = "furbolg", Blackmaw = "furbolg",
+    Barkskin = "furbolg", Gnarlpine = "furbolg", Blackwood = "furbolg", Thistlefur = "furbolg",
+    Foulweald = "furbolg",
 }
 
 local function Secret(value)
@@ -95,23 +133,35 @@ local function CreatureID()
     end
 end
 
-local function HumanoidSpecies(id)
-    if species[id] then return species[id] end
+local function TargetSpecies(kind, id)
+    if parents[species[id]] == kind then return species[id] end
     if UnitCreatureFamily then
         local family = UnitCreatureFamily("target")
-        if not Secret(family) and (family == "Murloc" or family == "Troll") then return typeKeys[family] end
+        if not Secret(family) and parents[typeKeys[family]] == kind then return typeKeys[family] end
     end
     if UnitRace then
-        local _, race = UnitRace("target")
-        if not Secret(race) and (race == "Troll" or race == "Murloc") then return typeKeys[race] end
+        local _, race, raceID = UnitRace("target")
+        if kind == "humanoid" and not Secret(raceID) and raceID == 13 then return "naga" end
+        if not Secret(race) then
+            if kind == "humanoid" and race == "Naga_" then return "naga" end
+            if parents[typeKeys[race]] == kind then return typeKeys[race] end
+        end
     end
     local name = UnitName and UnitName("target")
     if Secret(name) or type(name) ~= "string" then return end
+    local tribe = tribes[name:match("^%S+")]
+    if parents[tribe] == kind then return tribe end
+    if kind == "demon" then
+        -- Wildspawn also includes imps. Use the specific IDs above for that group.
+        if name == "Satyr" or name:find("^Satyr ") or name:find(" Satyr$") then return "satyr" end
+        return
+    end
+    if name == "Naga" or name:find("^Naga ") or name:find(" Naga$") then return "naga" end
+    if name == "Furbolg" or name:find("^Furbolg ") or name:find(" Furbolg$") then return "furbolg" end
     if name:find("%f[%a]Murloc%f[%A]") or name:find("^Vile Fin ") or name:find("^Torn Fin ") then
         return "murloc"
     end
     if name == "Troll" or name:find(" Troll$") or name:find("^Troll ") then return "troll" end
-    return tribes[name:match("^%S+")]
 end
 
 function Trink:TargetInfo()
@@ -135,12 +185,15 @@ function Trink:TargetInfo()
         if Secret(name) or Secret(id) then return nil, nil, nil, "creature type restricted by WoW" end
         return nil, nil, nil, "no supported creature type"
     end
-    if kind == "humanoid" then
+    if kind == "humanoid" or kind == "demon" then
         local creatureID = CreatureID()
-        return kind, HumanoidSpecies(creatureID), creatureID
+        return kind, TargetSpecies(kind, creatureID), creatureID
     end
-    if kind == "murloc" or kind == "troll" then return "humanoid", kind end
-    if kind == "demon" or kind == "undead" then return kind, "demonOrUndead" end
+    if kind == "beast" then
+        local creatureID = CreatureID()
+        if beastFurbolgs[creatureID] then return kind, "furbolg", creatureID end
+    end
+    if parents[kind] then return parents[kind], kind, CreatureID() end
     return kind
 end
 
@@ -148,7 +201,7 @@ end
 -- or end a manual pause. Never run a bag scan on a target change by itself.
 function Trink:ReadTarget(environment)
     if not self.db or not self.db.enabled or InCombatLockdown() then return end
-    local kind, related, match
+    local kind, related, match, watchFurbolgType
     for _, row in ipairs(self.db.items) do
         local key = row.environment
         if row.enabled and self.TARGET_LABELS[key] then
@@ -156,13 +209,21 @@ function Trink:ReadTarget(environment)
                 kind, related = self:TargetInfo()
                 if not kind then return end
             end
-            if key == kind or key == related then
+            -- Switching between Furbolgs can change the other slot's broader rule.
+            if related == "furbolg" and (key == "beast" or key == "humanoid") then
+                watchFurbolgType = true
+            end
+            if key == kind or key == related
+                or (key == "demonOrUndead" and (kind == "demon" or kind == "undead"))
+                or (key == "nagaOrSatyr" and (related == "naga" or related == "satyr")) then
                 if environment then environment[key] = true end
-                if not match or key == "murloc" or key == "troll" or match == "demonOrUndead" then
-                    match = key
+                if not match or self:IsSpeciesRule(key) or match == "demonOrUndead" then
+                    -- Retargeting from a Naga to a Satyr can change the other slot.
+                    match = key == "nagaOrSatyr" and related or key
                 end
             end
         end
     end
+    if watchFurbolgType and match == "furbolg" and kind == "beast" then return beastFurbolgTarget end
     return match
 end

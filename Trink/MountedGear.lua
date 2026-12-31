@@ -1,7 +1,7 @@
 local addonName, Trink = ...
 
--- These are enchant IDs in the item link, not the IDs of the spur or recipe
--- items. Scan the actual boots and gloves so an unenhanced copy is never used.
+-- Outrider's Gloves also work without the Riding Skill enchant.
+Trink.OUTRIDER_GLOVES = 287010
 local GEAR = {
     [8] = { enchant = 464, location = "INVTYPE_FEET" },
     [10] = { enchant = 930, location = "INVTYPE_HAND" },
@@ -21,7 +21,7 @@ local function LinkParts(link)
     if type(link) ~= "string" then return nil end
     local key = link:match("|H(item:[^|]+)|h") or link:match("^(item:[^|]+)")
     if not key then return nil end
-    local id, enchant = key:match("^item:(%d+):(%d*)")
+    local id, enchant = key:match("^item:(%d+):?(%d*)")
     return key, tonumber(id), tonumber(enchant) or 0
 end
 
@@ -57,44 +57,97 @@ local function State()
     return state
 end
 
+-- A bag can contain both a bound pair and an identical tradeable pair.
+local function OutriderBound(bag, slot, info)
+    local bound = info and Public(info.isBound)
+    if bound ~= nil then return bound end
+    if C_Item.IsBound and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+        return Public(C_Item.IsBound(ItemLocation:CreateFromBagAndSlot(bag, slot)))
+    end
+end
+
+-- IsEquippableItem can describe the item type even on cloth-only characters.
+local function CanWearOutriders()
+    if UnitLevel and (Public(UnitLevel("player")) or 0) < 39 then return false end
+    if UnitClass then
+        local _, class = UnitClass("player")
+        class = Public(class)
+        if not class or class == "WARLOCK" or class == "MAGE" or class == "PRIEST" then return false end
+    end
+    return true
+end
+
 local function Candidate(slot, link, bag, bagSlot)
     local gear = GEAR[slot]
     local key, id, enchant = LinkParts(link)
-    if not gear or not id or enchant ~= gear.enchant then return nil end
+    local outrider = slot == 10 and id == Trink.OUTRIDER_GLOVES
+    if not gear or not id or (enchant ~= gear.enchant and not outrider) then return nil end
     if not (C_Item and C_Item.GetItemInfoInstant) then return nil end
     local _, _, _, location = C_Item.GetItemInfoInstant(id)
     if Public(location) ~= gear.location then return nil end
     if bag ~= nil and C_Item.IsEquippableItem
         and Public(C_Item.IsEquippableItem(link)) == false then return nil end
+    if outrider and bag ~= nil then
+        if not CanWearOutriders() then return nil end
+        local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, bagSlot))
+        local bound = OutriderBound(bag, bagSlot, info)
+        if bound ~= true then return nil, bound == false end
+    end
     local name = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
         or link:match("%[([^%]]+)%]") or ("Item #" .. id)
     return {
         slot = slot, link = link, key = key, id = id, name = name,
         icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id)) or nil,
         equipped = bag == nil, bag = bag, bagSlot = bagSlot,
+        outrider = outrider, enchanted = enchant == gear.enchant,
     }
 end
 
+local function GlovePriority(item)
+    -- Prefer the built-in 5% over a 2% enchant alone. Keep a worn pair on ties.
+    if not item.outrider then return 1 end
+    return (item.equipped or item.enchanted) and 3 or 2
+end
+
 function Trink:RidingGearCandidates(slot)
-    local found = {}
+    local found, unbound = {}, false
     if not GEAR[slot] then return found end
     local equipped = Candidate(slot, CurrentLink(slot))
     if equipped then found[#found + 1] = equipped end
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for bagSlot = 1, BagSlots(bag) do
-            local item = Candidate(slot, BagLink(bag, bagSlot), bag, bagSlot)
-            if item then found[#found + 1] = item end
+            local item, needsBinding = Candidate(slot, BagLink(bag, bagSlot), bag, bagSlot)
+            if needsBinding then unbound = true end
+            if item then
+                if slot == 10 and found[1] and GlovePriority(item) > GlovePriority(found[1]) then
+                    table.insert(found, 1, item)
+                else
+                    found[#found + 1] = item
+                end
+            end
         end
     end
-    return found
+    return found, unbound
 end
 
 function Trink:RidingGearStatus()
     local count, details = 0, {}
     for _, slot in ipairs(GEAR_SLOTS) do
-        local candidates = self:RidingGearCandidates(slot)
+        local candidates, unbound = self:RidingGearCandidates(slot)
         details[slot] = candidates[1]
         if details[slot] then count = count + 1 end
+        if slot == 10 then
+            -- Two glove effects can be on the same pair. Report them separately
+            -- while still counting one usable hand slot towards the badge.
+            details.showOutrider = CanWearOutriders()
+            for _, item in ipairs(candidates) do
+                if item.outrider and not details.outrider then details.outrider = item end
+                if item.enchanted and (item.equipped or not details.ridingSkill) then
+                    details.ridingSkill = item
+                end
+            end
+            details.unboundOutrider = unbound and not details.outrider
+        end
     end
     return count == 2 and "all" or count == 1 and "some" or "none", count, 2, details
 end
@@ -226,6 +279,7 @@ local function TrySwap(slot, candidate, action, baselineLink)
         and C_Container.GetContainerItemInfo(candidate.bag, candidate.bagSlot)
     info = Public(info)
     if type(info) == "table" and Public(info.isLocked) == true then return false end
+    if candidate.outrider and OutriderBound(candidate.bag, candidate.bagSlot, info) ~= true then return false end
     local state = State()
     if not state then return false end
     local pending = {
