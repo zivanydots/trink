@@ -52,6 +52,47 @@ for _, option in ipairs(Trink.PLAYER_TARGET_TYPES) do
     Trink.TARGET_SUMMARIES[option.key] = option.summary
 end
 
+function Trink:PlayerClassSelected(entry, key)
+    if not self.PLAYER_TARGET_LABELS[key] then return false end
+    if entry.environment == key then return true end
+    if entry.extraClasses then
+        for _, other in ipairs(entry.extraClasses) do
+            if other == key then return true end
+        end
+    end
+    return false
+end
+
+-- Keep single-class saves unchanged. In a group the first class in menu
+-- order is the environment, so picking the same set always gives the same rule.
+function Trink:NormalizePlayerClasses(primary, extras, toggle)
+    if not self.PLAYER_TARGET_LABELS[primary] then return primary end
+    if toggle == "enemyPlayer" then return "enemyPlayer" end
+    if not toggle and (primary == "enemyPlayer" or type(extras) ~= "table") then return primary end
+    local selected = { [primary] = true }
+    if primary ~= "enemyPlayer" and type(extras) == "table" then
+        for index, key in pairs(extras) do
+            if type(index) == "number" and self.PLAYER_TARGET_LABELS[key] then selected[key] = true end
+        end
+    end
+    if toggle then selected[toggle] = not selected[toggle] end
+    local ordered = {}
+    for i = 2, #self.PLAYER_TARGET_TYPES do
+        local key = self.PLAYER_TARGET_TYPES[i].key
+        if selected[key] then ordered[#ordered + 1] = key end
+    end
+    if #ordered == 0 or #ordered == #self.PLAYER_TARGET_TYPES - 1 then return "enemyPlayer" end
+    local first = table.remove(ordered, 1)
+    return first, #ordered > 0 and ordered or nil
+end
+
+function Trink:TogglePlayerClass(entry, key)
+    if not self.PLAYER_TARGET_LABELS[entry.environment] or not self.PLAYER_TARGET_LABELS[key]
+        or (key == "enemyPlayer" and entry.environment == key) then return false end
+    entry.environment, entry.extraClasses = self:NormalizePlayerClasses(entry.environment, entry.extraClasses, key)
+    return true
+end
+
 Trink.TARGET_TRINKETS = {
     [273840] = "murloc", -- Cursed Murloc Eye
     [275347] = "undead", -- Lichbane
@@ -270,6 +311,11 @@ function Trink:ReadTarget(environment)
             -- Switching between Furbolgs can change the other slot's broader rule.
             if related == "furbolg" and (key == "beast" or key == "humanoid") then
                 watchFurbolgType = true
+            end
+            -- Mark the actual class, never the first class of a matching group.
+            -- Overlapping groups may share that first class but not this target.
+            if kind == "enemyPlayer" and related and row.extraClasses and self:PlayerClassSelected(row, related) then
+                key = related
             end
             if key == kind or key == related
                 or (key == "demonOrUndead" and (kind == "demon" or kind == "undead"))

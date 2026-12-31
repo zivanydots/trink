@@ -12,7 +12,7 @@
 - **Choose your defaults.** Drag trinkets between the two default slots and **My trinkets**. Replacing a default from your bags or the list moves the previous one to the bottom of **Active** with its saved rule. When no rule applies, Trink returns to your defaults or restores the trinkets it displaced.
 - **My trinkets.** Trink opens on **Active**. Drop a trinket from your bags to bring its row into view. Hover over **Equip when** to see what the rule does, or click to edit it. Use **Auto-equip** to pause automatic swaps.
 - **Choose a rule.** Recognised trinkets start with a suggested rule. Others start in **Manual** so you can keep them handy without assigning a slot or priority. **Reset to recommended** restores the suggested condition. **Reset to Manual** clears a custom rule and its locations for items that started in Manual.
-- **Choose locations.** Pick a zone, dungeon, raid or battleground under **Equip when**. Use **Where** to add or exclude locations for a rule. Click **Here** to fill in your current location, then **Add**. Review the summary and click **Done**, then **Save**.
+- **Choose locations.** Pick a zone, dungeon or raid under **Equip when**. Choose **Combat → PvP** for battlegrounds and open-world targeting. Use **Where** to add or exclude locations. Click **Here** to fill in your current location, then **Add**. Review the summary and click **Done**, then **Save**.
 - **Control priority.** Battleground loadouts come first, followed by matching targets and places. Drag rows or use the **Priority** arrows to break ties. The arrows skip Manual and disabled trinkets. Click **Save** to apply the new order.
 - **Choose a slot.** Pin a rule to Slot 1 or Slot 2, or choose **Auto**. When swapping one trinket, Auto prefers to replace a passive item so your on-use trinket stays ready. If both have a Use ability or neither does, Auto replaces Slot 2.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
@@ -30,9 +30,11 @@
 | Exploring | Equip Golden Banana, Cleansed Vilebranch Icon or Cleansed Vilebranch Medallion in **Forest & Grassland**. Click **Where am I?** to check your area and matches. |
 | Running or swimming | Hyjal Postal Clasp equips after 2 seconds of running or swimming. Adjust the delay from 1 to 10 seconds. Trink swaps back after 1 second at rest or when you target a living hostile or neutral unit. Nifty Stopwatch starts in **Manual**. Choose **While running** to automate it on land. |
 | Targeting a creature | Select a target before combat. Trink can equip Lichbane for Undead, Cursed Murloc Eye for Murlocs, Chained Essence of Eranikus for Trolls, Highborne Research Tablet for Naga or Satyrs, and Scented Runewood Brooch for Furbolgs. WoW sometimes hides the target type. |
-| Open-world PvP | Choose **Targeting an enemy player** and pick **Any class** or a class such as **Mage**. Use **Where** to include or exclude zones. Target the player before combat. A class rule takes priority when WoW reveals the class. |
+| Open-world PvP | Under **Combat → PvP**, tick **Open-world PvP**. Pick **Any class** or select several **Enemy classes**. For example, equip Mark of Resolution before combat when targeting an enemy Paladin, Rogue or Warrior. Use **Where** to limit the rule to specific zones. |
 | Removing a debuff | Equip Luffa for bleeds anywhere or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket. |
-| Battlegrounds | Choose **In a battleground** to cover **All battlegrounds**. A rule for a specific map takes priority. For example, override Slot 1 in Warsong Gulch and keep your usual PvP trinket in Slot 2. |
+| Battlegrounds | Under **Combat → PvP**, tick **Battlegrounds**. Choose **All battlegrounds** or a specific map. Named maps take priority. |
+
+**One trinket can do both.** For Nifty Stopwatch, tick both PvP options and select **All battlegrounds** and **Rogue**. Trink equips it on battleground entry or when you target an enemy Rogue in the open world. Class and zone filters apply only to open-world targeting. If WoW hides the class, only **Any class** can match.
 
 ## Swap trinkets during long cooldowns
 
@@ -91,7 +93,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install Trink through CurseForge, or extract the [v0.2.58 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.58/Trink-0.2.58-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or extract the [v0.2.59 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.59/Trink-0.2.59-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
@@ -110,7 +112,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility
 
-Trink v0.2.58 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.59 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) explains matching, recovery, and settings.
 

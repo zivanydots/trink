@@ -73,6 +73,7 @@ end
 function Trink:ResetRecommendedRule(entry)
     local recommended = self:RecommendedEnvironment(entry.id) or "off"
     entry.environment = recommended
+    entry.extraClasses, entry.pvpBattleground = nil, nil
     entry.mountedOnly = self:IsRidingTrinket(entry.id) and recommended ~= "mounted"
     entry.customRule, entry.legacyRidingPlaces = nil, nil
     entry.zoneName, entry.instanceName, entry.instanceID, entry.instanceCategory = nil, nil, nil, nil
@@ -562,6 +563,34 @@ function Trink:IsTrinket(id)
     return equipLocation == "INVTYPE_TRINKET"
 end
 
+local function NormalizePlaces(places)
+    local result = {}
+    for _, place in ipairs(type(places) == "table" and places or {}) do
+        if #result >= 12 then break end
+        if type(place) == "table" and EXTRA_CATEGORIES[place.category]
+            and type(place.name) == "string" and place.name ~= "" then
+            result[#result + 1] = {
+                category = place.category, name = place.name:sub(1, 80),
+                instanceID = type(place.instanceID) == "number" and place.instanceID or nil,
+                negative = place.negative == true,
+            }
+        end
+    end
+    return result
+end
+
+-- A player rule only opts into battlegrounds through this explicit second
+-- condition. Old instance fields and extra places can outlive a rule change.
+local function NormalizeBattleground(bg)
+    if type(bg) ~= "table" then return end
+    local name, id = bg.instanceName, bg.instanceID
+    if type(name) ~= "string" or not name:find("%S") then name = nil end
+    if type(id) ~= "number" or id <= 0 or id ~= math.floor(id) then id = nil end
+    if not name and not id then return end
+    return { instanceName = name and name:sub(1, 80), instanceID = id,
+        extraPlaces = NormalizePlaces(bg.extraPlaces) }
+end
+
 function Trink:NormalizeItems(items, migrateCommission)
     local result = {}
     if type(items) ~= "table" then return result end
@@ -584,26 +613,17 @@ function Trink:NormalizeItems(items, migrateCommission)
                 and ZoneKey(entry.zoneName) == "western plaguelands" then
                 environment = "argentdawn"
             end
-            local extraPlaces = {}
-            for _, place in ipairs(type(entry.extraPlaces) == "table" and entry.extraPlaces or {}) do
-                if #extraPlaces >= 12 then break end
-                if type(place) == "table" and EXTRA_CATEGORIES[place.category]
-                    and type(place.name) == "string" and place.name ~= "" then
-                    extraPlaces[#extraPlaces + 1] = {
-                        category = place.category, name = place.name:sub(1, 80),
-                        instanceID = type(place.instanceID) == "number" and place.instanceID or nil,
-                        negative = place.negative == true,
-                    }
-                end
-            end
             local restoreDefault
             if type(entry.restoreDefault) == "boolean" then restoreDefault = entry.restoreDefault end
+            local primary, extraClasses = self:NormalizePlayerClasses(environment, entry.extraClasses)
             result[#result + 1] = {
                 id = id,
                 slot = entry.slot == 13 and 13 or 14,
                 -- Rows saved before Auto existed retain their chosen slot.
                 slotMode = entry.slotMode == "auto" and "auto" or "fixed",
-                environment = VALID_ENVIRONMENTS[environment] and environment or "off",
+                environment = VALID_ENVIRONMENTS[primary] and primary or "off",
+                extraClasses = extraClasses,
+                pvpBattleground = self.PLAYER_TARGET_LABELS[primary] and NormalizeBattleground(entry.pvpBattleground),
                 customRule = entry.customRule == true or nil,
                 legacyRidingPlaces = entry.legacyRidingPlaces == true or nil,
                 movementDelay = self.MOVEMENT_TRINKETS[id] and self:MovementDelay(entry.movementDelay) or nil,
@@ -621,17 +641,25 @@ function Trink:NormalizeItems(items, migrateCommission)
                 instanceCategory = EXTRA_CATEGORIES[entry.instanceCategory]
                     and entry.instanceCategory or nil,
                 zoneName = type(entry.zoneName) == "string" and entry.zoneName:sub(1, 80) or nil,
-                extraPlaces = extraPlaces,
+                extraPlaces = NormalizePlaces(entry.extraPlaces),
             }
         end
     end
     return result
 end
 
+local function InstanceGroupKey(entry)
+    local name = InstanceKey(entry.instanceName)
+    if name ~= "" then return name end
+    if entry.instanceID then return "#" .. entry.instanceID end
+end
+
 function Trink:RuleGroupKey(entry)
     if not entry or entry.environment == "off" or not VALID_ENVIRONMENTS[entry.environment] then return nil end
     local area = entry.environment
-    if area == "cleanse" then
+    if entry.extraClasses then
+        area = area .. ":" .. table.concat(entry.extraClasses, ",")
+    elseif area == "cleanse" then
         -- Different cleansers match different debuffs. One isn't a backup
         -- for another just because they share an activity label.
         area = area .. ":" .. entry.id
@@ -653,14 +681,23 @@ function Trink:RuleGroupKey(entry)
         table.sort(keys)
         area = area .. ":" .. table.concat(keys, ",")
     elseif area == "instance" then
-        local name = InstanceKey(entry.instanceName)
-        if name ~= "" then area = area .. ":" .. name
-        elseif entry.instanceID then area = area .. ":#" .. entry.instanceID
-        else return nil end
+        local name = InstanceGroupKey(entry)
+        if not name then return nil end
+        area = area .. ":" .. name
     elseif area == "zone" then
         local name = ZoneKey(entry.zoneName)
         if name == "" then return nil end
         area = area .. ":" .. name
+    end
+    local bg = self.PLAYER_TARGET_LABELS[entry.environment] and entry.pvpBattleground
+    local bgKey = bg and InstanceGroupKey(bg)
+    if bgKey then
+        local places = {}
+        for _, place in ipairs(bg.extraPlaces or {}) do
+            places[#places + 1] = (place.negative and "-" or "+") .. place.category .. ":" .. string.lower(place.name)
+        end
+        table.sort(places)
+        area = area .. ":bg:" .. bgKey .. ":" .. table.concat(places, ",")
     end
     local exclusions, limits = {}, {}
     for _, place in ipairs(entry.extraPlaces or {}) do
@@ -1047,15 +1084,48 @@ local function MountedRulePaused(entry, environment)
     return environment.mountedBlocked and entry.unequipOnTarget and Trink:IsRidingRule(entry)
 end
 
+-- Return the best matching place, whether there are inclusion limits, and
+-- whether an exclusion vetoed the entire selection.
+local function MatchPlaces(places, environment, instance, instanceID, priority)
+    if not places or not places[1] then return priority, false end
+    local limited = false
+    for _, place in ipairs(places) do
+        local candidate = PlacePriority(place, environment, instance, instanceID)
+        if place.negative then
+            if candidate then return nil, false, true end
+        else
+            limited = true
+            if candidate and (not priority or candidate < priority) then priority = candidate end
+        end
+    end
+    return priority, limited
+end
+
 local function MatchingPriority(entry, environment, instance, instanceID)
-    if Trink.PLAYER_TARGET_LABELS[entry.environment] and environment.instanceType ~= "none" then return nil end
     if MountedRulePaused(entry, environment) then return nil end
     if entry.mountedOnly and not environment.mounted then return nil end
-    local limited = false
-    for _, place in ipairs(entry.extraPlaces or {}) do
-        if not place.negative then limited = true
-        elseif PlacePriority(place, environment, instance, instanceID) then return nil end
+    if Trink.PLAYER_TARGET_LABELS[entry.environment] then
+        -- The class and zone filters belong exclusively to the open-world
+        -- branch. A battleground can match without even selecting a target.
+        if environment.instanceType == "none" and (environment[entry.environment]
+            or (entry.extraClasses and Trink:PlayerClassSelected(entry, environment.target))) then
+            local zone, limited, excluded = MatchPlaces(entry.extraPlaces, environment, instance, instanceID)
+            if not excluded and (zone or not limited) then
+                return Trink:IsSpeciesRule(entry.environment) and SPECIES or CREATURE
+            end
+        end
+        local bg = entry.pvpBattleground
+        if not bg then return nil end
+        local priority
+        if environment.instanceType == "pvp" then
+            priority = InstancePriority(bg.instanceName, bg.instanceID, environment.instanceType, instance, instanceID)
+        end
+        -- Preserve the signed additional locations on a pre-existing BG rule.
+        priority = MatchPlaces(bg.extraPlaces, environment, instance, instanceID, priority)
+        return priority
     end
+    local place, limited, excluded = MatchPlaces(entry.extraPlaces, environment, instance, instanceID)
+    if excluded then return nil end
     local matches = environment[entry.environment]
     local required = Trink:RequiresEnvironment(entry)
     if required then
@@ -1086,20 +1156,12 @@ local function MatchingPriority(entry, environment, instance, instanceID)
             or entry.mountedOnly then priority = 3
         else priority = 4 end
     end
-    if entry.environment == "places" then
-        local hasPositive, hasExclusion = false, false
-        for _, place in ipairs(entry.extraPlaces or {}) do
-            if place.negative then hasExclusion = true else hasPositive = true end
-        end
-        if hasExclusion and not hasPositive then priority = 4 end
+    if entry.environment == "places" and not limited and entry.extraPlaces and entry.extraPlaces[1] then
+        priority = 4
     end
-    if entry.environment ~= "off" and (entry.environment ~= "mounted" or required) then
-        for _, place in ipairs(entry.extraPlaces or {}) do
-            if not place.negative then
-                local candidate = PlacePriority(place, environment, instance, instanceID)
-                if candidate and (not priority or candidate < priority) then priority = candidate end
-            end
-        end
+    if entry.environment ~= "off" and (entry.environment ~= "mounted" or required)
+        and place and (not priority or place < priority) then
+        priority = place
     end
     -- Battleground selections keep their map priority. Elsewhere, a
     -- matching enemy takes priority over places.

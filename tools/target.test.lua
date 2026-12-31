@@ -151,6 +151,73 @@ do
     Trink.db.items[1].enabled = false
     check(Trink:ReadTarget(), nil, "unmatched class cannot trigger a creature rule")
 
+    -- These rules share a first class. Their other classes must match independently.
+    do
+        local paladin, warrior = "enemyPlayerPALADIN", "enemyPlayerWARRIOR"
+        local mark = row(melee, warrior, "fixed", 13)
+        local sibling = row(606, paladin, "fixed", 14)
+        local single = row(607, paladin, "fixed", 14)
+        mark.extraClasses = { rogue, paladin, warrior, rogue, "troll", "unknown" }
+        sibling.extraClasses = { warrior }
+        setup({ row(generic, any), mark, single, sibling })
+        bag = { generic, melee, single.id, sibling.id }
+        local saved = Trink.db.items[2]
+        check(saved.environment, paladin, "normalise selections in picker order")
+        check(table.concat(saved.extraClasses, ","), rogue .. "," .. warrior, "keep distinct classes only")
+        assert(Trink:PlayerClassSelected(saved, warrior) and not Trink:PlayerClassSelected(saved, any))
+        assert(not Trink.db.items[3].extraClasses, "legacy single-class rules stay intact")
+        local stale = row(609, "troll")
+        stale.extraClasses = { warrior }
+        check(Trink:NormalizeItems({ stale })[1].extraClasses, nil, "creature rules must discard stale player classes")
+
+        local selection = row(608, any)
+        for _, choice in ipairs({ rogue, warrior, paladin }) do Trink:TogglePlayerClass(selection, choice) end
+        local group = Trink:RuleGroupKey(saved)
+        check(Trink:RuleGroupKey(selection), group, "selection order does not affect grouping")
+        assert(group ~= Trink:RuleGroupKey(single) and group ~= Trink:RuleGroupKey(sibling))
+        local preview = Trink:PreviewRulePair(saved)
+        assert(preview[13] == saved and not preview[14], "preview excludes rules with different class sets")
+        Trink:TogglePlayerClass(selection, paladin)
+        assert(selection.environment == rogue and selection.extraClasses[1] == warrior)
+        Trink:TogglePlayerClass(selection, any)
+        assert(selection.environment == any and not selection.extraClasses)
+        Trink:TogglePlayerClass(selection, mage)
+        Trink:TogglePlayerClass(selection, mage)
+        assert(selection.environment == any and not selection.extraClasses, "unticking the final class selects Any")
+        for i = 2, #Trink.PLAYER_TARGET_TYPES do
+            Trink:TogglePlayerClass(selection, Trink.PLAYER_TARGET_TYPES[i].key)
+        end
+        assert(selection.environment == any and not selection.extraClasses, "choosing every class selects Any")
+
+        local function face(class, second)
+            selectTarget({ player = true, class = class })
+            advance(2)
+            check(inventory[13], melee, "keep the shared trinket against " .. class)
+            check(inventory[14], second, "use row order for matching class rules before Any against " .. class)
+        end
+        face("PALADIN", single.id)
+        face("ROGUE", generic)
+        local matched = Trink:ReadEnvironment()
+        assert(matched.target == rogue and matched[rogue] and not matched[paladin],
+            "the target key must describe the actual class, not the first selected class")
+        face("WARRIOR", sibling.id)
+        face("ROGUE", generic)
+        saved.extraPlaces = { { category = "zone", name = "Westfall" } }
+        check(Trink:CurrentRulePlan()[13], nil, "a secondary class still needs its selected zone")
+        zone = "Westfall"
+        check(Trink:CurrentRulePlan()[13], saved, "a secondary class matches inside its selected zone")
+        saved.extraPlaces[1].negative = true
+        check(Trink:CurrentRulePlan()[13], nil, "an excluded zone blocks a secondary class")
+        saved.extraPlaces = {}
+        selectTarget({ player = true, class = "secret", classID = "secret" })
+        advance(2)
+        check(inventory[13], 900, "a hidden class restores the default after a multi-class match")
+        check(inventory[14], generic, "only Any class can match an unknown class")
+        instanceType = "pvp"
+        selectTarget({ player = true, class = "WARRIOR" })
+        check(next(Trink:CurrentRulePlan()), nil, "extra classes cannot activate a rule in a battleground")
+    end
+
     -- Player conditions are for the open world only, even with no
     -- battleground loadout and even if a saved place names this map.
     setup({ row(generic, any), row(caster, mage) })
@@ -181,6 +248,97 @@ do
     Trink.db.items[1].extraPlaces, Trink.db.items[2].extraPlaces = nil, nil
     instanceType, instanceName, instanceID = "none", "", nil
     check(Trink:ReadTarget(), mage, "class targeting resumes in the open world")
+
+    -- A PvP row has two independent ways to qualify. The open-world zone
+    -- picker limits the class match, never the battleground loadout.
+    do
+        local watch = row(2820, mage, "fixed", 13)
+        watch.extraClasses = { rogue }
+        watch.extraPlaces = { { category = "zone", name = "Westfall" } }
+        watch.pvpBattleground = { instanceName = "Warsong Gulch", instanceID = 489 }
+        local all = row(generic, "instance", "fixed", 13)
+        all.instanceCategory, all.instanceName = "battleground", Trink.ALL_BATTLEGROUNDS
+        local world = row(caster, mage, "fixed", 14)
+        world.instanceName, world.instanceCategory = "Warsong Gulch", "battleground"
+        setup({ all, world, watch })
+        bag = { generic, caster, watch.id }
+        local saved = Trink.db.items[3]
+        check(saved.pvpBattleground.instanceID, 489, "retain the captured map ID on reload")
+        check(saved.pvpBattleground.instanceName, "Warsong Gulch", "retain the selected map")
+        check(Trink.db.items[2].pvpBattleground, nil, "stale instance fields cannot opt into battlegrounds")
+        check(Trink.db.items[1].environment, "instance", "legacy battleground rule stays map-only")
+        local copy = Trink:NormalizeItems({ saved })[1]
+        local group = Trink:RuleGroupKey(saved)
+        check(Trink:RuleGroupKey(copy), group, "identical PvP choices share a group")
+        copy.pvpBattleground.instanceName, copy.pvpBattleground.instanceID = Trink.ALL_BATTLEGROUNDS, nil
+        assert(Trink:RuleGroupKey(copy) ~= group, "different maps must not mark each other as backups")
+        copy.pvpBattleground = nil
+        assert(Trink:RuleGroupKey(copy) ~= group, "world-only and combined rules are distinct")
+        copy.pvpBattleground = { instanceName = "  ", instanceID = -1 }
+        check(Trink:NormalizeItems({ copy })[1].pvpBattleground, nil, "ignore a malformed map setting")
+        copy.environment, copy.pvpBattleground = "troll", saved.pvpBattleground
+        check(Trink:NormalizeItems({ copy })[1].pvpBattleground, nil, "discard stale PvP data on other rules")
+        check(Trink:PreviewRulePair(saved)[13], saved, "preview the combined rule")
+
+        target = { player = true, class = "ROGUE" }
+        check(next(Trink:CurrentRulePlan()), nil, "outside the selected world zone")
+        zone = "Westfall"
+        check(Trink:CurrentRulePlan()[13], saved, "the second class qualifies in the selected zone")
+        target.class = "WARRIOR"
+        check(next(Trink:CurrentRulePlan()), nil, "the zone cannot bypass the class filter")
+        target.class = "secret"
+        check(next(Trink:CurrentRulePlan()), nil, "hidden class cannot activate the world branch")
+        local previousReads = reads
+        zone, instanceType, instanceName, instanceID = "Warsong Gulch", "pvp", "Warsong Gulch", 489
+        check(Trink:CurrentRulePlan()[13], saved, "named map beats an earlier all-BG rule with a hidden target")
+        check(reads, previousReads, "map selection does not require enemy class data")
+        target, instanceName = nil, "Localized map"
+        check(Trink:CurrentRulePlan()[13], saved, "map ID alone works without a target")
+        instanceName, instanceID = "Arathi Basin", 529
+        check(Trink:CurrentRulePlan()[13].id, generic, "other maps fall back to the general BG rule")
+        Trink.db.items[1].enabled = false
+        target = player
+        check(next(Trink:CurrentRulePlan()), nil, "a matching class cannot bypass a different map")
+        saved.pvpBattleground = { instanceName = Trink.ALL_BATTLEGROUNDS, extraPlaces = {
+            { category = "battleground", name = "Warsong Gulch", negative = true },
+        } }
+        Trink.db.items[3] = Trink:NormalizeItems({ saved })[1]
+        saved = Trink.db.items[3]
+        local mount = row(melee, "mounted", "fixed", 14)
+        table.insert(Trink.db.items, mount)
+        table.insert(bag, melee)
+        mounted, target = true, nil
+        check(select(8, Trink:ReadEnvironment()), true, "combined all-BG pick locks the loadout")
+        plan = Trink:CurrentRulePlan()
+        check(plan[13], saved, "all battlegrounds ignores world zone filters")
+        check(plan[14], nil, "an unrelated mounted rule cannot fill the other slot")
+        fire("PLAYER_ENTERING_WORLD")
+        advance(3)
+        check(inventory[13], watch.id, "equip the Stopwatch on entering a BG without a target")
+        saved.enabled = false
+        check(select(8, Trink:ReadEnvironment()), false, "disabled PvP rows release the BG profile")
+        saved.enabled = true
+        instanceName, instanceID = "Warsong Gulch", 489
+        check(Trink:CurrentRulePlan()[14], mount, "a saved map exclusion releases the BG loadout")
+        mounted, target = false, player
+        for _, kind in ipairs({ "party", "raid", "arena" }) do
+            instanceType, instanceName, instanceID = kind, "Test instance", 123
+            check(next(Trink:CurrentRulePlan()), nil, "neither branch matches in " .. kind)
+        end
+        instanceType, instanceName, instanceID, zone, target = "none", "", nil, "Westfall", nil
+        fire("PLAYER_ENTERING_WORLD")
+        advance(3)
+        check(inventory[13], 900, "leave the BG and restore the previous trinket")
+        selectTarget({ player = true, class = "ROGUE" })
+        advance(2)
+        check(inventory[13], watch.id, "open-world targeting resumes after leaving the BG")
+        selectTarget(nil)
+        advance(2)
+        check(inventory[13], 900, "clear the target and restore the original trinket")
+        Trink:ResetRecommendedRule(saved)
+        assert(saved.environment == "off" and not saved.pvpBattleground and not saved.extraClasses
+            and #saved.extraPlaces == 0, "reset Nifty Stopwatch to Manual and clear both branches")
+    end
     UnitClass, UnitIsEnemy = oldClass, oldEnemy
 end
 

@@ -5,7 +5,7 @@ local TYPE_CHOICES = {
     { value = "biome", label = "Biome", description = "In a specific biome" },
     { value = "dungeon", label = "Dungeon", description = "In a dungeon" },
     { value = "raid", label = "Raid", description = "In a raid" },
-    { value = "battleground", label = "Battleground", description = "In a battleground" },
+    { value = "pvp", label = "PvP", description = "PvP" },
     { value = "zone", label = "Zone", description = "In a specific zone" },
     { value = "argentdawn", label = "Argent Dawn", description = "In Argent Dawn areas" },
     { value = "places", label = "Specific places", description = "In a custom list of locations" },
@@ -14,13 +14,12 @@ local TYPE_CHOICES = {
     { value = "movement", label = "Movement", description = "While running" },
     { value = "mounted", label = "Mounted", description = "While mounted" },
     { value = "target", label = "Target", description = "Targeting a creature type" },
-    { value = "player", label = "Enemy player", description = "Targeting an enemy player" },
     { value = "off", label = "Manual", description = "Manual" },
 }
 local TYPE_GROUPS = {
-    { title = "Location", "biome", "zone", "dungeon", "raid", "battleground", "argentdawn", "places" },
+    { title = "Location", "biome", "zone", "dungeon", "raid", "argentdawn", "places" },
     { title = "Activity", "mounted", "movement", "water" },
-    { title = "Combat", "target", "player", "cleanse" },
+    { title = "Combat", "target", "pvp", "cleanse" },
     { title = "Other", "off" },
 }
 local TYPE_LABELS = {}
@@ -1234,9 +1233,16 @@ function Trink:FinishOptions(save)
     return true
 end
 
+-- A single-location or single-target rule can use its existing saved data.
+-- Only a combined rule needs a second, independent set of locations.
+local function BattlegroundRule(entry)
+    if entry.environment == "instance" and InstanceCategory(entry) == "battleground" then return entry end
+    if Trink.PLAYER_TARGET_LABELS[entry.environment] then return entry.pvpBattleground end
+end
+
 local function RuleType(entry)
     if BIOME_LABELS[entry.environment] then return "biome" end
-    if Trink.PLAYER_TARGET_LABELS[entry.environment] then return "player" end
+    if Trink.PLAYER_TARGET_LABELS[entry.environment] or BattlegroundRule(entry) then return "pvp" end
     if Trink.TARGET_LABELS[entry.environment] then return "target" end
     if entry.environment == "instance" then return InstanceCategory(entry) or "instance" end
     if entry.environment == "zone"
@@ -1275,7 +1281,7 @@ local function ChooseRuleType(button, entry, onSelect)
     for _, choice in ipairs(TYPE_CHOICES) do
         local key = choice.value
         if (key ~= "mounted" or riding or entry.environment == "mounted")
-            and ((key ~= "target" and key ~= "player") or not riding)
+            and (key ~= "target" or not riding)
             and (key ~= "movement" or Trink.MOVEMENT_TRINKETS[entry.id])
             and (key ~= "cleanse" or entry.environment == "cleanse" or Trink:CleanseTypes(entry.id)) then
             allowed[key] = choice.description
@@ -1476,24 +1482,16 @@ local function SetRuleType(entry, mode)
         local biome = BIOME_LABELS[entry.environment] and entry.environment or "forest"
         if not CanSelectBiome(entry, biome) then return end
         entry.environment = biome
-    elseif mode == "player" then
-        if RuleType(entry) ~= "player" then entry.environment = "enemyPlayer" end
-        local removed = false
-        for index = #(entry.extraPlaces or {}), 1, -1 do
-            if entry.extraPlaces[index].category ~= "zone" then
-                table.remove(entry.extraPlaces, index)
-                removed = true
-            end
-        end
-        if removed then ShowMessage("Only zone limits apply in open-world PvP. Other locations were removed.") end
+    elseif mode == "pvp" then
+        entry.environment, entry.instanceCategory = "instance", "battleground"
+        entry.instanceName, entry.instanceID = Trink.ALL_BATTLEGROUNDS, nil
+        ShowMessage("")
     elseif mode == "target" then
         local recommended = Trink:RecommendedEnvironment(entry.id)
         entry.environment = RuleType(entry) == "target" and entry.environment
             or Trink.TARGET_LABELS[recommended] and recommended or Trink.TARGET_TYPES[1].key
-    elseif mode == "dungeon" or mode == "raid" or mode == "battleground" then
-        if mode == "battleground" then
-            entry.instanceName, entry.instanceID = Trink.ALL_BATTLEGROUNDS, nil
-        elseif InstanceCategory(entry) ~= mode then
+    elseif mode == "dungeon" or mode == "raid" then
+        if InstanceCategory(entry) ~= mode then
             entry.instanceName, entry.instanceID = nil, nil
         end
         entry.environment, entry.instanceCategory = "instance", mode
@@ -1514,6 +1512,7 @@ local function SetRuleType(entry, mode)
     else
         entry.environment = mode
     end
+    entry.extraClasses, entry.pvpBattleground = nil, nil
     local recommended = Trink:RecommendedEnvironment(entry.id)
     entry.customRule = recommended and entry.environment ~= recommended or nil
     entry.legacyRidingPlaces = nil
@@ -1602,6 +1601,19 @@ local function PlaceSummary(places, excluded, compact)
     return table.concat(parts, ", ")
 end
 
+local function PlayerClassText(entry, sentence)
+    local first = Trink.PLAYER_TARGET_LABELS[entry.environment]
+    local extra = entry.extraClasses
+    if not extra then return first end
+    if not sentence then
+        if #extra == 1 then return first .. ", " .. Trink.PLAYER_TARGET_LABELS[extra[1]] end
+        return (#extra + 1) .. " classes selected"
+    end
+    local names = { first }
+    for _, key in ipairs(extra) do names[#names + 1] = Trink.PLAYER_TARGET_LABELS[key] end
+    return table.concat(names, ", ", 1, #names - 1) .. " or " .. names[#names]
+end
+
 local function ConditionSummary(entry)
     local kind = RuleType(entry)
     if kind == "off" then return TYPE_LABELS.off end
@@ -1617,7 +1629,10 @@ local function ConditionSummary(entry)
     elseif kind == "argentdawn" then title = "Argent Dawn areas"
     elseif mountedDesert then title = "Mounted in a desert"
     elseif kind == "biome" then title = BIOME_LABELS[entry.environment]
-    elseif kind == "target" or kind == "player" then title = Trink.TARGET_SUMMARIES[entry.environment]
+    elseif entry.pvpBattleground then title = "Battlegrounds & open-world PvP"
+    elseif kind == "pvp" and entry.extraClasses then
+        title = "Targeting " .. (#entry.extraClasses + 1) .. " enemy classes"
+    elseif Trink.TARGET_SUMMARIES[entry.environment] then title = Trink.TARGET_SUMMARIES[entry.environment]
     elseif entry.environment == "instance" then
         title = entry.instanceName
         if (not title or title == "") and entry.instanceID then title = "Instance #" .. entry.instanceID end
@@ -1631,7 +1646,13 @@ local function ConditionSummary(entry)
     elseif entry.mountedOnly and kind ~= "mounted" and not mountedDesert then
         title = title .. " (mounted)"
     end
-    if included and kind ~= "places" then
+    if entry.pvpBattleground then
+        -- A zone limit applies only to open-world targeting, never the map.
+        if included and excluded then detail = "Open-world PvP in selected zones"
+        elseif included then detail = "Open-world PvP in " .. included
+        elseif excluded then detail = "Open-world PvP except in " .. excluded end
+        return title, detail
+    elseif included and kind ~= "places" then
         local prefix = PlacesRestrictRule(entry) and "Only in " or "Also in "
         if excluded and #included + #excluded > 23 then
             included = PlaceSummary(entry.extraPlaces, false, true)
@@ -1671,11 +1692,14 @@ local function RuleSentence(entry, name, cooldown)
     local places = CanEditPlaces(entry) and entry.extraPlaces
     local included, excluded = LocationList(places, false), LocationList(places, true)
     local when
-    if kind == "target" or kind == "player" then
+    local player = Trink.PLAYER_TARGET_LABELS[entry.environment]
+    if player then
+        when = entry.environment == "enemyPlayer" and "when targeting an enemy player"
+            or "when targeting an enemy " .. PlayerClassText(entry, true)
+        if not included then when = when .. " in open-world PvP" end
+    elseif kind == "target" then
         when = Trink.TARGET_SUMMARIES[entry.environment]:gsub("^Targeting ", "when targeting ")
-        if kind == "player" then
-            if not included then when = when .. " in open-world PvP" end
-        elseif not included and not excluded then when = when .. " anywhere" end
+        if not included and not excluded then when = when .. " anywhere" end
     elseif kind == "movement" then
         local delay = Trink:MovementDelay(entry.movementDelay)
         when = (entry.id == 260308 and "after running or swimming" or "after running")
@@ -1706,9 +1730,20 @@ local function RuleSentence(entry, name, cooldown)
         end
     end
     if excluded then when = when .. " except in " .. excluded end
+    if player then
+        if included and not entry.pvpBattleground then when = when .. " (open-world PvP only)" end
+        when = "before combat " .. when
+        local bg = entry.pvpBattleground
+        if bg then
+            local map = PlaceInSentence(bg.instanceName) or "instance #" .. tostring(bg.instanceID)
+            local additional, except = LocationList(bg.extraPlaces, false), LocationList(bg.extraPlaces, true)
+            if additional then map = map .. " or in " .. additional end
+            if except then map = map .. " except in " .. except end
+            when = "in " .. map .. " or " .. when
+        end
+    end
     if entry.mountedOnly and kind ~= "mounted" then when = "while mounted " .. when end
-    if kind == "player" and included then when = when .. " (open-world PvP only)" end
-    local sentence = "Equip " .. name .. (kind == "player" and " before combat " or " ") .. when .. "."
+    local sentence = "Equip " .. name .. " " .. when .. "."
     if Trink:IsRidingRule(entry) and entry.unequipOnTarget then
         sentence = sentence .. " Unequip when targeting an enemy."
     end
@@ -1760,7 +1795,7 @@ local function ShowConditionTooltip(owner, entry, editable)
     GameTooltip:SetText(kind == "water" and "Water" or kind == "cleanse" and "Cleanse"
         or mountedDesert and "Mounted"
         or kind == "movement" and "Movement" or kind == "biome" and "Biome"
-        or kind == "target" and "Target" or kind == "player" and "Enemy player"
+        or kind == "target" and "Target" or kind == "pvp" and "PvP"
         or PLACE_LABELS[kind] or kind == "instance" and "Instance"
         or kind == "places" and "Specific places" or kind == "mounted" and "Mounted"
         or kind == "off" and TYPE_LABELS.off or "Argent Dawn areas", 1, .82, 0)
@@ -1780,10 +1815,10 @@ local function ShowConditionTooltip(owner, entry, editable)
 end
 
 -- Rule-specific controls live together below the location picker.
-local function RuleCheckbox(editor, caption)
+local function RuleCheckbox(editor, caption, font)
     local check = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
     check:SetSize(22, 22)
-    check.caption = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    check.caption = check:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
     check.caption:SetPoint("LEFT", check, "RIGHT", 2, 0)
     check.caption:SetText(caption)
     check:SetHitRectInsets(0, -check.caption:GetStringWidth() - 2, 0, 0)
@@ -1881,6 +1916,69 @@ local function CanEditRule(editor, entry)
         and entry and entry.id == editor.itemID and Trink.db.items[editor.index] == entry
 end
 
+local function CreatePvPOptions(editor)
+    editor.pvpBG = RuleCheckbox(editor, "Battlegrounds", "GameFontNormal")
+    editor.pvpWorld = RuleCheckbox(editor, "Open-world PvP", "GameFontNormal")
+    AddActionHint(editor.pvpBG, "Battlegrounds", "Equip this trinket when you enter a selected battleground.")
+    AddActionHint(editor.pvpWorld, "Open-world PvP", "Equip this trinket before combat when you target an enemy player.")
+    function editor:ResetPvP()
+        self.parkedBG, self.parkedWorld, self.emptyPvP = nil, nil, nil
+    end
+
+    -- Keep unchecked choices in this editor only. The saved rule contains
+    -- just the enabled branches, each with its own location list.
+    local function toggle(check)
+        local entry = Trink.db.items[editor.index]
+        if not CanEditRule(editor, entry) or not check:IsShown()
+            or (RuleType(entry) ~= "pvp" and editor.emptyPvP ~= entry) then
+            check:SetChecked(entry and (check == editor.pvpBG and BattlegroundRule(entry) ~= nil
+                or check == editor.pvpWorld and Trink.PLAYER_TARGET_LABELS[entry.environment] ~= nil))
+            return
+        end
+        local bg = BattlegroundRule(entry)
+        if bg == entry then
+            bg = { instanceName = entry.instanceName, instanceID = entry.instanceID, extraPlaces = entry.extraPlaces }
+        end
+        local world = Trink.PLAYER_TARGET_LABELS[entry.environment] and {
+            environment = entry.environment, extraClasses = entry.extraClasses, extraPlaces = entry.extraPlaces,
+        }
+        if check == editor.pvpBG then
+            if check:GetChecked() then
+                bg = editor.parkedBG or { instanceName = Trink.ALL_BATTLEGROUNDS, extraPlaces = {} }
+            else
+                editor.parkedBG, bg = bg, nil
+            end
+        elseif check:GetChecked() then
+            world = editor.parkedWorld or { environment = "enemyPlayer", extraPlaces = {} }
+        else
+            editor.parkedWorld, world = world, nil
+        end
+        entry.extraClasses, entry.pvpBattleground = nil, nil
+        entry.instanceName, entry.instanceID, entry.instanceCategory = nil, nil, nil
+        editor.emptyPvP = nil
+        if world then
+            entry.environment, entry.extraClasses = world.environment, world.extraClasses
+            entry.extraPlaces, entry.pvpBattleground = world.extraPlaces, bg
+        elseif bg then
+            entry.environment, entry.instanceCategory = "instance", "battleground"
+            entry.instanceName, entry.instanceID, entry.extraPlaces = bg.instanceName, bg.instanceID, bg.extraPlaces
+        else
+            -- Allow swapping branches in either order without briefly enabling
+            -- a rule the player didn't select.
+            editor.emptyPvP = entry
+            entry.environment, entry.extraPlaces = "off", {}
+        end
+        if check ~= editor.pvpBG or not world then editor:ResetLocationPicker() end
+        SetFeedback(editor.feedback, "")
+        Trink:BalanceRuleSlots()
+        Trink:RefreshPanel()
+        Trink:Schedule(0)
+        editor:Refresh()
+    end
+    editor.pvpBG:SetScript("OnClick", toggle)
+    editor.pvpWorld:SetScript("OnClick", toggle)
+end
+
 local function RuleResetLabel(entry)
     if Trink:RecommendedEnvironment(entry.id) then
         if entry.legacyRidingPlaces or not Trink:UsesRecommendedRule(entry) then
@@ -1908,6 +2006,7 @@ local function CreateRuleReset(editor)
         if not CanEditRule(editor, current) or not RuleResetLabel(current) then return end
         editor.place:ClearFocus()
         local removed = Trink:ResetRecommendedRule(current)
+        editor:ResetPvP()
         editor:ResetLocationPicker()
         ShowMessage("")
         if removed > 0 then
@@ -1987,6 +2086,7 @@ local function OpenRuleEditor(row)
         ruleLabel:SetText("Equip when")
         editor.ruleLabel = ruleLabel
         CreateRuleReset(editor)
+        CreatePvPOptions(editor)
         editor.kind = RuleValueButton(editor, 216)
         editor.kind:SetPoint("TOPLEFT", editor, "TOPLEFT", 12, -62)
         editor.kind:SetScript("OnClick", function(self)
@@ -1994,7 +2094,8 @@ local function OpenRuleEditor(row)
             if not CanEditRule(editor, current) then return end
             HideOwnedTooltip(self)
             ChooseRuleType(self, current, function(value)
-                if not CanEditRule(editor, current) or value == RuleType(current) then return end
+                if not CanEditRule(editor, current) or value == (editor.emptyPvP == current and "pvp" or RuleType(current)) then return end
+                editor:ResetPvP()
                 SetRuleType(current, value)
                 editor:ResetLocationPicker()
                 editor:Refresh()
@@ -2077,7 +2178,28 @@ local function OpenRuleEditor(row)
             local current = Trink.db.items[editor.index]
             if not self:IsShown() or not CanEditRule(editor, current) then return end
             local kind = RuleType(current)
-            local options = kind == "player" and Trink.PLAYER_TARGET_TYPES
+            local player = Trink.PLAYER_TARGET_LABELS[current.environment]
+            if player and MenuUtil and MenuUtil.CreateContextMenu then
+                MenuUtil.CreateContextMenu(self, function(_, root)
+                    root:CreateTitle("Enemy classes")
+                    for _, option in ipairs(Trink.PLAYER_TARGET_TYPES) do
+                        local key = option.key
+                        root:CreateCheckbox(option.label, function()
+                            return Trink:PlayerClassSelected(current, key)
+                        end, function()
+                            if not CanEditRule(editor, current) or not Trink.PLAYER_TARGET_LABELS[current.environment] then return end
+                            if not Trink:TogglePlayerClass(current, key) then return end
+                            Trink:BalanceRuleSlots()
+                            Trink:RefreshPanel()
+                            Trink:Schedule(0)
+                            editor:Refresh()
+                        end)
+                        if key == "enemyPlayer" then root:CreateDivider() end
+                    end
+                end)
+                return
+            end
+            local options = player and Trink.PLAYER_TARGET_TYPES
                 or kind == "target" and Trink.TARGET_TYPES or Trink.BIOMES
             local choices = {}
             for _, option in ipairs(options) do
@@ -2087,6 +2209,7 @@ local function OpenRuleEditor(row)
                 if not self:IsShown() or not CanEditRule(editor, current)
                     or kind ~= RuleType(current) then return end
                 if value == current.environment or (kind == "biome" and not CanSelectBiome(current, value)) then return end
+                if player then current.extraClasses = nil end
                 current.environment = value
                 local recommended = Trink:RecommendedEnvironment(current.id)
                 current.customRule = recommended and value ~= recommended or nil
@@ -2136,12 +2259,16 @@ local function OpenRuleEditor(row)
         editor.pick:SetScript("OnClick", function(self)
             local current = Trink.db.items[editor.index]
             if not self:IsShown() or not CanEditRule(editor, current) then return end
-            local category = InstanceCategory(current)
+            local bg = BattlegroundRule(current)
+            local picker = bg or current
+            local category = bg and "battleground" or InstanceCategory(current)
             if not category then return end
-            ChooseFromMenu(self, EXTRA_LABELS[category], PLACE_CHOICES[category], current.instanceName, function(value)
+            ChooseFromMenu(self, EXTRA_LABELS[category], PLACE_CHOICES[category], picker.instanceName, function(value)
                 if not self:IsShown() or not CanEditRule(editor, current)
-                    or RuleType(current) ~= category or current.instanceName == value then return end
-                current.instanceName, current.instanceID, current.instanceCategory = value, nil, category
+                    or BattlegroundRule(current) ~= bg or picker.instanceName == value
+                    or (not bg and RuleType(current) ~= category) then return end
+                picker.instanceName, picker.instanceID = value, nil
+                if picker == current then picker.instanceCategory = category end
                 Trink:BalanceRuleSlots(); Trink:RefreshPanel(); Trink:Schedule(0)
                 editor:Refresh()
             end)
@@ -2465,7 +2592,8 @@ local function OpenRuleEditor(row)
         function editor:RefreshSummary()
             local current = Trink.db.items[self.index]
             if not current or not self.summaryY then return end
-            self.summary:SetText(RuleSentence(current, self.itemName, self.cooldownReplacement:IsShown()))
+            self.summary:SetText(self.emptyPvP == current and "Choose a PvP option or leave PvP off for Manual."
+                or RuleSentence(current, self.itemName, self.cooldownReplacement:IsShown()))
             local height = math.ceil(math.max(14, self.summary:GetStringHeight()))
             self.done:ClearAllPoints()
             self.done:SetPoint("TOPLEFT", self, "TOPLEFT", 388, -self.summaryY - height - 12)
@@ -2556,16 +2684,22 @@ local function OpenRuleEditor(row)
             self.title:SetText(self.itemName .. " — Equip rules")
             self.icon:SetTexture(C_Item.GetItemIconByID(current.id)
                 or GENERIC_TRINKET_ICON)
-            local kind = RuleType(current)
+            local kind = self.emptyPvP == current and "pvp" or RuleType(current)
+            local pvp, bg = kind == "pvp", BattlegroundRule(current)
+            local world = Trink.PLAYER_TARGET_LABELS[current.environment] ~= nil
+            self.pvpBG:SetShown(pvp)
+            self.pvpBG:SetChecked(bg ~= nil)
+            self.pvpWorld:SetShown(pvp and (world or not Trink:IsRidingTrinket(current.id)))
+            self.pvpWorld:SetChecked(world)
             local resetLabel = RuleResetLabel(current)
             if resetLabel then self.resetRule:SetText(resetLabel) end
             self.resetRule:SetShown(resetLabel ~= nil)
             self.kind:SetRuleValue(RuleCaption(current, kind))
-            local choice = BIOME_LABELS[current.environment] or Trink.PLAYER_TARGET_LABELS[current.environment]
+            local choice = world and PlayerClassText(current) or BIOME_LABELS[current.environment]
                 or Trink.TARGET_LABELS[current.environment]
             self.biome:SetShown(choice ~= nil)
             if choice then self.biome:SetRuleValue(choice) end
-            self.conditionLabel:SetText(kind == "player" and "Class" or kind == "target" and "Creature type" or kind == "biome" and "Biome"
+            self.conditionLabel:SetText(world and "Enemy classes" or kind == "target" and "Creature type" or kind == "biome" and "Biome"
                 or PLACE_LABELS[kind] or "Location")
             self.conditionLabel:SetShown(choice ~= nil or PLACE_LABELS[kind] ~= nil)
             self.movementDelay:Sync(current)
@@ -2593,12 +2727,13 @@ local function OpenRuleEditor(row)
             else self:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
             self.place:SetShown(kind == "zone")
             self.here:SetShown(kind == "zone")
-            local hasPicker = current.environment == "instance" and PLACE_LABELS[kind] ~= nil
+            local hasPicker = bg ~= nil or (current.environment == "instance" and PLACE_LABELS[kind] ~= nil)
             self.pick:SetShown(hasPicker)
             if hasPicker then
-                self.pick:SetRuleValue(current.instanceName and current.instanceName ~= ""
-                    and current.instanceName or current.instanceID and "Instance #" .. current.instanceID
-                    or "Choose a " .. PLACE_LABELS[kind]:lower())
+                local picker = bg or current
+                self.pick:SetRuleValue(picker.instanceName and picker.instanceName ~= ""
+                    and picker.instanceName or picker.instanceID and "Instance #" .. picker.instanceID
+                    or "Choose a " .. (bg and "battleground" or PLACE_LABELS[kind]:lower()))
             end
             if kind == "zone" and not self.place:HasFocus() then
                 self.suppressSuggest = true
@@ -2607,7 +2742,7 @@ local function OpenRuleEditor(row)
             end
             local choices = PlaceChoices(current)
             local visible = {}
-            if CanEditPlaces(current) then
+            if CanEditPlaces(current) and (not pvp or world or #(current.extraPlaces or {}) > 0 or self.parkedPlaces) then
                 for _, category in ipairs(PLACE_TABS) do
                     if #choices[category] > 0 then visible[#visible + 1] = category end
                 end
@@ -2632,7 +2767,7 @@ local function OpenRuleEditor(row)
                 for _, option in ipairs(LocationChoices(current, self.mode)) do
                     if option.value == self.mode then self.locationMode:SetRuleValue(option.label) end
                 end
-                if kind == "player" then
+                if world then
                     self.extraHeadingHit.description = "Choose which zones this rule applies in."
                 elseif kind == "places" then
                     self.extraHeadingHit.description = "Choose where to equip this trinket. Exclusions take priority."
@@ -2668,12 +2803,30 @@ local function OpenRuleEditor(row)
             local cooldown = self.cooldownReplacement:IsShown()
             local hasOptions = movement or cooldown or #checks > 0 or legacyMount
             local y = 94
-            self.topDivider:SetShown(canChoose or hasOptions)
+            self.topDivider:SetShown(pvp or canChoose or hasOptions)
             Move(self.topDivider, 12, y)
+            if pvp then
+                y = y + 8
+                Move(self.pvpBG, 12, y)
+                Move(self.pick, 170, y - 1)
+                y = y + 30
+                if self.pvpWorld:IsShown() and world then
+                    Move(self.pvpWorld, 12, y)
+                    y = y + 30
+                    Move(self.conditionLabel, 36, y + 5)
+                    Move(self.biome, 170, y - 1)
+                    y = y + 25
+                end
+            else
+                Move(self.conditionLabel, 244, 45)
+                Move(self.biome, 244, 62)
+                Move(self.pick, 244, 62)
+            end
             if canChoose then
-                Move(self.extraHeading, 12, y + 12)
-                Move(self.locationMode, 149, y + 6)
-                y = y + 38
+                self.extraHeading:SetFontObject(pvp and "GameFontNormalSmall" or "GameFontNormal")
+                Move(self.extraHeading, pvp and 36 or 12, y + (pvp and 6 or 12))
+                Move(self.locationMode, pvp and 170 or 149, y + (pvp and 0 or 6))
+                y = y + (pvp and 32 or 38)
             end
             if expanded then
                 for index, category in ipairs(visible) do
@@ -2698,7 +2851,13 @@ local function OpenRuleEditor(row)
                 end
             end
             self:RefreshTable()
-            self.optionsDivider:SetShown(canChoose and hasOptions)
+            -- A legacy battleground's additional locations stay directly under
+            -- its map, above the unchecked open-world option.
+            if self.pvpWorld:IsShown() and not world then
+                Move(self.pvpWorld, 12, y)
+                y = y + 30
+            end
+            self.optionsDivider:SetShown((pvp or canChoose) and hasOptions)
             self.optionsHeading:SetShown(hasOptions)
             if hasOptions then
                 Move(self.optionsDivider, 12, y)
@@ -2737,6 +2896,7 @@ local function OpenRuleEditor(row)
         panel.ruleEditor = editor
         editor:Hide()
     end
+    ruleEditor:ResetPvP()
     ruleEditor:ResetLocationPicker()
     SetFeedback(ruleEditor.feedback, "")
     SetFeedback(message, "")
@@ -3648,7 +3808,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.58"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.59"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)

@@ -836,7 +836,7 @@ local function checkRuleMenu(activity, combatOptions)
             expected[#expected + 1] = label
         end
     end
-    section("Location", { "In a specific biome", "In a specific zone", "In a dungeon", "In a raid", "In a battleground",
+    section("Location", { "In a specific biome", "In a specific zone", "In a dungeon", "In a raid",
         "In Argent Dawn areas", "In a custom list of locations" })
     local water = "While swimming"
     section("Activity", activity and { activity, water } or { water })
@@ -845,6 +845,29 @@ local function checkRuleMenu(activity, combatOptions)
     assert(#choices.titles == sections and table.concat(choices.order, "|") == table.concat(expected, "|"),
         "only applicable rules, with one divider between visible groups")
     return choices
+end
+local function togglePvP(check)
+    assert(check:IsShown() and check:IsEnabled())
+    check:SetChecked(not check:GetChecked())
+    click(check)
+end
+local function checkPvP(bg, world)
+    assert(editor.kind.text == "PvP" and editor.pvpBG:IsShown() and editor.pvpWorld:IsShown())
+    assert(editor.pvpBG.caption.text == "Battlegrounds" and editor.pvpWorld.caption.text == "Open-world PvP")
+    assert((editor.pvpBG:GetChecked() == true) == bg and editor.pick:IsShown() == bg)
+    assert((editor.pvpWorld:GetChecked() == true) == world and editor.biome:IsShown() == world)
+    if world then
+        assert(editor.conditionLabel:IsShown() and editor.conditionLabel.text == "Enemy classes"
+            and editor.locationMode:IsShown())
+    end
+end
+local function chooseWorldOnly()
+    menu(editor.kind).PvP()
+    checkPvP(true, false)
+    togglePvP(editor.pvpWorld)
+    checkPvP(true, true)
+    togglePvP(editor.pvpBG)
+    checkPvP(false, true)
 end
 local function checkRulePicker()
     local rule = editor.kind
@@ -914,7 +937,7 @@ assert(editor.kind.text == "While running", "preserve the saved Stopwatch rule")
 checkManualReset()
 assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
 assert(slider.value == 2 and editor.summary.text:find("running for 2 seconds", 1, true))
-checkRuleMenu("While running", { "Targeting a creature type", "Targeting an enemy player" })["While running"]()
+checkRuleMenu("While running", { "Targeting a creature type", "PvP" })["While running"]()
 checkManualReset()
 slider:SetValue(8)
 click(editor.done)
@@ -934,7 +957,7 @@ assert(speedCheck:GetChecked() and not TrinkDB.hiddenSpeedItems[260308] and Trin
     and not Trink:OptionsDirty(), "speed preferences survive save and reload")
 speedCheck:SetChecked(false)
 click(speedCheck)
-checkRuleMenu("While running or swimming", { "Targeting a creature type", "Targeting an enemy player" })["Manual"]()
+checkRuleMenu("While running or swimming", { "Targeting a creature type", "PvP" })["Manual"]()
 checkCustom()
 assert(Trink.db.items[1].environment == "off" and editor.kind.text == "Manual"
     and not editor.locationMode:IsShown() and panel.rows[1].manualSlot:IsShown(),
@@ -994,7 +1017,7 @@ click(panel.rows[1].rule)
 local targetCheck = editor.unequipOnTarget
 checkRecommended("While mounted")
 do
-    local carrot = checkRuleMenu("While mounted") -- Riding rules have no Combat choices.
+    local carrot = checkRuleMenu("While mounted", { "PvP" })
     checkRecommended("While mounted")
     assert(not Trink:OptionsDirty(), "opening the rule list must keep the recommendation")
     combat = true
@@ -1172,7 +1195,7 @@ for index, spec in ipairs({
     assert(not targetCheck:IsShown() and not slider:IsShown())
     assert(not speedCheck:IsShown(), "unrelated trinkets do not offer speed settings")
     if index == 3 then
-        checkRuleMenu(nil, { "Targeting a creature type", "Targeting an enemy player", "When a debuff can be removed" })
+        checkRuleMenu(nil, { "Targeting a creature type", "PvP", "When a debuff can be removed" })
         checkRecommended(spec[1], spec[2])
         checkMode("Anywhere")
         chooseMode(onlyPlaces)
@@ -1368,7 +1391,8 @@ do
     assert(raids["Onyxia's Lair"] and not raids["Dire Maul"] and not raids["Warsong Gulch"])
     raids["Onyxia's Lair"]()
     checkSummary(1, "Onyxia's Lair", "Excludes Tanaris")
-    menu(editor.kind)["In a battleground"]()
+    menu(editor.kind).PvP()
+    checkPvP(true, false)
     assert(draft.instanceName == "All battlegrounds" and not draft.instanceID and draft.instanceCategory == "battleground"
         and editor.pick.text == "All battlegrounds", "default to all maps even while inside Warsong Gulch")
     checkSummary(1, "All battlegrounds", "Excludes Tanaris")
@@ -1402,8 +1426,8 @@ do
     } }, 101, 102)
     open()
     click(panel.rows[1].rule)
-    assert(editor.kind.text == "In a battleground" and editor.conditionLabel.text == "Battleground")
-    menu(editor.kind)["In a battleground"]()
+    checkPvP(true, false)
+    menu(editor.kind).PvP()
     menu(editor.pick)["Warsong Gulch"]()
     assert(Trink.db.items[1].instanceID == 489 and not Trink:OptionsDirty(), "retain captured ID on reselect")
     menu(editor.pick)[all]()
@@ -1632,8 +1656,12 @@ do
     for index = 5, 6 do
         click(panel.rows[index].rule)
         local choices = menu(editor.kind)
-        assert(not choices["Targeting a creature type"] and not choices["Targeting an enemy player"],
+        assert(not choices["Targeting a creature type"] and not choices["Targeting an enemy player"] and choices.PvP,
             "riding rules already have an enemy target option")
+        choices.PvP()
+        assert(editor.pick:IsShown() and not editor.pvpWorld:IsShown() and not editor.biome:IsShown(),
+            "riding trinkets keep battlegrounds without conflicting enemy-player controls")
+        click(editor.resetRule)
         click(editor.done)
     end
     Trink:FinishOptions(true)
@@ -1691,37 +1719,44 @@ end
 
 -- Enemy-player rules apply to open-world PvP. Only zones can narrow the location.
 do
-    local player, creature = "Targeting an enemy player", "Targeting a creature type"
+    local creature = "Targeting a creature type"
     local onlyZones, exceptZones = "Only in selected zones", "All except selected zones"
     local function checkPlayerHint(index, condition)
         local sentence = "Equip " .. C_Item.GetItemNameByID(Trink.db.items[index].id)
             .. " before combat when targeting " .. condition .. "."
         checkRuleHints(index, sentence, "On cooldown, Trink will re-equip the slot's default if available.")
-        assert(GameTooltip.text == "Enemy player")
+        assert(GameTooltip.text == "PvP")
     end
     bags = { [0] = { 7080, 275347 } }
     load(nil, 101, 102)
     open()
     click(button)
     click(panel.rows[1].rule)
-    menu(editor.kind)[player]()
+    chooseWorldOnly()
     checkManualReset()
     checkMode("All zones")
     assert(editor.summary.text:find("open-world PvP", 1, true),
         "the unrestricted summary should explain where enemy-player rules apply")
-    assert(editor.conditionLabel:IsShown() and editor.conditionLabel.text == "Class"
+    assert(editor.conditionLabel:IsShown() and editor.conditionLabel.text == "Enemy classes"
         and editor.biome:IsShown() and editor.biome.text == "Any class")
     local classes = menu(editor.biome)
-    assert(#classes.order == 10 and classes.order[1] == "Any class" and not classes.Undead)
+    assert(classes.title == "Enemy classes" and #classes.order == 11
+        and classes.order[1] == "Any class" and classes.order[2] == "-" and not classes.Undead)
+    assert(classes["Any class"].selected())
     for _, class in ipairs({ "Druid", "Hunter", "Mage", "Paladin", "Priest", "Rogue", "Shaman", "Warlock", "Warrior" }) do
-        assert(classes[class], "missing enemy class " .. class)
+        assert(classes[class].toggle and not classes[class].selected(), "missing enemy class " .. class)
     end
-    classes.Hunter()
+    assert(classes.Hunter.toggle() == nil, "keep the menu's native checkbox refresh response")
+    assert(classes.Hunter.selected() and not classes["Any class"].selected())
     checkPlayerHint(1, "an enemy Hunter in open-world PvP")
-    classes.Mage()
-    menu(editor.biome)["Any class"]()
-    assert(Trink.db.items[1].environment == "enemyPlayer")
-    checkSummary(1, player)
+    classes.Mage.toggle()
+    assert(editor.biome.text == "Hunter, Mage" and classes.Hunter.selected() and classes.Mage.selected())
+    checkSummary(1, "Targeting 2 enemy classes")
+    checkPlayerHint(1, "an enemy Hunter or Mage in open-world PvP")
+    classes["Any class"].toggle()
+    assert(Trink.db.items[1].environment == "enemyPlayer" and not Trink.db.items[1].extraClasses
+        and not classes.Hunter.selected() and not classes.Mage.selected() and classes["Any class"].selected())
+    checkSummary(1, "Targeting an enemy player")
     checkPlayerHint(1, "an enemy player in open-world PvP")
     chooseMode(exceptZones)
     menu(editor.extraPick).Westfall()
@@ -1734,13 +1769,22 @@ do
     chooseMode("All zones")
     assert(#Trink.db.items[1].extraPlaces == 0)
     checkPlayerHint(1, "an enemy player in open-world PvP")
+    classes = menu(editor.biome)
+    classes.Warrior.toggle()
+    classes.Rogue.toggle()
+    classes.Paladin.toggle()
+    assert(editor.biome.text == "3 classes selected")
+    checkSummary(1, "Targeting 3 enemy classes")
+    checkPlayerHint(1, "an enemy Paladin, Rogue or Warrior in open-world PvP")
     click(editor.done)
+    classes.Druid.toggle()
+    assert(not classes.Druid.selected(), "ignore checkboxes after closing the editor")
 
     click(panel.rows[2].rule)
     checkRecommended("Targeting a creature", "Undead")
-    menu(editor.kind)[player]()
+    chooseWorldOnly()
     checkCustom()
-    menu(editor.biome).Mage()
+    menu(editor.biome).Mage.toggle()
     checkSummary(2, "Targeting an enemy Mage")
     chooseMode(onlyZones)
     assert(editor.tabs.zone:IsShown() and not editor.tabs.battleground:IsShown()
@@ -1757,25 +1801,183 @@ do
     assert(Trink:FinishOptions(true))
     load(TrinkDB, 101, 102)
     open()
-    assert(TrinkDB.items[1].environment == "enemyPlayer" and TrinkDB.items[2].environment == "enemyPlayerMAGE")
+    assert(TrinkDB.items[1].environment == "enemyPlayerPALADIN"
+        and table.concat(TrinkDB.items[1].extraClasses, ",") == "enemyPlayerROGUE,enemyPlayerWARRIOR"
+        and TrinkDB.items[2].environment == "enemyPlayerMAGE" and not TrinkDB.items[2].extraClasses)
     assert(TrinkDB.items[2].extraPlaces[1].category == "zone")
-    checkSummary(1, player)
+    checkSummary(1, "Targeting 3 enemy classes")
+    click(panel.rows[1].rule)
+    checkPvP(false, true)
+    classes = menu(editor.biome)
+    assert(classes.Paladin.selected() and classes.Rogue.selected() and classes.Warrior.selected()
+        and not classes["Any class"].selected() and not Trink:OptionsDirty())
+    classes.Paladin.toggle()
+    assert(editor.biome.text == "Rogue, Warrior" and Trink:OptionsDirty())
+    classes.Warrior.toggle()
+    assert(editor.biome.text == "Rogue")
+    classes.Rogue.toggle()
+    assert(editor.biome.text == "Any class" and classes["Any class"].selected())
+    Trink:FinishOptions(false)
+    open()
+    checkSummary(1, "Targeting 3 enemy classes")
     checkSummary(2, "Targeting an enemy Mage", "Only in Westfall")
     click(panel.rows[2].rule)
+    checkPvP(false, true)
     checkMode(onlyZones)
-    assert(editor.conditionLabel.text == "Class" and editor.biome.text == "Mage")
+    assert(editor.conditionLabel.text == "Enemy classes" and editor.biome.text == "Mage")
+    togglePvP(editor.pvpBG)
+    checkPvP(true, true)
+    checkMode(onlyZones)
+    assert(editor.pick.text == "All battlegrounds" and editor.biome.text == "Mage"
+        and Trink.db.items[2].extraPlaces[1].name == "Westfall",
+        "adding BGs to an existing player rule keeps its class and zone")
+    togglePvP(editor.pvpBG)
+    assert(not Trink:OptionsDirty(), "undoing the extra branch restores the original player rule")
+    classes = menu(editor.biome)
+    assert(classes.Mage.selected(), "preserve the saved single-class rule")
+    classes.Warlock.toggle()
+    checkMode(onlyZones)
+    checkSummary(2, "Targeting 2 enemy classes", "Only in Westfall")
+    checkPlayerHint(2, "an enemy Mage or Warlock in Westfall (open-world PvP only)")
     click(editor.resetRule)
+    assert(not Trink.db.items[2].extraClasses)
     checkRecommended("Targeting a creature", "Undead")
     assert(editor.conditionLabel.text == "Creature type")
     click(editor.done)
     click(panel.rows[1].rule)
     menu(editor.kind)[creature]()
+    assert(not Trink.db.items[1].extraClasses)
     local types = menu(editor.biome)
     assert(types.Undead and not types.Mage and not types["Any class"])
-    menu(editor.kind)[player]()
+    chooseWorldOnly()
+    assert(editor.biome.text == "Any class")
     click(editor.resetRule)
     checkSummary(1, "Manual")
     assert(not editor.biome:IsShown() and not editor.conditionLabel:IsShown())
+    Trink:FinishOptions(false)
+end
+
+-- A saved BG trinket can also target enemy players, without a second item or
+-- a second slot preference. Check both ways of returning to a single rule.
+do
+    local all, map = "All battlegrounds", "Warsong Gulch"
+    local both, only = "Battlegrounds & open-world PvP", "Only in selected zones"
+    bags = { [0] = { 2820 } }
+    load({ items = { { id = 2820, slot = 13, environment = "instance", instanceCategory = "battleground",
+        instanceName = map, instanceID = 489, restoreDefault = false } } }, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    checkPvP(true, false)
+    assert(editor.pick.text == map and not Trink:OptionsDirty())
+    combat = true
+    togglePvP(editor.pvpWorld)
+    combat = false
+    checkPvP(true, false)
+    assert(not Trink:OptionsDirty(), "combat prevents enabling a second PvP branch")
+    togglePvP(editor.pvpWorld)
+    checkPvP(true, true)
+    checkMode("All zones")
+    local draft = Trink.db.items[1]
+    assert(#Trink.db.items == 1 and draft.pvpBattleground.instanceID == 489 and editor.pick.text == map
+        and editor.biome.text == "Any class" and not TrinkDB.items[1].pvpBattleground)
+    local classes = menu(editor.biome)
+    classes.Mage.toggle()
+    menu(editor.pick)[all]()
+    assert(not draft.pvpBattleground.instanceID and editor.biome.text == "Mage")
+    checkSummary(1, both)
+    checkRuleHints(1, "Equip " .. C_Item.GetItemNameByID(2820)
+        .. " in all battlegrounds or before combat when targeting an enemy Mage in open-world PvP.")
+    assert(GameTooltip.text == "PvP")
+    menu(editor.biome).Rogue.toggle()
+    chooseMode(only)
+    menu(editor.extraPick).Westfall()
+    click(editor.add)
+    menu(editor.pick)[map]()
+    checkMode(only)
+    assert(editor.summary.text:find(map, 1, true) and editor.summary.text:find("Mage or Rogue", 1, true)
+        and editor.summary.text:find("Westfall", 1, true) and panel.rows[1].condition.text == both)
+    local maps = menu(editor.pick)
+    togglePvP(editor.pvpBG)
+    checkPvP(false, true)
+    maps[all]()
+    checkSummary(1, "Targeting 2 enemy classes", "Only in Westfall")
+    assert(not draft.pvpBattleground and not draft.instanceName and not draft.instanceID)
+    togglePvP(editor.pvpBG)
+    checkPvP(true, true)
+    assert(editor.pick.text == map, "reopening the BG section keeps the map")
+    classes = menu(editor.biome)
+    togglePvP(editor.pvpWorld)
+    checkPvP(true, false)
+    classes.Paladin.toggle()
+    checkSummary(1, map)
+    assert(draft.environment == "instance" and not draft.pvpBattleground and not draft.extraClasses
+        and #(draft.extraPlaces or {}) == 0, "no target or zone limits on the battleground branch")
+    togglePvP(editor.pvpWorld)
+    checkPvP(true, true)
+    checkMode(only)
+    assert(editor.biome.text == "Mage, Rogue" and draft.extraPlaces[1].name == "Westfall",
+        "reopening the world section keeps the class picks and zones")
+    click(editor.done)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    local saved = TrinkDB.items[1]
+    assert(#TrinkDB.items == 1 and saved.id == 2820 and saved.slot == 13 and saved.restoreDefault == false
+        and saved.environment == "enemyPlayerMAGE" and saved.extraClasses[1] == "enemyPlayerROGUE"
+        and saved.extraPlaces[1].name == "Westfall" and saved.pvpBattleground.instanceName == map)
+    open()
+    click(panel.rows[1].rule)
+    checkPvP(true, true)
+    checkMode(only)
+    assert(editor.pick.text == map and editor.biome.text == "Mage, Rogue" and not Trink:OptionsDirty())
+    menu(editor.pick)[all]()
+    assert(Trink:OptionsDirty() and saved.pvpBattleground.instanceName == map, "map edits stay in the draft")
+    togglePvP(editor.pvpWorld)
+    togglePvP(editor.pvpBG)
+    checkSummary(1, "Manual")
+    assert(not editor.pick:IsShown() and not editor.biome:IsShown() and not editor.locationMode:IsShown())
+    Trink:FinishOptions(false)
+    open()
+    click(panel.rows[1].rule)
+    checkPvP(true, true)
+    checkMode(only)
+    assert(editor.pick.text == map and editor.biome.text == "Mage, Rogue", "discard restores both branches")
+    click(editor.resetRule)
+    checkSummary(1, "Manual")
+    assert(not Trink.db.items[1].pvpBattleground and not Trink.db.items[1].extraClasses
+        and not editor.pvpWorld:IsShown() and not editor.pvpBG:IsShown())
+    Trink:FinishOptions(false)
+end
+
+-- A pre-existing map exception must never become a player zone filter.
+do
+    load({ items = { { id = 2820, environment = "instance", instanceName = "All battlegrounds",
+        extraPlaces = { { category = "battleground", name = "Arathi Basin", negative = true } } } } }, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    checkPvP(true, false)
+    assert(editor.tableBacking:IsShown() and editor.pvpWorld.anchorY < editor.tableBacking.anchorY)
+    togglePvP(editor.pvpWorld)
+    checkPvP(true, true)
+    checkMode("All zones")
+    assert(editor.summary.text:find("in all battlegrounds except in Arathi Basin or before combat", 1, true))
+    chooseMode("Only in selected zones")
+    menu(editor.extraPick).Westfall()
+    click(editor.add)
+    click(editor.done)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    local draft = Trink.db.items[1]
+    assert(draft.extraPlaces[1].name == "Westfall" and draft.pvpBattleground.extraPlaces[1].negative
+        and draft.pvpBattleground.extraPlaces[1].name == "Arathi Basin")
+    togglePvP(editor.pvpWorld)
+    assert(#editor.configured == 1 and editor.placeRows[1].place.text == "Arathi Basin")
+    togglePvP(editor.pvpBG)
+    checkPvP(false, false)
+    togglePvP(editor.pvpWorld)
+    checkPvP(false, true)
+    assert(#editor.configured == 1 and editor.placeRows[1].place.text == "Westfall")
     Trink:FinishOptions(false)
 end
 

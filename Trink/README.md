@@ -1,4 +1,4 @@
-# Trink v0.2.58
+# Trink v0.2.59
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -16,7 +16,7 @@ On a flight path or while player status values are restricted, left-clicking a f
 
 1. Drop a trinket from your bags or **My trinkets** onto a default slot. The previous default moves to the bottom of **Active** with its saved rule, suggested rule or **Manual**. Drag a default onto the list to empty its slot, or onto the other default to swap them. Click **Load equipped trinket** to fill an empty slot. Left-click a filled slot to toggle your character sheet and bags. Right-click for trinket options, including **Clear slot** to clear the default without adding it to the list.
 2. Drag a trinket from your bags into **My trinkets**. Use the **Auto-equip** switch to turn automatic swaps on or off. The **Active** and **Disabled** tabs on the right change which rows you see. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana, Cleansed Vilebranch Icon and Cleansed Vilebranch Medallion start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp starts with **Movement**. Nifty Stopwatch and other trinkets without a suggested rule start as **Manual**. They stay in the list with a TR badge and have no automatic slot or priority. For an on-use trinket in your bags, right-click either Trink bar button and select it to equip it until used.
-3. Click the text under **Equip when** to edit a rule. Choose **Manual** to keep the trinket in the list without an auto-equip rule. Under **Equip when**, choose a condition and, where applicable, a biome, creature type or place. Choose **In a dungeon**, **In a raid** or **In a battleground** to see just those locations. **Reset to recommended** restores the suggested condition. For trinkets that start in Manual, **Reset to Manual** clears the custom rule and its locations. Both resets keep your slot, cooldown and bank preferences until you change them. Click **Done** and **Save** to apply your changes.
+3. Click the text under **Equip when** to edit a rule. Choose **Manual** to keep the trinket in the list without an auto-equip rule. Choose **In a dungeon** or **In a raid** for a specific instance. Choose **Combat → PvP** for battlegrounds, open-world enemy players or both. **Reset to recommended** restores the suggested condition. For trinkets that start in Manual, **Reset to Manual** clears the custom rule and its locations. Both resets keep your slot, cooldown and bank preferences until you change them. Click **Done** and **Save** to apply your changes.
 4. Use **Where** to choose locations. For Lichbane, **Anywhere** works on eligible Undead targets. Choose **Only in selected locations** and add Scholomance to limit it to that dungeon. **Everywhere except selected locations** blocks the places you add. For rules such as Argent Dawn, **Also in selected locations** expands the rule. For example, Rune of the Dawn can also equip in Dire Maul.
 5. Select **Zone**, **Dungeon**, **Raid** or **Battleground**. Type a name, use the dropdown or click **Here**, then click **Add**. After adding a place, **Include and exclude locations** lets you tick **Exclude** for individual entries. Exclusions win. Click the **X** to remove a place. Choosing **Anywhere** or **No extra locations** clears the draft list.
    Trink hides tabs with no locations in a required biome. Older raid selections remain editable in the list.
@@ -104,13 +104,23 @@ Trink leaves trinkets and riding gear in place while you are dead or a ghost, th
 
 If gathering or using a quest object dismounts you, Trink waits until you finish looting before restoring your trinkets and riding gear. You can leave the loot window open as long as you need.
 
-## Battlegrounds
+## PvP
 
-Choosing **In a battleground** defaults to **All battlegrounds**. Pick a map from the dropdown to limit the rule to that battleground. You can also select **All battlegrounds** under **Where → Battleground** and click **Add** to include or exclude every map. **Here** still selects just the current map.
+Choose **Combat → PvP** and tick **Battlegrounds**, **Open-world PvP** or both. Existing rules keep their selections. Untick both to return to **Manual**.
+
+For example, set Nifty Stopwatch to **All battlegrounds**, tick **Open-world PvP** and select **Rogue** and **Warrior**. The Stopwatch equips as you enter a battleground, even without a target. Outside battlegrounds it equips before combat when you target an enemy Rogue or Warrior. Both settings share one row, slot and cooldown choice.
+
+**Battlegrounds** starts with **All battlegrounds**. Pick a map to limit the rule to that battleground. On other location rules, you can still select **All battlegrounds** under **Where → Battleground** and click **Add** to include or exclude every map. **Here** selects just the current map.
 
 Named maps take priority. For example, set a pair for **All battlegrounds** and choose a different Slot 1 trinket for **Warsong Gulch**. Slot 2 keeps the general battleground choice.
 
 With at least one available, enabled battleground rule, Trink reserves both slots for that loadout. An unfilled slot uses its default or displaced trinket, or keeps its current item if neither is set. Mounting, swimming and biome changes cannot replace this loadout. A manual trinket change stays paused until you leave that battleground. Without a matching battleground rule, the usual conditions apply.
+
+**Open-world PvP** lets you choose one or more **Enemy classes**. For example, tick **Paladin**, **Rogue** and **Warrior** for Mark of Resolution. Click outside the menu to close it. Hover over **Equip when** in **My trinkets** to see the full rule.
+
+Select **Any class** to clear individual picks. Clearing the last tick or ticking all nine classes also selects **Any class**. Class-specific rules take priority over **Any class**. If WoW hides the class, only **Any class** can match.
+
+**Where** defaults to **All zones**. To narrow it down, choose **Only in selected zones** or **All except selected zones**, then pick each zone and click **Add**. These zones and classes apply only to open-world targeting. Click **Done** and **Save**.
 
 ## Equip until used
 
@@ -144,9 +154,7 @@ Clear the target, select a friendly unit or let the target die to re-equip the t
 
 ## Target
 
-Select a living enemy you can attack before combat. When you switch targets, clear your target or the enemy dies, Trink returns to the applicable rules or defaults as soon as swapping is safe. Allow for the equip cooldown and activate on-use trinkets yourself. Hover over **Equip when** in My trinkets to see the same summary as the rule editor.
-
-**Combat → Targeting an enemy player** is for open-world PvP only. Choose **Any class** or a specific class such as **Mage**. **Where** defaults to **All zones**. To narrow it down, choose **Only in selected zones** or **All except selected zones**, then pick each zone and click **Add**. A class rule takes priority over Any class. If WoW hides the class, only Any class can match. Use `/trink status` to check your target. In battlegrounds, use **In a battleground** instead.
+Select a living enemy you can attack before combat. When you switch targets, clear your target or the enemy dies, Trink returns to the applicable rules or defaults as soon as swapping is safe. Allow for the equip cooldown and activate on-use trinkets yourself. Hover over **Equip when** in My trinkets to see the same summary as the rule editor. Use `/trink status` to check your target.
 
 **Targeting a creature type** applies only to NPCs.
 

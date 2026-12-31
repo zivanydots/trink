@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.58\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.58');
+if (!/^## Version: 0\.2\.59\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.59');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -3053,7 +3053,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.58" then title = widget end
+  if widget.text == "Trink v0.2.59" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -4014,14 +4014,23 @@ ruleEditor.summaryHit.scripts.OnEnter(ruleEditor.summaryHit)
 assert(GameTooltip.text == "Raid")
 ruleEditor.summaryHit.scripts.OnLeave(ruleEditor.summaryHit)
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
-assert(ruleEditor.kind.text == "In a battleground" and ruleEditor.conditionLabel.text == "Battleground"
+assert(ruleEditor.kind.text == "PvP" and ruleEditor.pvpBG:GetChecked() and not ruleEditor.pvpWorld:GetChecked()
   and ruleEditor.pick.text == "All battlegrounds" and lastRow.condition.text == "All battlegrounds"
   and not Trink.db.items[#Trink.db.items].instanceID, "select all maps immediately outside a battleground")
 ruleEditor.pick.scripts.OnClick(ruleEditor.pick)
 assert(ruleEditor.pick.text == "Alterac Valley" and ruleEditor.pick.menuCycleOptions == ruleEditor.placeOptions.battleground)
+ruleEditor.pvpWorld:SetChecked(true)
+ruleEditor.pvpWorld.scripts.OnClick(ruleEditor.pvpWorld)
+assert(ruleEditor.pick.text == "Alterac Valley" and ruleEditor.biome.text == "Any class"
+  and ruleEditor.conditionLabel.text == "Enemy classes", "the two PvP pickers are independent")
+ruleEditor.biome.scripts.OnClick(ruleEditor.biome)
+assert(ruleEditor.biome.text == "Druid" and ruleEditor.pick.text == "Alterac Valley",
+  "fallback class cycling keeps the map")
 local uiSavedZone = zone
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "zone"
+  and not Trink.db.items[#Trink.db.items].pvpBattleground
+  and not ruleEditor.pvpWorld.shown and not ruleEditor.pvpBG.shown
   and ruleEditor.kind.text == "In a specific zone")
 local beforeInvalidHere = Trink.db.items[#Trink.db.items].zoneName
 ruleEditor.here.scripts.OnClick(ruleEditor.here)
@@ -4283,9 +4292,6 @@ assert(Trink.db.items[#Trink.db.items].environment == "murloc" and ruleEditor.ki
   and ruleEditor.summary.text:find("Murloc", 1, true) and ruleEditor.summary.text:find("Hyjal Summit", 1, true)
   and ruleEditor.summary.text:find("Alcaz Prison", 1, true) and ruleEditor.placeRows[2].action.text == "Limit to",
   "a generic trinket can use target rules with its existing places as limits")
-ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
-assert(Trink.db.items[#Trink.db.items].environment == "enemyPlayer" and ruleEditor.biome.text == "Any class"
-  and ruleEditor.conditionLabel.text == "Class", "player targets have a separate picker")
 ruleEditor.kind.scripts.OnClick(ruleEditor.kind)
 assert(Trink.db.items[#Trink.db.items].environment == "off" and lastRow.condition.text == "Manual"
   and lastRow.manualSlot.shown and not lastRow.slot.shown and not lastRow.up.shown and not lastRow.down.shown,
