@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.55\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.55');
+if (!/^## Version: 0\.2\.56\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.56');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -2927,7 +2927,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.55" then title = widget end
+  if widget.text == "Trink v0.2.56" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -3793,7 +3793,7 @@ disabledRow.rule.scripts.OnEnter(disabledRow.rule)
 assert(GameTooltip.text == "Manual" and GameTooltip.lines:find("Click to add an auto-equip rule.", 1, true))
 disabledRow.rule.scripts.OnLeave(disabledRow.rule)
 disabledRow.remove.scripts.OnEnter(disabledRow.remove)
-assert(GameTooltip.text == "Remove this trinket from Trink"
+assert(GameTooltip.text == "Remove from Trink"
   and GameTooltip.lines:find("Your item will not be deleted.", 1, true))
 disabledRow.remove.scripts.OnLeave(disabledRow.remove)
 disabledRow.enabled:SetChecked(true)
@@ -4500,6 +4500,8 @@ assert(Trink.db.items[1].autoStoreInBank == true,
   "each disabled item must control its own auto-store preference")
 bankRow.enabled:SetChecked(true)
 bankRow.enabled.scripts.OnClick(bankRow.enabled)
+assert(TrinkOptions.overrideTabs.disabled.selected:IsShown(),
+  "starting a withdrawal should keep Disabled selected")
 assert(not Trink.db.items[1].enabled and Trink.bankTransfer
   and Trink:ItemLocation(777) == "In bags" and not bankRow.enabled:IsEnabled(),
   "re-enabling a banked trinket must wait for bag confirmation: "
@@ -4512,6 +4514,8 @@ frame.script(frame, "BAG_UPDATE_DELAYED")
 assert(Trink.db.items[1].enabled and not Trink.bankTransfer
   and #bankItems == 0 and Trink:ItemLocation(777) == "In bags",
   "bank withdrawal must enable the row only after the bag update")
+assert(TrinkOptions.overrideTabs.disabled.selected:IsShown(),
+  "confirming the withdrawal should keep Disabled selected")
 Trink.db.items[1].enabled = false
 C_Container.UseContainerItem(0, #bag, nil, 0, false)
 assert(Trink:ItemLocation(777) == "In bank")
@@ -4543,6 +4547,8 @@ queuedRow.enabled.scripts.OnClick(queuedRow.enabled)
 assert(Trink.db.items[1].enabled and Trink.db.items[1].recoverOnBankOpen
   and Trink:ItemLocation(777) == "In bank",
   "enabling a banked trinket away from the bank must queue pickup")
+assert(TrinkOptions.overrideTabs.disabled.selected:IsShown(),
+  "queueing a pickup should keep Disabled selected")
 assert(Trink:SaveOptions() and TrinkDB.items[1].recoverOnBankOpen,
   "queued pickup must survive saving")
 bagCapacity = #bag
@@ -4566,6 +4572,8 @@ assert(not Trink.bankTransfer and Trink.db.items[1].enabled
   and not Trink.db.items[1].recoverOnBankOpen
   and not TrinkDB.items[1].recoverOnBankOpen,
   "confirmed pickup must clear the saved queue flag")
+assert(TrinkOptions.overrideTabs.disabled.selected:IsShown(),
+  "completing the queued pickup should keep Disabled selected")
 bankShown = false
 frame.script(frame, "BANKFRAME_CLOSED")
 bankItems, bankCapacity = {}, 2

@@ -7,8 +7,7 @@ Trink.REQUIRED_BIOMES = { [274648] = "desert" }
 local SUGGESTED = { [LUFFA] = "cleanse", [17744] = "cleanse",
     [270226] = "forest", [270275] = "forest", [270276] = "forest",
     [12846] = "argentdawn", [13209] = "argentdawn", [19812] = "argentdawn",
-    [11122] = "mounted" }
-for id in pairs(Trink.MOVEMENT_TRINKETS) do SUGGESTED[id] = "movement" end
+    [11122] = "mounted", [260308] = "movement" }
 for id, key in pairs(Trink.TARGET_TRINKETS) do SUGGESTED[id] = key end
 local VALID_ENVIRONMENTS = { off = true, water = true, cleanse = true, movement = true, mounted = true, instance = true,
     zone = true, argentdawn = true, places = true }
@@ -801,6 +800,24 @@ function Trink:AddItem(id)
     self.firstSetup = nil
     self:BalanceRuleSlots()
     if self.RefreshPanel then self:RefreshPanel() end
+    self:Schedule(0)
+    return true
+end
+
+-- X forgets the item. Moving a row to a default slot keeps its settings.
+function Trink:RemoveItem(index)
+    local db = self.db
+    if InCombatLockdown() or not self.editingOptions or not db.items[index] then return false end
+    local id = table.remove(db.items, index).id
+    db.favourites[id] = nil
+    db.hiddenSpeedItems[id] = nil
+    db.defaultCooldowns[id] = nil
+    db.cooldownReplacements[id] = nil
+    for source, backup in pairs(db.cooldownReplacements) do
+        if backup == id then db.cooldownReplacements[source] = nil end
+    end
+    self:BalanceRuleSlots()
+    self:RefreshPanel()
     self:Schedule(0)
     return true
 end

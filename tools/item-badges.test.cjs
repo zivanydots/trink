@@ -272,6 +272,24 @@ Trink:RefreshItemBadges()
 flush()
 assert(marked(disabled) and marked(default) and marked(active), "discarded edits left missing badges")
 
+-- Neither a closed bag nor a released bank button is visited by the normal repaint.
+assert(marked(ContainerFrame1Item2) and marked(disabled), "expected both copies to start marked")
+ContainerFrame1:SetShown(false)
+panel.active[disabled] = nil
+Trink.db = { defaults = TrinkDB.defaults, items = { TrinkDB.items[1], TrinkDB.items[2] } }
+table.remove(Trink.db.items, 1)
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(ContainerFrame1Item2), "a hidden bag kept the removed rule's badge")
+assert(not marked(disabled), "a pooled bank button kept the removed rule's badge")
+assert(marked(default) and marked(active), "removing one rule cleared unrelated badges")
+Trink.db = TrinkDB
+ContainerFrame1:SetShown(true)
+panel.active[disabled] = true
+Trink:RefreshItemBadges()
+flush()
+assert(marked(ContainerFrame1Item2) and marked(disabled), "discard must restore both copies' badges")
+
 -- Favourites save immediately even with an older options draft open.
 local talisman = { id = 1490, enchant = 0 }
 bags[0][1], bags[7][3], equipment[14] = talisman, talisman, talisman

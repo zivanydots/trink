@@ -11,6 +11,7 @@ local EQUIPMENT_BUTTONS = {
     [14] = "CharacterTrinket1Slot",
 }
 local watchedFrames = setmetatable({}, { __mode = "k" })
+local markedTrinkets = setmetatable({}, { __mode = "k" })
 local refreshQueued, refreshAfterCombat = false, false
 
 local function Public(value)
@@ -18,8 +19,9 @@ local function Public(value)
     return value
 end
 
-local function Badge(button, show)
+local function Badge(button, trinketID, ridingGear)
     if not button then return end
+    local show = trinketID ~= nil or ridingGear == true
     local icon = button.trinkItemBadge
     if not icon and show then
         icon = button:CreateTexture(nil, "OVERLAY", nil, 7)
@@ -30,7 +32,10 @@ local function Badge(button, show)
         -- the TR lettering in its original proportions.
         button.trinkItemBadge = icon
     end
-    if icon then icon:SetShown(show == true) end
+    if icon then
+        markedTrinkets[button] = trinketID
+        icon:SetShown(show)
+    end
 end
 
 local function TrackedItems()
@@ -56,8 +61,8 @@ local function TrackedItems()
             if type(entry) == "table" then add(entry.id, entry.swapOnCooldown) end
         end
     end
-    -- Stars save immediately, independently of the open rule editor's draft.
-    local favourites = (TrinkDB or db).favourites
+    -- Preview a star removed by X until the player saves or discards the draft.
+    local favourites = db.favourites or (TrinkDB and TrinkDB.favourites)
     if type(favourites) == "table" then
         for id, starred in pairs(favourites) do
             if starred == true and type(id) == "number" then ids[id] = true end
@@ -98,17 +103,17 @@ end
 
 local function PaintBagButton(button, ids, ridingBags)
     if not button or not button.IsShown or not button:IsShown() then
-        Badge(button, false)
+        Badge(button)
         return
     end
     local bag, slot = BagAndSlot(button)
     if type(bag) ~= "number" or type(slot) ~= "number" then
-        Badge(button, false)
+        Badge(button)
         return
     end
     local id = C_Container and C_Container.GetContainerItemID
         and Public(C_Container.GetContainerItemID(bag, slot))
-    Badge(button, (id and ids[id]) or (ridingBags[bag] and ridingBags[bag][slot]))
+    Badge(button, ids[id] and id, ridingBags[bag] and ridingBags[bag][slot])
 end
 
 local function PaintFrame(frame, ids, ridingBags)
@@ -185,8 +190,12 @@ local function Refresh()
         local button = _G[name]
         if button then
             local id = GetInventoryItemID and Public(GetInventoryItemID("player", slot))
-            Badge(button, (id and ids[id]) or ridingEquipped[slot])
+            Badge(button, ids[id] and id, ridingEquipped[slot])
         end
+    end
+    -- Closed bags and pooled buttons can be missing from this pass.
+    for button, id in pairs(markedTrinkets) do
+        if not ids[id] then Badge(button) end
     end
 end
 

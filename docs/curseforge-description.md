@@ -10,7 +10,7 @@
 
 - **First setup.** Trink uses your equipped trinkets as defaults. Choose **Load all trinkets from bags** to add the remaining trinkets at once, or drag them in individually.
 - **Choose your defaults.** Drop a trinket into either default slot. When no rule applies, Trink returns to your defaults or restores the trinkets it displaced.
-- **My trinkets.** Switch between **Active** and **Disabled** to manage your list. Click the text under **Equip when** to edit a trinket. Use the **Auto-equip** switch to pause automatic swaps.
+- **My trinkets.** Trink opens on **Active**. Drop a new trinket from your bags to bring its row into view. Re-enable several trinkets in a row without leaving **Disabled**. Click **Equip when** to edit a rule, or use **Auto-equip** to pause automatic swaps.
 - **Choose a rule.** Recognised trinkets start with a suggested rule. Others start in **Manual** so you can keep them handy without assigning a slot or priority. **Reset to recommended** restores the suggested condition. **Reset to Manual** clears a custom rule and its locations for items that started in Manual.
 - **Choose locations.** Pick a zone, dungeon, raid or battleground under **Equip when**. Use **Where** to add or exclude locations for a rule. Click **Here** to fill in your current location, then **Add**. Review the summary and click **Done**, then **Save**.
 - **Control priority.** Battleground loadouts come first, followed by matching targets and places. Drag rows or use the **Priority** arrows to break ties. The arrows skip Manual and disabled trinkets. Click **Save** to apply the new order.
@@ -28,7 +28,7 @@
 | Situation | What Trink can do |
 | --- | --- |
 | Exploring | Equip Golden Banana, Cleansed Vilebranch Icon or Cleansed Vilebranch Medallion in **Forest & Grassland**. Click **Where am I?** to check your area and matches. |
-| Running or swimming | Equip Hyjal Postal Clasp after 2 seconds of running or swimming. Nifty Stopwatch works on land. Set each delay from 1 to 10 seconds. Trink swaps back after 1 second at rest or when you target a living hostile or neutral unit. |
+| Running or swimming | Hyjal Postal Clasp equips after 2 seconds of running or swimming. Adjust the delay from 1 to 10 seconds. Trink swaps back after 1 second at rest or when you target a living hostile or neutral unit. Nifty Stopwatch starts in **Manual**. Choose **While running** to automate it on land. |
 | Targeting an enemy | Select a target before combat. Trink can equip Lichbane for Undead, Cursed Murloc Eye for Murlocs, Chained Essence of Eranikus for Trolls, Highborne Research Tablet for Naga or Satyrs, and Scented Runewood Brooch for Furbolgs. WoW sometimes hides the target type. |
 | Removing a debuff | Equip Luffa for bleeds anywhere or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket. |
 | Battlegrounds | Choose **In a battleground** to cover **All battlegrounds**. A rule for a specific map takes priority. For example, override Slot 1 in Warsong Gulch and keep your usual PvP trinket in Slot 2. |
@@ -54,7 +54,7 @@ In **Settings → Keybindings**, click the key or **Unbound** beside a slot, pre
 
 For example, Smotts' Compass stays equipped after a failed search. Trink swaps back when the search succeeds or its three-minute cooldown starts.
 
-**Favourites.** Click the star beside an on-use trinket to give it a **TR** badge without creating a rule. Favourites appear first the next time you open either slot’s menu. Each character has their own list.
+**Favourites.** Click the star beside an on-use trinket to move it straight to the top of the menu and give it a **TR** badge without creating a rule. Both slot menus share your character’s favourites.
 
 Trinket tooltips show just the hovered item. Mount trinkets also show a breakdown of your speed bonuses.
 
@@ -76,6 +76,8 @@ While mounted with Carrot on a Stick or The Desert Rose, Trink can equip boots w
 
 The gold **TR** badge marks every trinket in **My trinkets**, including Manual and disabled items, plus defaults, favourites and chosen cooldown backups. Look for it in Blizzard's bags, bank and character sheet.
 
+Click **X** and **Save** to remove a trinket from Trink, including its favourite star, badge and settings. Any trinket that used it as a cooldown backup returns to **Next matching rule**.
+
 Carrot on a Stick works while mounted. The Desert Rose requires a mount and a desert area. Both start with **Unequip when targeting enemy** enabled, so targeting an enemy restores your usual gear without dismounting. Clear the target to re-equip your riding gear wherever the rule applies. You can turn this off for each trinket.
 
 Trink reports confirmed trinket and riding gear changes together in one chat line with clickable item links. You can turn those updates off in Button Bar settings.
@@ -84,7 +86,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install Trink through CurseForge, or extract the [v0.2.55 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.55/Trink-0.2.55-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or extract the [v0.2.56 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.56/Trink-0.2.56-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
@@ -103,7 +105,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility
 
-Trink v0.2.55 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.56 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) explains matching, recovery, and settings.
 

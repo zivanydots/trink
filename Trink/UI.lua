@@ -1037,7 +1037,7 @@ local function SameValue(left, right)
     return true
 end
 
-local CONFIG_KEYS = { "enabled", "defaults", "items", "hiddenSpeedItems", "defaultCooldowns", "cooldownReplacements" }
+local CONFIG_KEYS = { "enabled", "defaults", "items", "hiddenSpeedItems", "defaultCooldowns", "cooldownReplacements", "favourites" }
 
 function Trink:OptionsDirty()
     if not self.editingOptions then return false end
@@ -1054,13 +1054,14 @@ end
 
 function Trink:BeginOptions()
     if self.editingOptions then return end
+    listView = "enabled"
+    if scroll then scroll:SetVerticalScroll(0) end
     -- Seed the saved state before copying the editable draft. Reopening an
     -- intentionally empty slot (including after an upgrade) must stay empty.
     local defaults = TrinkDB.defaults
     self.firstSetup = TrinkDB.firstOpenPending == true and not next(defaults) and not next(TrinkDB.items)
     TrinkDB.firstOpenPending = nil
     if self.firstSetup then
-        listView = "enabled"
         for _, slot in ipairs({ 13, 14 }) do
             local id = GetInventoryItemID("player", slot)
             if not (issecretvalue and issecretvalue(id)) and type(id) == "number"
@@ -1193,8 +1194,16 @@ local function AddFromCursor()
     ShowMessage(reason or "Trinket added. Click Save to keep it.")
     if ok then
         ClearCursor()
-        listView = "enabled"
-        Trink:RefreshPanel()
+        -- AddItem refreshed the current tab. New rows go at the bottom of Active.
+        if listView ~= "enabled" then
+            listView = "enabled"
+            Trink:RefreshPanel()
+        end
+        local bottom = content:GetHeight() - panel.listViewportHeight
+        if bottom > .5 then
+            if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+            scroll:SetVerticalScroll(bottom)
+        end
     end
 end
 
@@ -3143,15 +3152,21 @@ local function MakeRow(index)
     row.up = ReorderArrow(row, PRIORITY_LEFT, -1, function() MovePriority(row, -1) end)
     row.down = ReorderArrow(row, PRIORITY_LEFT + 22, 1, function() MovePriority(row, 1) end)
     row.remove = Button(row, "X", 22, 24, BASE_ROW_WIDTH - 22, -8, function()
-        if InCombatLockdown() then return end
         HideOwnedTooltip(row.remove)
-        table.remove(Trink.db.items, row.index)
-        Trink:BalanceRuleSlots()
-        Trink:RefreshPanel(); Trink:Schedule(0)
+        Trink:RemoveItem(row.index)
     end)
     row.remove:SetScript("OnEnter", function(self)
+        local entry = Trink.db.items[row.index]
+        if not entry then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Remove this trinket from Trink", 1, .82, 0)
+        GameTooltip:SetText("Remove from Trink", 1, .82, 0)
+        GameTooltip:AddLine("Save to clear its settings and favourite star.", 1, 1, 1)
+        for _, backup in pairs(Trink.db.cooldownReplacements) do
+            if backup == entry.id then
+                GameTooltip:AddLine("Trinkets using it as a backup will use the next matching rule.", 1, 1, 1, true)
+                break
+            end
+        end
         GameTooltip:AddLine("Your item will not be deleted.", 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -3468,7 +3483,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.55"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.56"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)

@@ -55,8 +55,15 @@ MenuTemplates = { AttachBasicButton = function(row, width, height)
     row.star = star
     return star
 end }
+local menuX, menuY = 140, 530
 MenuUtil = { CreateContextMenu = function(owner, build)
-    menu = { owner = owner, buttons = {}, titles = {}, dividers = {} }
+    menu = CreateFrame("Frame")
+    menu.owner, menu.buttons, menu.titles, menu.dividers = owner, {}, {}, {}
+    menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", menuX, menuY)
+    function menu:GetPoint(index)
+        assert(index == nil or index == 1)
+        return self.point, self.relative, self.relativePoint, self.anchorX, self.anchorY
+    end
     function menu:CreateTitle(label) table.insert(self.titles, label) end
     function menu:CreateDivider() table.insert(self.dividers, #self.buttons) end
     function menu:CreateButton(label, pick)
@@ -76,6 +83,7 @@ MenuUtil = { CreateContextMenu = function(owner, build)
         return option
     end
     build(owner, menu)
+    return menu
 end }
 local function open(button)
     menu = nil
@@ -89,8 +97,9 @@ local function option(button, id)
     end
     error("Missing option "..label)
 end
-local function choose(button, id)
-    option(button, id).pick()
+local function choose(button, id, entry)
+    local choice = entry or option(button, id)
+    choice.pick()
     assert(Trink.pending and Trink.pending.slot == button.slot and inventory[button.slot] == id)
     frame.script(frame, "PLAYER_EQUIPMENT_CHANGED", button.slot)
     advance(1)
@@ -120,8 +129,18 @@ do
     star.scripts.OnEnter(star)
     assert(GameTooltip.text == "Add to Favourites" and GameTooltip.allLinesWhite)
     star.scripts.OnClick(star, "RightButton")
-    assert(not next(TrinkDB.favourites) and refreshes == 0)
+    assert(not next(TrinkDB.favourites) and refreshes == 0 and menu == choices)
+    local before = scans
+    menuX, menuY = 375, 430 -- The cursor is on the star, away from the original menu anchor.
     star.scripts.OnClick(star, "LeftButton")
+    assert(menu.owner == first and #menu.points == 1 and menu.point == "TOPLEFT" and menu.relative == UIParent
+        and menu.relativePoint == "BOTTOMLEFT" and menu.anchorX == 140 and menu.anchorY == 530,
+        "the refreshed menu must stay anchored at its original position")
+    assert(scans == before and not GameTooltip:IsShown(), "regroup without rescanning bags or leaving a stale tooltip")
+    assert(menu.titles[2] == "Favourites" and menu.titles[3] == "Other trinkets" and menu.dividers[1] == 1
+        and menu.buttons[1].label:find("item "..two, 1, true), "the first favourite moves up in one click")
+    star = menu.buttons[1].star
+    star.scripts.OnEnter(star)
     assert(star.icon.atlas == "auctionhouse-icon-favorite" and GameTooltip.text == "Remove from Favourites")
     assert(TrinkDB.favourites[two] and refreshes == 1 and not Trink.pending
         and not next(TrinkDB.onUseSlots) and inventory[13] == 200 and inventory[14] == 100)
@@ -137,8 +156,19 @@ do
     star = option(first, talisman).star
     assert(star.icon.atlas == "friendslist-favorite" and star.icon.desaturated)
     star.scripts.OnClick(star, "LeftButton")
-    assert(TrinkDB.favourites[talisman] and not star.icon.desaturated and not Trink:OptionsDirty())
+    assert(TrinkDB.favourites[talisman] and not menu.buttons[1].star.icon.desaturated and not Trink:OptionsDirty())
     assert(#TrinkDB.items == 0 and #Trink.db.items == 0 and TrinkDB.defaults[13] == 200)
+    before = scans
+    star = menu.buttons[3].star
+    star.scripts.OnClick(star, "LeftButton")
+    assert(menu.buttons[1].label:find("item "..one, 1, true) and menu.titles[2] == "Favourites"
+        and #menu.titles == 2 and #menu.dividers == 0,
+        "the newest favourite appears above earlier names and hides the empty other group")
+    star = menu.buttons[1].star
+    star.scripts.OnClick(star, "LeftButton")
+    assert(menu.buttons[3].label:find("item "..one, 1, true) and menu.titles[3] == "Other trinkets"
+        and menu.dividers[1] == 2 and scans == before and not Trink.pending,
+        "unstarring immediately restores the other group")
     Trink:FinishOptions(false)
     frame.script(frame, "ADDON_LOADED", "Trink")
     advance(2)
@@ -162,11 +192,17 @@ do
     star = option(second, talisman).star
     star.scripts.OnClick(star, "LeftButton")
     assert(not TrinkDB.favourites[talisman] and TrinkDB.favourites[two] and not Trink.pending)
+    assert(menu.owner == second and menu.dividers[1] == 1 and menu.buttons[2].label:find("item "..talisman, 1, true)
+        and menu.buttons[3].label:find("item "..one, 1, true), "unstarred trinkets return to alphabetical order")
     star = option(first, two).star
     star.scripts.OnClick(star, "LeftButton")
-    assert(not next(TrinkDB.favourites) and #open(first).titles == 1 and #menu.dividers == 0)
+    assert(not next(TrinkDB.favourites) and #menu.titles == 1 and #menu.dividers == 0)
+    star = menu.buttons[3].star
     star.scripts.OnClick(star, "LeftButton")
-    assert(TrinkDB.favourites[two])
+    assert(TrinkDB.favourites[two] and not Trink.pending)
+    choose(first, two, menu.buttons[1])
+    cast(two)
+    assert(inventory[13] == 200, "the refreshed row equips the correct item until used")
     Trink.RefreshItemBadges = oldRefresh
 end
 
@@ -201,6 +237,34 @@ do
     bag[#bag+1] = one
     choices = open(second)
     assert(choices.titles[2] == "Favourites" and choices.buttons[1].label:find("item "..one, 1, true))
+end
+
+-- Removing a Manual row is a draft edit. Explicit star clicks still take effect immediately.
+do
+    setup()
+    bag = { talisman, one }
+    local function toggleStar(id)
+        local star = option(first, id).star
+        star.scripts.OnClick(star, "LeftButton")
+    end
+    assert(Trink:AddItem(talisman) and TrinkDB.items[1].environment == "off")
+    toggleStar(talisman)
+    Trink:BeginOptions()
+    Trink:RemoveItem(1)
+    assert(option(first, talisman).star.icon.desaturated and TrinkDB.favourites[talisman],
+        "X should unstar the draft only")
+    toggleStar(one)
+    assert(Trink:FinishOptions(false) and not option(first, talisman).star.icon.desaturated
+        and TrinkDB.favourites[one], "discard restores the removed favourite and keeps unrelated clicks")
+
+    Trink:BeginOptions()
+    Trink:RemoveItem(1)
+    toggleStar(talisman)
+    assert(TrinkDB.favourites[talisman] and not option(second, talisman).star.icon.desaturated,
+        "re-starring immediately overrides the pending removal in both menus")
+    toggleStar(one)
+    assert(Trink:FinishOptions(true) and #TrinkDB.items == 0 and TrinkDB.favourites[talisman]
+        and not TrinkDB.favourites[one], "saving the removal must respect explicit star changes")
 end
 
 setup()

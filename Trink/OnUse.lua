@@ -230,7 +230,18 @@ local function Choice(bag, index)
 end
 
 local function IsFavourite(id)
-    return TrinkDB.favourites[id] == true
+    return Trink.db.favourites[id] == true
+end
+
+local function SortChoices(items, promoted)
+    table.sort(items, function(a, b)
+        if b == promoted then return false end
+        if a == promoted then return true end
+        local first, second = IsFavourite(a.id), IsFavourite(b.id)
+        if first ~= second then return first end
+        if a.name == b.name then return a.id < b.id end
+        return a.name < b.name
+    end)
 end
 
 -- No standing bag cache. A name appears once even if several copies are held.
@@ -243,12 +254,7 @@ local function Choices()
         end
     end
     for _, item in pairs(byID) do items[#items + 1] = item end
-    table.sort(items, function(a, b)
-        local first, second = IsFavourite(a.id), IsFavourite(b.id)
-        if first ~= second then return first end
-        if a.name == b.name then return a.id < b.id end
-        return a.name < b.name
-    end)
+    SortChoices(items)
     return items
 end
 
@@ -406,26 +412,24 @@ end
 
 -- Use the menu's pooled child controls. The star handles its own click,
 -- leaving the rest of the row available for the normal equip action.
-local function AddStar(row, item)
+local function AddStar(row, item, regroup)
     local star = MenuTemplates.AttachBasicButton(row, 18, 18)
     star:SetPoint("RIGHT", row, "RIGHT", -2, 0)
     star:SetEnabled(not item.locked)
     local icon = star:AttachTexture()
     icon:SetSize(16, 16)
     icon:SetPoint("CENTER")
-    local function Update()
-        local favourite = IsFavourite(item.id)
-        local atlas = favourite and "auctionhouse-icon-favorite" or "auctionhouse-icon-favorite-off"
-        if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
-            icon:SetAtlas(atlas)
-        else
-            -- The Forever friends list also provides a star on clients
-            -- without the auction house atlas pair.
-            icon.noRecurseHierarchy = true
-            icon:SetAtlas("friendslist-favorite")
-            icon:SetDesaturated(not favourite)
-            icon:SetAlpha(favourite and 1 or .6)
-        end
+    local favourite = IsFavourite(item.id)
+    local atlas = favourite and "auctionhouse-icon-favorite" or "auctionhouse-icon-favorite-off"
+    if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+        icon:SetAtlas(atlas)
+    else
+        -- The Forever friends list also provides a star on clients
+        -- without the auction house atlas pair.
+        icon.noRecurseHierarchy = true
+        icon:SetAtlas("friendslist-favorite")
+        icon:SetDesaturated(not favourite)
+        icon:SetAlpha(favourite and 1 or .6)
     end
     local function ShowTooltip()
         GameTooltip:SetOwner(star, "ANCHOR_RIGHT")
@@ -441,14 +445,17 @@ local function AddStar(row, item)
     star:SetScript("OnHide", HideTooltip)
     star:SetScript("OnClick", function(_, mouseButton)
         if mouseButton ~= "LeftButton" or InCombatLockdown() or item.locked then return end
-        -- Save independently of any open rules draft. Regroup on next
-        -- open so the player can still click this row without it moving.
-        TrinkDB.favourites[item.id] = not IsFavourite(item.id) or nil
-        Update()
-        if GameTooltip:GetOwner() == star then ShowTooltip() end
+        HideTooltip()
+        -- Direct star clicks save immediately, even during a draft removal.
+        local starred = not IsFavourite(item.id) or nil
+        TrinkDB.favourites[item.id] = starred
+        if Trink.editingOptions then
+            Trink.db.favourites[item.id] = starred
+            Trink:UpdateSaveButton()
+        end
         Trink:RefreshItemBadges()
+        regroup(item)
     end)
-    Update()
     return math.ceil(row.fontString:GetUnboundedStringWidth()) + 28, 20
 end
 
@@ -456,10 +463,24 @@ function Trink:OpenOnUseMenu(button)
     if InCombatLockdown() then Message("Equip trinkets outside combat."); return end
     if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
     local slot = button.slot
-    local pick = self:OnUsePick(slot)
     local items = Choices()
-    GameTooltip:Hide()
-    MenuUtil.CreateContextMenu(button, function(_, root)
+    local menu
+    local function BuildMenu(_, root)
+        local function Regroup(item)
+            -- Headers and dividers change too. Rebuild from the open list at
+            -- its original anchor, before the next frame is drawn.
+            SortChoices(items, IsFavourite(item.id) and item or nil)
+            local point, relative, relativePoint, x, y
+            if menu and menu.GetPoint then
+                point, relative, relativePoint, x, y = menu:GetPoint(1)
+            end
+            menu = MenuUtil.CreateContextMenu(button, BuildMenu)
+            if menu and point then
+                menu:ClearAllPoints()
+                menu:SetPoint(point, relative, relativePoint, x, y)
+            end
+        end
+        local pick = self:OnUsePick(slot)
         if #items > 10 and root.SetScrollMode then root:SetScrollMode(260) end
         root:CreateTitle("Slot " .. (slot - 12) .. " - Equip until used")
         if pick then
@@ -482,10 +503,12 @@ function Trink:OpenOnUseMenu(button)
             local option = root:CreateButton(label, function() Select(slot, item) end)
             if option and option.SetEnabled and item.locked then option:SetEnabled(false) end
             if option and option.AddInitializer and MenuTemplates and MenuTemplates.AttachBasicButton then
-                option:AddInitializer(function(row) return AddStar(row, item) end)
+                option:AddInitializer(function(row) return AddStar(row, item, Regroup) end)
             end
             self:SetTrinketMenuTooltip(option, item.id, item.link)
         end
         if self.AddBarCooldownMenu then self:AddBarCooldownMenu(root, slot) end
-    end)
+    end
+    GameTooltip:Hide()
+    menu = MenuUtil.CreateContextMenu(button, BuildMenu)
 end

@@ -284,6 +284,114 @@ click(panel.overrideTabs.enabled)
 click(panel.rows[1].remove)
 assert(not next(Trink.db.items) and not button:IsShown() and hint:IsShown(),
     "removing the last manually added rule must not restart setup")
+
+-- Each successful drop reveals the last Active row, excluding hidden Disabled rows.
+do
+    local disabled = {}
+    for i = 1, 8 do disabled[i] = { id = 8100 + i, enabled = false } end
+    load({ items = disabled }, 101, 102)
+    panel:SetSize(766, 600)
+    open()
+    local function drop(id)
+        GetCursorInfo = function() return "item", id end
+        dropTarget.scripts.OnReceiveDrag(dropTarget)
+        GetCursorInfo = function() end
+    end
+    for i = 1, 8 do
+        drop(8200 + i)
+        assert(scroll:GetVerticalScroll() == math.max(0, i * 42 - panel.listViewportHeight),
+            "scroll only as far as needed to show added row " .. i)
+    end
+    click(panel.overrideTabs.disabled)
+    scroll:SetVerticalScroll(42)
+    drop(8201)
+    assert(panel.overrideTabs.disabled.selected:IsShown() and scroll:GetVerticalScroll() == 42
+        and #Trink.db.items == 16, "rejecting a duplicate should preserve the tab and scroll offset")
+    drop(8209)
+    assert(panel.overrideTabs.enabled.selected:IsShown() and Trink.db.items[panel.rows[9].index].id == 8209
+        and scroll:GetVerticalScroll() == 9 * 42 - panel.listViewportHeight,
+        "dropping a new bag item on Disabled should reveal the new row at the bottom of Active")
+
+    -- Re-enable two existing trinkets in place as the next row moves up.
+    local oldBags = bags
+    bags = { [0] = { 8102, 8103 } }
+    click(panel.overrideTabs.disabled)
+    scroll:SetVerticalScroll(42)
+    for index = 2, 3 do
+        local row = panel.rows[2]
+        assert(row.index == index and not row.enabled:GetChecked())
+        row.enabled:SetChecked(true)
+        click(row.enabled)
+        assert(Trink.db.items[index].enabled and panel.overrideTabs.disabled.selected:IsShown()
+            and scroll:GetVerticalScroll() == 42 and row.index == index + 1,
+            "re-enabling a trinket should keep the next Disabled row under the cursor")
+    end
+    bags = oldBags
+    panel:SetSize(oldWidth, oldHeight)
+end
+
+-- Exercise X with the real badge refresh and a visible bag button.
+do
+    local previous = ContainerFrameCombinedBags
+    local container = CreateFrame("Frame", nil, UIParent)
+    local slot = CreateFrame("Button", nil, container)
+    slot.GetBankTabID = false -- Widgets otherwise supply a no-op for every API method.
+    function container:IsVisible() return true end
+    function container:EnumerateValidItems() return ipairs({ slot }) end
+    function slot:GetBagID() return 0 end
+    function slot:GetID() return 1 end
+    ContainerFrameCombinedBags = container
+    bags = { [0] = { 2820 } }
+    local function marked()
+        advance(.1)
+        return slot.trinkItemBadge and slot.trinkItemBadge:IsShown()
+    end
+    load({ items = { { id = 2820, enabled = true } } }, 101, 102)
+    open()
+    local remove = panel.rows[1].remove
+    assert(marked(), "the bag should mark a manual trinket")
+    click(remove)
+    assert(not marked() and TrinkDB.items[1], "X should clear TR while editing")
+    Trink:FinishOptions(false)
+    assert(marked(), "discarding an X removal should restore TR")
+    open()
+    click(remove)
+    assert(Trink:SaveOptions() and not marked(), "saving the removal should leave TR hidden")
+    load({
+        items = { { id = 2820, enabled = false, environment = "water", autoStoreInBank = false },
+            { id = 19141, enabled = true, swapOnCooldown = true } },
+        defaults = { [13] = 101, [14] = 102 },
+        defaultCooldowns = { [101] = true, [102] = true, [2820] = true },
+        cooldownReplacements = { [101] = 2820, [19141] = 2820, [2820] = 504, [102] = 505 },
+        hiddenSpeedItems = { [2820] = true, [260308] = true },
+        favourites = { [2820] = true, [1490] = true },
+    }, 101, 102)
+    open()
+    click(panel.overrideTabs.disabled)
+    assert(marked())
+    remove.scripts.OnEnter(remove)
+    assert(GameTooltip.lines:find("favourite star", 1, true) and GameTooltip.lines:find("backup", 1, true))
+    combat = true; click(remove); combat = false
+    assert(not Trink:OptionsDirty())
+    click(remove)
+    assert(not marked() and TrinkDB.favourites[2820] and TrinkDB.cooldownReplacements[101] == 2820,
+        "removing a starred backup should preview the change without altering saved settings")
+    assert(Trink:FinishOptions(false) and marked() and TrinkDB.hiddenSpeedItems[2820])
+    open()
+    click(panel.overrideTabs.disabled)
+    click(remove)
+    assert(Trink:SaveOptions() and not marked() and not Trink:OptionsDirty())
+    assert(not TrinkDB.favourites[2820] and not TrinkDB.hiddenSpeedItems[2820]
+        and not TrinkDB.defaultCooldowns[2820] and not TrinkDB.cooldownReplacements[2820])
+    assert(not TrinkDB.cooldownReplacements[101] and not TrinkDB.cooldownReplacements[19141]
+        and TrinkDB.defaultCooldowns[101] and TrinkDB.items[1].id == 19141 and #TrinkDB.items == 1)
+    assert(TrinkDB.cooldownReplacements[102] == 505 and TrinkDB.favourites[1490]
+        and TrinkDB.hiddenSpeedItems[260308] and bags[0][1] == 2820, "leave other choices and the bag item alone")
+    assert(Trink:AddItem(2820) and Trink.db.items[2].environment == "off" and Trink.db.items[2].autoStoreInBank,
+        "adding it again should start with fresh settings")
+    ContainerFrameCombinedBags = previous
+end
+
 load(nil, 101, 102)
 open()
 bags = { [0] = { 7000, 101, 19141, 19141 }, [1] = { 274648, 102, secret },
@@ -343,6 +451,30 @@ for _, offset in ipairs({ 0, 420, 30 * 42 - panel.listViewportHeight }) do
 end
 Trink:FinishOptions(true)
 assert(#TrinkDB.items == 30 and TrinkDB.items[30].id == 8030)
+
+-- Both lists must scroll so an empty or short list cannot mask a stale offset.
+open()
+for i = 16, 30 do Trink.db.items[i].enabled = false end
+click(panel.overrideTabs.disabled)
+assert(scroll.ScrollBar:IsShown() and panel.rows[1].index == 16)
+scroll:SetVerticalScroll(84)
+Trink:RefreshPanel()
+assert(panel.overrideTabs.disabled.selected:IsShown(), "refresh should keep Disabled open")
+assert(Trink:SaveOptions() and panel.overrideTabs.disabled.selected:IsShown(),
+    "saving should keep Disabled open")
+combat = true
+Trink:HidePanelForCombat()
+assert(not panel:IsShown())
+combat = false
+Trink:RestorePanelAfterCombat()
+assert(panel:IsShown() and panel.overrideTabs.disabled.selected:IsShown() and scroll:GetVerticalScroll() == 84,
+    "combat should resume the same list and scroll position")
+Trink:TogglePanel()
+open()
+assert(panel.overrideTabs.enabled.selected:IsShown() and panel.rows[1].index == 1
+    and scroll.ScrollBar:IsShown() and scroll:GetVerticalScroll() == 0,
+    "reopening Trink should start at the top of Active after closing on Disabled")
+Trink:FinishOptions(false)
 
 -- Reuse the character bank from the transfer scenarios while exercising the list.
 do
@@ -574,11 +706,12 @@ checkHint(panel.rows[1].rule, "Click to edit this rule.")
 click(panel.overrideTabs.disabled)
 assert(not hint:IsShown() and scroll.anchorY == 70, "disabled rows use the full list height")
 click(panel.rows[1].rule)
-checkRecommended("While running")
+assert(editor.kind.text == "While running", "preserve the saved Stopwatch rule")
+checkManualReset()
 assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
 assert(slider.value == 2 and editor.summary.text:find("running for 2 seconds", 1, true))
 checkRuleMenu("While running", { "Targeting a creature type" })["While running"]()
-checkRecommended("While running")
+checkManualReset()
 slider:SetValue(8)
 click(editor.done)
 Trink:FinishOptions(true)
@@ -586,8 +719,8 @@ load(TrinkDB, 101, 102)
 open()
 click(panel.overrideTabs.disabled)
 click(panel.rows[1].rule)
-checkRecommended("While running")
-assert(slider.value == 8, "the delay persists without switching the rule to custom mode")
+checkManualReset()
+assert(editor.kind.text == "While running" and slider.value == 8, "the saved running rule keeps its delay")
 click(editor.done)
 click(panel.overrideTabs.enabled)
 click(panel.rows[1].rule)
@@ -615,6 +748,27 @@ Trink:FinishOptions(false)
 assert(TrinkDB.items[1].movementDelay == 5 and TrinkDB.items[2].movementDelay == 8,
     "discard must leave both saved delays alone")
 assert(not TrinkDB.hiddenSpeedItems[260308], "discard leaves the saved badge visible")
+
+-- Bulk setup recommends Movement only for the Clasp. The Stopwatch can opt in.
+load(nil, 101, 102)
+open()
+click(button)
+checkSummary(1, "Running or swimming (2s)")
+checkSummary(2, "Manual")
+click(panel.rows[2].rule)
+assert(editor.kind.text == "Manual" and not slider:IsShown() and not editor.resetRule:IsShown())
+menu(editor.kind)["While running"]()
+checkSummary(2, "Running (2s)")
+checkManualReset()
+assert(slider:IsShown() and slider.value == 2)
+click(editor.resetRule)
+checkSummary(2, "Manual")
+assert(not slider:IsShown() and not editor.resetRule:IsShown() and speedCheck:IsShown())
+click(editor.done)
+click(panel.rows[1].rule)
+checkRecommended("While running or swimming")
+click(editor.done)
+Trink:FinishOptions(false)
 
 bags = { [0] = { 11122, 274648, 260308 } }
 load({ items = {
