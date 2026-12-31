@@ -38,6 +38,7 @@ local function SavedSettings()
         barDragModifier = modifier,
         showItemBadges = db.showItemBadges ~= false,
         showSwapReports = db.showSwapReports ~= false,
+        restoreDefaultsAfterUse = db.restoreDefaultsAfterUse == true,
         fishingEnabled = db.fishingEnabled ~= false,
         fishingFlash = db.fishingFlash ~= false,
         fishingWarning = db.fishingWarning ~= false,
@@ -244,7 +245,9 @@ local function SaveDraft()
         window:BindingStatus(reason)
         return
     end
-    for key in pairs(SavedSettings()) do
+    local saved = SavedSettings()
+    local restoreChanged = saved.restoreDefaultsAfterUse ~= window.draft.restoreDefaultsAfterUse
+    for key in pairs(saved) do
         TrinkDB[key] = window.draft[key]
         if Trink.db and Trink.db ~= TrinkDB then Trink.db[key] = window.draft[key] end
     end
@@ -257,6 +260,12 @@ local function SaveDraft()
     Trink.itemBadgesPreviewEnabled = nil
     window:Hide()
     if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
+    if restoreChanged then
+        local editor = TrinkOptions and TrinkOptions.ruleEditor
+        if editor and editor:IsShown() then editor:Refresh() end
+        Trink:RefreshPanel()
+        Trink:Schedule(0)
+    end
     Print("Trink settings saved.")
 end
 
@@ -749,6 +758,9 @@ local function CreateBarPage(barPage)
     local reportCheck = MakeCheck(lower, "Report swaps in chat", 0, -133, ChangeDisplay("showSwapReports"),
         "Show a private chat message when Trink swaps trinkets or riding gear.")
     window.controls.badges, window.controls.reports = badgesCheck, reportCheck
+    local restoreCheck = MakeCheck(lower, "Restore defaults after use", 238, -133, ChangeDisplay("restoreDefaultsAfterUse"),
+        "For long cooldowns, restore the slot's default once combat and the effect have ended. Individual trinket choices take priority.")
+    window.controls.restoreDefaultsAfterUse = restoreCheck
 
     function window:SyncBar()
         local layoutLabel = "Horizontal"
@@ -768,6 +780,7 @@ local function CreateBarPage(barPage)
         barPage:SetHeight(60 + frame:GetHeight() + 12 + lower:GetHeight())
         badgesCheck:SetChecked(self.draft.showItemBadges)
         reportCheck:SetChecked(self.draft.showSwapReports)
+        restoreCheck:SetChecked(self.draft.restoreDefaultsAfterUse)
         Trink:RefreshMinimapSetting()
         slider:SetValue(self.draft.barSize)
         sliderText:SetText("Icon size (" .. self.draft.barSize .. " px)")

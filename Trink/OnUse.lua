@@ -222,8 +222,9 @@ function Trink:CooldownSwapWindow(state, id, slot, held)
     if slot then
         local safe = EffectUntil(id, slot, start, state.now, state.watch[slot])
         if not safe or safe > state.now then
-            if safe and safe < restoreAt then WakeAt(state, safe) end
-            return
+            -- A regular rule may still be waiting when the swap window ends.
+            WakeAt(state, safe)
+            return nil, true
         end
     end
     WakeAt(state, restoreAt)

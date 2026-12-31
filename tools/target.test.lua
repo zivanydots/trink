@@ -37,6 +37,153 @@ local ghoul = { kind = "Undead", typeID = 6, name = "Ghoul" }
 local naga = { kind = "Humanoid", id = 6190 } -- Spitelash Warrior, name unavailable
 local satyr = { kind = "Demon", id = 280426 } -- Legashi Slayer, name unavailable
 
+-- Enemy players can match a class and Any class simultaneously, never a
+-- creature rule, even if the client also reports a race or creature type.
+do
+    local oldClass, oldEnemy, oldFriend, oldType = UnitClass, UnitIsEnemy, UnitIsFriend, UnitCreatureType
+    local any, mage, rogue = "enemyPlayer", "enemyPlayerMAGE", "enemyPlayerROGUE"
+    local generic, caster, melee = 601, 602, 603
+    local player = { player = true, kind = "Humanoid", race = "Troll", class = "MAGE" }
+    local reads = 0
+    function UnitClass(unit)
+        reads = reads + 1
+        assert(unit == "target" and target.player)
+        return "Localized class", target.class, target.classID
+    end
+    function UnitIsEnemy(_, unit) return unit == "target" and target and not target.neutral end
+    check(Trink.PLAYER_TARGET_LABELS[any], "Any class", "generic player picker")
+    check(Trink.TARGET_LABELS[any], "Enemy player", "generic player status")
+    check(Trink.TARGET_SUMMARIES[mage], "Targeting an enemy Mage", "class rule summary")
+    check(#Trink.PLAYER_TARGET_TYPES, 10, "Any class and nine Forever classes")
+    for _, choice in ipairs(Trink.TARGET_TYPES) do
+        check(Trink.PLAYER_TARGET_LABELS[choice.key], nil, "player options stay out of creature types")
+    end
+    setup({ row(generic, any), row(caster, mage), row(melee, rogue), row(TROLL, "troll"), row(604, "humanoid") })
+    bag = { generic, caster, melee, TROLL, 604 }
+    target = player
+    UnitCreatureType = function() error("never inspect a player's creature type") end
+    for i, label in ipairs({ "Any class", "Druid", "Hunter", "Mage", "Paladin", "Priest", "Rogue",
+        "Shaman", "Warlock", "Warrior" }) do
+        local option = Trink.PLAYER_TARGET_TYPES[i]
+        check(option.label, label, "class order")
+        if i > 1 then
+            player.class = label:upper()
+            local kind, key, npc = Trink:TargetInfo()
+            check(kind, any, "enemy player type")
+            check(key, option.key, "recognise class " .. label)
+            check(npc, nil, "no NPC ID for a player")
+        end
+    end
+    player.class, player.classID = "secret", 8
+    local env = Trink:ReadEnvironment()
+    check(env.target, mage, "public class ID suffices")
+    assert(env[mage] and env[any] and not env.troll and not env.humanoid)
+    local plan = Trink:CurrentRulePlan()
+    check(plan[13].id, caster, "a class outranks Any class")
+    check(plan[14].id, generic, "the generic player rule can fill the other slot")
+    local previousZone = zone
+    Trink.db.items[1].extraPlaces = { { category = "zone", name = "Westfall", negative = true } }
+    Trink.db.items[2].extraPlaces = { { category = "zone", name = "Westfall" } }
+    zone = "Westfall"
+    plan = Trink:CurrentRulePlan()
+    check((plan[13] or plan[14]).id, caster, "a Mage in the selected zone qualifies")
+    assert(not (plan[13] and plan[14]), "the excluded zone blocks Any class")
+    zone = "Redridge Mountains"
+    plan = Trink:CurrentRulePlan()
+    check((plan[13] or plan[14]).id, generic, "Any class qualifies outside the excluded zone")
+    assert(not (plan[13] and plan[14]), "the Mage rule stays in its selected zone")
+    Trink.db.items[1].extraPlaces, Trink.db.items[2].extraPlaces = {}, {}
+    zone = previousZone
+    player.class, player.classID = "MAGE", "secret"
+    selectTarget(player)
+    advance(2)
+    check(inventory[13], caster, "public class token suffices")
+    player.class = "ROGUE"
+    selectTarget(player)
+    advance(2)
+    check(inventory[13], melee, "changing class refreshes the specific slot")
+    check(inventory[14], generic, "keep the other player rule")
+    player.class = "secret"
+    selectTarget(player)
+    advance(2)
+    local kind, key, _, reason = Trink:TargetInfo()
+    assert(kind == any and key == nil and reason:find("restricted", 1, true))
+    check(inventory[13], 900, "a hidden class releases the previous class trinket")
+    check(inventory[14], generic, "Any class works without identity details")
+    local readClass = UnitClass
+    UnitClass = function() error("class restricted") end
+    check(Trink:ReadTarget(), any, "unavailable class API still allows Any class")
+    UnitClass = function() return "Mage", nil, nil end
+    check(Trink:ReadTarget(), any, "never infer a class from the localized name")
+    UnitClass = readClass
+    UnitCreatureType = oldType
+    selectTarget(nil)
+    advance(2)
+    check(inventory[14], 901, "clearing a player target restores the other slot")
+
+    reads = 0
+    for _, unit in ipairs({
+        { player = true, class = "MAGE", friend = true },
+        { player = true, class = "MAGE", dead = true },
+        { player = true, class = "MAGE", protected = true },
+        { player = true, class = "MAGE", neutral = true },
+    }) do
+        target = unit
+        check(Trink:ReadTarget(), nil, "reject ineligible players")
+    end
+    target = player
+    UnitIsFriend = function() return true end
+    check(Trink:ReadTarget(), nil, "an attackable friendly player is ineligible")
+    UnitIsFriend = function() return "secret" end
+    check(Trink:ReadTarget(), nil, "unknown friendship is not hostility")
+    UnitIsFriend = oldFriend
+    UnitIsEnemy = function() return "secret" end
+    check(Trink:ReadTarget(), nil, "restricted hostility is not enough")
+    UnitIsEnemy = nil
+    combat = true
+    check(Trink:ReadTarget(), nil, "skip player targeting in combat")
+    combat = false
+    check(reads, 0, "ineligible targets never require a class lookup")
+    player.class = "MAGE"
+    check(Trink:ReadTarget(), mage, "attackable non-friend when UnitIsEnemy is absent")
+    Trink.db.items[2].enabled = false
+    check(Trink:ReadTarget(), any, "disabled class does not change the target key")
+    Trink.db.items[1].enabled = false
+    check(Trink:ReadTarget(), nil, "unmatched class cannot trigger a creature rule")
+
+    -- Player conditions are for the open world only, even with no
+    -- battleground loadout and even if a saved place names this map.
+    setup({ row(generic, any), row(caster, mage) })
+    target, bag = player, { generic, caster }
+    for _, kind in ipairs({ "party", "raid", "arena", "scenario", "pvp" }) do
+        instanceType, instanceName, instanceID = kind, "Test instance", 123
+        check(Trink:ReadTarget(), nil, "ignore live enemy player changes in " .. kind)
+        check(next(Trink:CurrentRulePlan()), nil, "no player swaps in " .. kind)
+        local synthetic = { instanceType = kind, target = mage, [any] = true, [mage] = true }
+        local filtered = Trink:PlanRules(synthetic, instanceName, instanceID, false)
+        check(next(filtered), nil, "the planner rejects player rules in " .. kind)
+    end
+    instanceType, instanceName, instanceID = "pvp", "Warsong Gulch", 489
+    local preview = Trink:PreviewRulePair(Trink.db.items[2])
+    check((preview[13] or preview[14]).id, caster, "open-world class preview still works inside a battleground")
+    Trink.db.items[1].extraPlaces = { { category = "battleground", name = "All battlegrounds" } }
+    Trink.db.items[2].extraPlaces = { { category = "battleground", name = instanceName } }
+    check(next(Trink:CurrentRulePlan()), nil, "saved battleground places cannot enable a player rule")
+    local bg = { instanceType = "pvp", target = mage, [any] = true, [mage] = true }
+    check(Trink:HasBattlegroundRule(bg, instanceName, instanceID), false, "player rules cannot lock a profile")
+    local map = row(605, "instance", "fixed", 13)
+    map.instanceName = instanceName
+    table.insert(Trink.db.items, map)
+    table.insert(bag, map.id)
+    plan = Trink:CurrentRulePlan()
+    check(plan[13], map, "a normal map rule keeps its slot against enemy players")
+    check(plan[14], nil, "player rules cannot fill an open battleground slot")
+    Trink.db.items[1].extraPlaces, Trink.db.items[2].extraPlaces = nil, nil
+    instanceType, instanceName, instanceID = "none", "", nil
+    check(Trink:ReadTarget(), mage, "class targeting resumes in the open world")
+    UnitClass, UnitIsEnemy = oldClass, oldEnemy
+end
+
 -- A public name or type ID is sufficient even when the other value is hidden.
 do
     local oldPrint = DEFAULT_CHAT_FRAME.AddMessage

@@ -42,6 +42,7 @@ local function open()
 end
 local function click(button) button.scripts.OnClick(button) end
 local button = panel.loadBags
+local scroll = button.parent.parent
 local preview = {}
 for _, widget in ipairs(widgets) do
     if rawget(widget, "emptyButton") then preview[widget.slot] = widget end
@@ -115,6 +116,86 @@ assert(not next(Trink.db.defaults) and not button:IsShown(), "leave an existing 
 load(nil, 101, 101)
 open()
 assert(Trink.db.defaults[13] == 101 and not Trink.db.defaults[14], "avoid duplicate defaults")
+
+-- Bag drops onto a filled default should move the old item to the end of Active.
+do
+    local cursor = GetCursorInfo
+    GetCursorInfo = originalCursor
+    local function drop(slot, id)
+        cursorKind, cursorID = "item", id
+        preview[slot].scripts.OnReceiveDrag(preview[slot])
+        assert(not cursorKind and Trink.db.defaults[slot] == id)
+    end
+    local banana = 270226
+    bags = { [0] = { 511, 512, 513, 514 } }
+    load({ defaults = { [13] = banana, [14] = 102 }, items = {
+        { id = 511, enabled = true }, { id = 512, enabled = true },
+        { id = 513, enabled = false, autoStoreInBank = false },
+    } }, banana, 102)
+    open()
+    drop(13, 514)
+    local rows = Trink.db.items
+    assert(#rows == 4 and rows[4].id == banana and rows[4].enabled and rows[4].environment == "forest"
+        and panel.rows[3].index == 4 and TrinkDB.defaults[13] == banana and #TrinkDB.items == 3,
+        "an unlisted replacement should stage the former default with its suggested rule")
+    assert(Trink:FinishOptions(false))
+    open()
+    assert(Trink.db.defaults[13] == banana and #Trink.db.items == 3, "discard both parts of the swap")
+    drop(14, 511)
+    assert(Trink:SaveOptions())
+    rows = TrinkDB.items
+    assert(TrinkDB.defaults[14] == 511 and #rows == 3 and rows[1].id == 512 and rows[2].id == 513
+        and not rows[2].enabled and not rows[2].autoStoreInBank and rows[3].id == 102
+        and rows[3].enabled and rows[3].environment == "off",
+        "promoting a listed item preserves the other rows and appends the old default as Manual")
+    drop(13, 511)
+    assert(Trink.db.defaults[14] == banana and #Trink.db.items == 3, "swapping defaults adds no list row")
+    clearDefault(preview[13])
+    assert(not Trink.db.defaults[13] and #Trink.db.items == 3, "Clear slot adds no list row")
+    drop(13, 512)
+    assert(#Trink.db.items == 2 and Trink.db.items[1].id == 513 and Trink.db.items[2].id == 102,
+        "filling an empty slot removes only the promoted row")
+
+    local full = {}
+    for i = 1, 30 do full[i] = { id = 8200 + i, enabled = true } end
+    load({ defaults = { [13] = banana }, items = full }, banana, nil)
+    open()
+    cursorKind, cursorID = "item", 514
+    preview[13].scripts.OnReceiveDrag(preview[13])
+    assert(cursorID == 514 and not Trink:OptionsDirty() and Trink.db.defaults[13] == banana,
+        "a full list must refuse an unlisted replacement without consuming the drop")
+    drop(13, 8201)
+    assert(scroll:GetVerticalScroll() == 30 * 42 - panel.listViewportHeight
+        and #Trink.db.items == 30 and Trink.db.items[1].id == 8202 and Trink.db.items[30].id == banana
+        and Trink.db.items[30].enabled, "a listed replacement frees the space needed for the old default")
+
+    -- A custom rule is dormant while defaulted. Editing its cooldown mode
+    -- from the default menu must take precedence when it returns to Active.
+    load({ items = {
+        { id = 511, enabled = false, environment = "zone", zoneName = "Westfall", customRule = true,
+          slotMode = "fixed", slot = 13, swapOnCooldown = true, autoStoreInBank = false,
+          extraPlaces = { { category = "zone", name = "Duskwood" } } },
+    }, cooldownReplacements = { [511] = 512 } }, 101, 102)
+    open()
+    drop(14, 511)
+    assert(Trink.db.defaultCooldowns[511] and not next(Trink.db.items) and Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    open()
+    Trink.db.defaultCooldowns[511] = nil
+    drop(14, 514)
+    local restored = Trink.db.items[1]
+    assert(restored.enabled and restored.customRule and restored.zoneName == "Westfall"
+        and restored.slotMode == "fixed" and restored.slot == 13 and not restored.autoStoreInBank
+        and restored.extraPlaces[1].name == "Duskwood" and not restored.swapOnCooldown,
+        "restoring a custom rule after reload must retain settings and respect cooldown edits")
+    restored.extraPlaces[1].name = "Elwynn Forest"
+    assert(Trink:FinishOptions(false))
+    open()
+    drop(14, 514)
+    assert(Trink.db.items[1].extraPlaces[1].name == "Duskwood" and Trink.db.items[1].swapOnCooldown
+        and Trink.db.cooldownReplacements[511] == 512, "discard must restore parked rule and cooldown settings")
+    GetCursorInfo, bags = cursor, {}
+end
 
 -- A lone matching rule at the bottom of the list uses the same tie-break on hover.
 do
@@ -218,19 +299,43 @@ open()
 assert(#Trink.db.items == 1 and not next(Trink.db.defaults) and not button:IsShown(),
     "an empty enabled tab with a disabled rule is not a new profile")
 
-local scroll = button.parent.parent
 local function heading(text)
     for _, widget in ipairs(widgets) do
         if widget.parent == panel and widget.text == text then return widget end
     end
     error("missing column heading " .. text)
 end
-local function checkRowLayout(disabled, hasScroll, itemWidth, ruleWidth)
+local function checkRowLayout(disabled, hasScroll, itemWidth, ruleWidth, hasFeatures)
     local row = panel.rows[1]
     assert(scroll.ScrollBar:IsShown() == hasScroll and scroll.anchorX == (hasScroll and -55 or -28))
     assert(row.width == panel:GetWidth() - (hasScroll and 94 or 67))
-    assert(row.item.width == itemWidth and row.name.width == itemWidth - 62)
-    assert(row.enabled.anchorX > row.item.width and row.rule.anchorX >= row.enabled.anchorX + 64)
+    local active, features = heading(disabled and "Enable" or "Active"), heading("+")
+    assert(features:IsShown() == (hasFeatures == true) and panel.featureHeadingHit:IsShown() == features:IsShown(),
+        "show the + heading and its tooltip only when Active contains badges")
+    local nameSpace = itemWidth + (hasFeatures and 0 or 44)
+    assert(row.item.width == nameSpace and row.name.width == nameSpace - 33,
+        "use the whole badge column for names when it is hidden")
+    assert(row.number.anchorX + row.number.width < row.enabled.anchorX
+        and row.enabled.anchorX + row.enabled.width < row.item.anchorX
+        and row.item.anchorX == 70 and row.icon.anchorX + row.icon.width < row.name.anchorX)
+    assert(active.anchorX + active.width / 2 == 25 + row.enabled.anchorX + row.enabled.width / 2
+        and heading("Trinket").anchorX == 25 + row.item.anchorX + row.name.anchorX,
+        "keep the checkbox beside the number and the trinket heading above the name")
+    local badgeLeft = row.item.anchorX + itemWidth + 6
+    assert(row.rule.anchorX == badgeLeft + 44 and heading("Equip when").anchorX == 25 + row.rule.anchorX,
+        "collapsing the column must not move Equip when")
+    if hasFeatures then
+        assert(row.ride.relative == row.item and row.ride.relativePoint == "TOPRIGHT" and row.ride.anchorX == 6
+            and features.anchorX == 25 + badgeLeft and features.width == row.ride.width
+            and row.link.relative == row.ride and row.rule.anchorX >= badgeLeft + 38,
+            "keep both badges under + and clear of the rule when resizing or changing tabs")
+    else
+        for _, visible in ipairs(panel.rows) do
+            if visible:IsShown() then
+                assert(not visible.ride:IsShown() and not visible.link:IsShown(), "clear badges on reused rows")
+            end
+        end
+    end
     assert(row.rule.width == ruleWidth and row.condition.width == ruleWidth - 8
         and row.detail.width == ruleWidth - 8, "both lines must fit the rule column")
     local controls = disabled and { row.bankLocation, row.bankStore, row.autoBank, row.remove }
@@ -271,19 +376,51 @@ GetCursorInfo = function() end
 assert(Trink.db.items[1].id == 19141 and not button:IsShown() and not separator:IsShown()
     and hint:IsShown() and hint.point == "BOTTOM", "a manual drop must restore the ordinary hint")
 assert(Trink.db.defaults[13] == 504 and Trink.db.defaults[14] == 102)
-checkRowLayout(false, false, 241, 240)
+checkRowLayout(false, false, 193, 240, true)
+assert(panel.rows[1].link:IsShown(), "Luffa's BR badge alone needs the column")
 Trink.db.items[1].enabled = false
 click(panel.overrideTabs.disabled)
-checkRowLayout(true, false, 241, 240)
+checkRowLayout(true, false, 193, 240)
 panel:SetSize(856, 600)
 Trink:RefreshPanel()
-checkRowLayout(true, false, 301, 270)
+checkRowLayout(true, false, 253, 270)
 Trink.db.items[1].enabled = true
 panel:SetSize(oldWidth, oldHeight)
 click(panel.overrideTabs.enabled)
 click(panel.rows[1].remove)
+assert(Trink.removePrompt:IsShown() and Trink.db.items[1].id == 19141)
+click(Trink.removePrompt.remove)
 assert(not next(Trink.db.items) and not button:IsShown() and hint:IsShown(),
     "removing the last manually added rule must not restart setup")
+assert(not heading("+"):IsShown() and not panel.featureHeadingHit:IsShown())
+
+-- A badge below the fold counts, but a default-slot badge or a disabled trinket does not.
+do
+    local oldBags = bags
+    bags = { [0] = { 11122 } }
+    local items = {}
+    for i = 1, 7 do items[i] = { id = 8000 + i } end
+    items[8] = { id = 11122 }
+    load({ items = items, defaults = { [13] = 19141, [14] = 102 } }, 19141, 102)
+    panel:SetSize(766, 600)
+    open()
+    assert(scroll:GetVerticalScroll() == 0 and 7 * 42 > panel.listViewportHeight
+        and panel.rows[8].ride:IsShown() and preview[13].link:IsShown())
+    checkRowLayout(false, true, 166, 240, true)
+    panel.rows[8].enabled:SetChecked(false)
+    click(panel.rows[8].enabled)
+    checkRowLayout(false, true, 166, 240)
+    click(panel.overrideTabs.disabled)
+    checkRowLayout(true, false, 193, 240)
+    panel.rows[1].enabled:SetChecked(true)
+    click(panel.rows[1].enabled)
+    assert(not heading("+"):IsShown() and not panel.featureHeadingHit:IsShown())
+    click(panel.overrideTabs.enabled)
+    checkRowLayout(false, true, 166, 240, true)
+    assert(panel.rows[8].ride:IsShown())
+    panel:SetSize(oldWidth, oldHeight)
+    bags = oldBags
+end
 
 -- Each successful drop reveals the last Active row, excluding hidden Disabled rows.
 do
@@ -350,15 +487,33 @@ do
     open()
     local remove = panel.rows[1].remove
     assert(marked(), "the bag should mark a manual trinket")
+    for _, action in ipairs({ "cancel", "CloseButton" }) do
+        click(remove)
+        local prompt = Trink.removePrompt
+        assert(prompt:IsShown() and prompt.disable:IsShown() and marked() and not Trink:OptionsDirty())
+        assert(prompt.help.text:find(C_Item.GetItemNameByID(2820), 1, true)
+            and prompt:GetFrameStrata() == "FULLSCREEN_DIALOG" and prompt:GetWidth() == 420)
+        click(prompt[action])
+        assert(not prompt:IsShown() and not Trink:OptionsDirty(), "dismissal must keep the trinket")
+    end
     click(remove)
-    assert(not marked() and TrinkDB.items[1], "X should clear TR while editing")
+    Trink:FinishOptions(false)
+    assert(not Trink.removePrompt:IsShown(), "closing Trink must also dismiss the prompt")
+    open()
+    click(Trink.removePrompt.remove)
+    assert(not Trink:OptionsDirty() and marked(), "a closed prompt must not affect a new draft")
+    click(remove)
+    click(Trink.removePrompt.remove)
+    assert(not Trink.removePrompt:IsShown() and not marked() and TrinkDB.items[1],
+        "only confirmed removal should clear TR while editing")
     Trink:FinishOptions(false)
     assert(marked(), "discarding an X removal should restore TR")
     open()
     click(remove)
+    click(Trink.removePrompt.remove)
     assert(Trink:SaveOptions() and not marked(), "saving the removal should leave TR hidden")
     load({
-        items = { { id = 2820, enabled = false, environment = "water", autoStoreInBank = false },
+        items = { { id = 2820, enabled = true, environment = "water", autoStoreInBank = false },
             { id = 19141, enabled = true, swapOnCooldown = true } },
         defaults = { [13] = 101, [14] = 102 },
         defaultCooldowns = { [101] = true, [102] = true, [2820] = true },
@@ -367,19 +522,33 @@ do
         favourites = { [2820] = true, [1490] = true },
     }, 101, 102)
     open()
+    click(remove)
+    click(Trink.removePrompt.disable)
+    assert(not Trink.removePrompt:IsShown() and not Trink.db.items[1].enabled and TrinkDB.items[1].enabled,
+        "Disable must only change the draft until Save")
+    assert(Trink:SaveOptions() and marked() and not TrinkDB.items[1].enabled
+        and TrinkDB.items[1].environment == "water" and not TrinkDB.items[1].autoStoreInBank
+        and TrinkDB.favourites[2820] and TrinkDB.cooldownReplacements[101] == 2820,
+        "Disable keeps the rule, bank preference, favourite, backup and TR badge")
     click(panel.overrideTabs.disabled)
     assert(marked())
     remove.scripts.OnEnter(remove)
-    assert(GameTooltip.lines:find("favourite star", 1, true) and GameTooltip.lines:find("backup", 1, true))
+    assert(GameTooltip.text == "Remove from Trink"
+        and GameTooltip.lines == " | " .. C_Item.GetItemNameByID(2820) .. " will not be deleted.")
     combat = true; click(remove); combat = false
-    assert(not Trink:OptionsDirty())
+    assert(not Trink.removePrompt:IsShown() and not Trink:OptionsDirty())
     click(remove)
+    assert(Trink.removePrompt:IsShown() and not Trink.removePrompt.disable:IsShown(),
+        "already disabled trinkets only need Remove and Cancel")
+    assert(Trink.removePrompt:GetWidth() == 288 and Trink.removePrompt.cancel.anchorX == 152)
+    click(Trink.removePrompt.remove)
     assert(not marked() and TrinkDB.favourites[2820] and TrinkDB.cooldownReplacements[101] == 2820,
         "removing a starred backup should preview the change without altering saved settings")
     assert(Trink:FinishOptions(false) and marked() and TrinkDB.hiddenSpeedItems[2820])
     open()
     click(panel.overrideTabs.disabled)
     click(remove)
+    click(Trink.removePrompt.remove)
     assert(Trink:SaveOptions() and not marked() and not Trink:OptionsDirty())
     assert(not TrinkDB.favourites[2820] and not TrinkDB.hiddenSpeedItems[2820]
         and not TrinkDB.defaultCooldowns[2820] and not TrinkDB.cooldownReplacements[2820])
@@ -431,14 +600,14 @@ do
     local width, height = panel:GetWidth(), panel:GetHeight()
     panel:SetSize(766, 600)
     Trink:RefreshPanel()
-    checkRowLayout(false, true, 214, 240)
+    checkRowLayout(false, true, 166, 240)
     panel:SetSize(856, 600)
     Trink:RefreshPanel()
-    checkRowLayout(false, true, 274, 270)
+    checkRowLayout(false, true, 226, 270)
     panel:SetSize(766, 600)
     for _, entry in ipairs(Trink.db.items) do entry.enabled = false end
     click(panel.overrideTabs.disabled)
-    checkRowLayout(true, true, 214, 240)
+    checkRowLayout(true, true, 166, 240)
     for _, entry in ipairs(Trink.db.items) do entry.enabled = true end
     panel:SetSize(width, height)
     click(panel.overrideTabs.enabled)
@@ -536,6 +705,34 @@ do
     C_Container, bag, bankItems, bankCapacity = containers, carried, stored, capacity
 end
 
+-- Clicking the main list can raise it even while a rule is being edited.
+do
+    bags = { [0] = { 260308, 270226 } }
+    load({ items = {
+        { id = 260308, environment = "movement", slotMode = "auto" },
+        { id = 270226, environment = "forest", slotMode = "auto" },
+    } }, 101, 102)
+    open()
+    click(panel.rows[1].rule)
+    local editor = panel.ruleEditor
+    assert(panel:GetFrameStrata() == "HIGH" and editor:GetFrameStrata() == "DIALOG",
+        "raising the main panel must never cover the rule editor")
+    for _, index in ipairs({ 1, 2 }) do
+        panel:Raise()
+        local raised = editor.raiseCount or 0
+        click(panel.rows[index].rule)
+        assert(editor:IsShown() and editor.itemID == Trink.db.items[index].id and editor.raiseCount > raised,
+            "reselecting a rule or changing rows must bring the existing editor forward")
+    end
+    assert(not Trink:OptionsDirty())
+    click(panel.rows[2].slot)
+    Trink:RequestPanelClose()
+    assert(Trink.savePrompt:IsShown() and Trink.savePrompt:GetFrameStrata() == "FULLSCREEN_DIALOG",
+        "the save prompt must still appear above the editor")
+    click(Trink.savePrompt.discard)
+    assert(not panel:IsShown() and not editor:IsShown())
+end
+
 -- Retire the old five-second setting even on characters with disabled rules.
 bags = { [0] = { 260308, 2820 } }
 load({ movementDelay = 5, showSpeedOnBar = false, items = {
@@ -564,6 +761,14 @@ local function checkHint(widget, line)
     widget.scripts.OnLeave(widget)
     assert(not GameTooltip.shown)
     return lines
+end
+local function checkRuleHints(index, sentence, cooldown)
+    assert(editor.summary.text:sub(1, #sentence) == sentence, editor.summary.text)
+    local expected = " | " .. sentence .. (cooldown and " | " .. cooldown or "")
+    local summary = checkHint(editor.summaryHit, sentence)
+    assert(summary == expected and GameTooltip.allLinesWhite, summary)
+    local row = checkHint(panel.rows[index].rule, sentence)
+    assert(row == expected .. " |   | Click to edit this rule." and GameTooltip.allLinesWhite, row)
 end
 local function checkAction(row, expected)
     local action = row.action
@@ -598,14 +803,15 @@ local function menu(button)
     return contextMenu(button, "OnClick", "LeftButton")
 end
 local function checkMode(mode)
-    local expanded = mode ~= "Anywhere" and mode ~= "No extra locations"
+    local expanded = mode ~= "Anywhere" and mode ~= "No extra locations" and mode ~= "All zones"
+    local mixed = mode == mixedPlaces or mode == "Include and exclude zones"
     assert(editor.extraHeading.text == "Where" and editor.locationMode:IsShown()
         and editor.locationMode.text == mode, "expected location mode " .. mode)
     assert(editor.add:IsShown() == expanded and editor.extraPlace:IsShown() == expanded
         and editor.extraPick:IsShown() == expanded and editor.extraHere:IsShown() == expanded)
-    assert(editor.extraNegative:IsShown() == (mode == mixedPlaces))
+    assert(editor.extraNegative:IsShown() == mixed)
     if expanded then
-        assert(editor.extraPick.anchorX == (mode == mixedPlaces and 304 or 392)
+        assert(editor.extraPick.anchorX == (mixed and 304 or 392)
             and editor.extraPick.anchorX + editor.extraPick.width <= editor.add.anchorX,
             "wide location picker except when Exclude is needed")
     else
@@ -691,7 +897,7 @@ assert(Trink:OptionsDirty() and panel.saveButton.enabled and not Trink.db.hidden
     and TrinkDB.hiddenSpeedItems[260308] and Trink.db.hiddenSpeedItems[2820],
     "editing the Clasp previews only that item in the draft")
 slider:SetValue(1)
-checkHint(editor.summaryHit, "Equips after 1 second of running or swimming.")
+checkRuleHints(1, "Equip item 260308 after running or swimming for 1 second.")
 assert(editor.summary.text:find("1 second", 1, true) and not editor.summary.text:find("1 seconds", 1, true))
 slider:SetValue(5)
 assert(Trink.db.items[1].movementDelay == 5 and TrinkDB.items[1].movementDelay == 2
@@ -699,10 +905,8 @@ assert(Trink.db.items[1].movementDelay == 5 and TrinkDB.items[1].movementDelay =
 assert(TrinkMovementDelaySliderText.text == "Movement delay (5s)"
     and editor.summary.text:find("running or swimming for 5 seconds", 1, true))
 checkSummary(1, "Running or swimming (5s)")
-assert(not checkHint(editor.summaryHit, "Equips after 5 seconds of running or swimming."):find("Click to edit"),
-    "the live summary is read-only")
+checkRuleHints(1, "Equip item 260308 after running or swimming for 5 seconds.")
 click(editor.done)
-checkHint(panel.rows[1].rule, "Click to edit this rule.")
 click(panel.overrideTabs.disabled)
 assert(not hint:IsShown() and scroll.anchorY == 70, "disabled rows use the full list height")
 click(panel.rows[1].rule)
@@ -710,7 +914,7 @@ assert(editor.kind.text == "While running", "preserve the saved Stopwatch rule")
 checkManualReset()
 assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
 assert(slider.value == 2 and editor.summary.text:find("running for 2 seconds", 1, true))
-checkRuleMenu("While running", { "Targeting a creature type" })["While running"]()
+checkRuleMenu("While running", { "Targeting a creature type", "Targeting an enemy player" })["While running"]()
 checkManualReset()
 slider:SetValue(8)
 click(editor.done)
@@ -730,7 +934,7 @@ assert(speedCheck:GetChecked() and not TrinkDB.hiddenSpeedItems[260308] and Trin
     and not Trink:OptionsDirty(), "speed preferences survive save and reload")
 speedCheck:SetChecked(false)
 click(speedCheck)
-checkRuleMenu("While running or swimming", { "Targeting a creature type" })["Manual"]()
+checkRuleMenu("While running or swimming", { "Targeting a creature type", "Targeting an enemy player" })["Manual"]()
 checkCustom()
 assert(Trink.db.items[1].environment == "off" and editor.kind.text == "Manual"
     and not editor.locationMode:IsShown() and panel.rows[1].manualSlot:IsShown(),
@@ -827,9 +1031,7 @@ targetCheck.scripts.OnEnter(targetCheck)
 local mountedHelp = " | Restores your usual trinkets and riding gear when you target an enemy."
 assert(GameTooltip.text == "Unequip when targeting enemy" and GameTooltip.lines == mountedHelp)
 targetCheck.scripts.OnLeave(targetCheck)
-editor.summaryHit.scripts.OnEnter(editor.summaryHit)
-assert(GameTooltip.lines == " | Equips while mounted." .. mountedHelp, "show the main rule and targeting option")
-editor.summaryHit.scripts.OnLeave(editor.summaryHit)
+checkRuleHints(1, "Equip item 11122 while mounted. Unequip when targeting an enemy.")
 targetCheck:SetChecked(false)
 click(targetCheck)
 assert(Trink.db.items[1].unequipOnTarget == false and TrinkDB.items[1].unequipOnTarget
@@ -864,7 +1066,7 @@ checkSummary(1, "Mounted in a desert")
 checkSummary(2, "While mounted")
 checkSummary(6, "Manual")
 checkHint(panel.rows[6].rule, "Click to add an auto-equip rule.")
-checkHint(panel.rows[1].rule, "Equips while mounted in desert areas.")
+checkHint(panel.rows[1].rule, "while mounted in a desert")
 local function addZone(name, exclude, expectedAction)
     click(editor.tabs.zone)
     editor.extraPlace:SetText(name)
@@ -970,7 +1172,7 @@ for index, spec in ipairs({
     assert(not targetCheck:IsShown() and not slider:IsShown())
     assert(not speedCheck:IsShown(), "unrelated trinkets do not offer speed settings")
     if index == 3 then
-        checkRuleMenu(nil, { "Targeting a creature type", "When a debuff can be removed" })
+        checkRuleMenu(nil, { "Targeting a creature type", "Targeting an enemy player", "When a debuff can be removed" })
         checkRecommended(spec[1], spec[2])
         checkMode("Anywhere")
         chooseMode(onlyPlaces)
@@ -1240,7 +1442,7 @@ do
         and places[2].name == "Warsong Gulch" and places[2].negative, "persist All and the map exception")
 end
 
--- Multiple places roll up by type without hiding the names from the tooltip.
+-- A short list fits directly in the rule sentence. Keep the built-in Argent Dawn areas too.
 load({ items = {
     { id = 19812, environment = "argentdawn", extraPlaces = {
         { category = "raid", name = "Naxxramas" }, { category = "raid", name = "Zul'Gurub" },
@@ -1254,16 +1456,18 @@ checkSummary(1, "Argent Dawn areas", "Also in 2 raids, 1 dungeon")
 checkSummary(2, "Forest & Grassland", "Excludes 2 zones")
 do
     local cell = panel.rows[1].rule
-    cell.scripts.OnEnter(cell)
-    for _, name in ipairs({ "Naxxramas", "Zul'Gurub", "Dire Maul" }) do
-        assert(GameTooltip.lines:find(name, 1, true))
+    local lines = checkHint(cell, "in Argent Dawn areas or in Naxxramas, Zul'Gurub or Dire Maul.")
+    for _, name in ipairs({ "Western Plaguelands", "Eastern Plaguelands", "Scholomance", "Stratholme",
+        "Naxxramas", "Zul'Gurub", "Dire Maul" }) do
+        local _, last = lines:find(name, 1, true)
+        assert(last and not lines:find(name, last + 1, true), "show " .. name .. " once")
     end
-    cell.scripts.OnLeave(cell)
     assert(not GameTooltip.shown and not Trink:OptionsDirty())
 end
 click(panel.rows[2].rule)
 checkMode("Except in selected locations")
-assert(editor.summary.text:find("except in Elwynn Forest or Duskwood", 1, true))
+checkRuleHints(2, "Equip " .. C_Item.GetItemNameByID(banana)
+    .. " in Forest & Grassland areas except in Elwynn Forest or Duskwood.")
 chooseMode("No extra locations")
 checkSummary(2, "Forest & Grassland")
 assert(#Trink.db.items[2].extraPlaces == 0 and #TrinkDB.items[2].extraPlaces == 2,
@@ -1292,14 +1496,12 @@ do
     checkSummary(1, "Forest & Grassland")
     assert(Trink:SetDefault(13, medal))
     assert(Trink:SetDefault(13, 101))
-    click(panel.overrideTabs.disabled)
     checkSummary(1, "Forest & Grassland")
-    click(panel.overrideTabs.enabled)
     assert(Trink:FinishOptions(true))
     load(TrinkDB, 101, 102)
     local displaced = TrinkDB.items[1]
-    assert(displaced.id == medal and not displaced.enabled and Trink:UsesRecommendedRule(displaced),
-        "a displaced Medallion keeps its suggested biome on Disabled after saving and reloading")
+    assert(displaced.id == medal and displaced.enabled and Trink:UsesRecommendedRule(displaced),
+        "a displaced Medallion keeps its suggested biome on Active after saving and reloading")
     load({ targetDefaultsApplied = true, items = {
         { id = medal, environment = "off", enabled = false, autoStoreInBank = false, slot = 13 }
     } }, 101, 102)
@@ -1412,7 +1614,9 @@ do
         checkMode("Anywhere")
         assert(editor.conditionLabel.text == "Creature type"
             and not targetCheck:IsShown() and not slider:IsShown())
-        checkHint(editor.summaryHit, caption)
+        local sentence = "Equip " .. C_Item.GetItemNameByID(Trink.db.items[index].id)
+            .. " " .. caption:gsub("^Targeting ", "when targeting ") .. " anywhere."
+        checkRuleHints(index, sentence, "On cooldown, Trink will re-equip the slot's default if available.")
         assert(GameTooltip.text == "Target" and GameTooltip.allLinesWhite)
         click(editor.done)
     end
@@ -1427,7 +1631,9 @@ do
     click(editor.done)
     for index = 5, 6 do
         click(panel.rows[index].rule)
-        assert(not menu(editor.kind)["Targeting a creature type"], "riding rules already have an enemy target option")
+        local choices = menu(editor.kind)
+        assert(not choices["Targeting a creature type"] and not choices["Targeting an enemy player"],
+            "riding rules already have an enemy target option")
         click(editor.done)
     end
     Trink:FinishOptions(true)
@@ -1438,6 +1644,11 @@ do
 
     -- An existing Essence setup stays intact. An explicit reset turns its
     -- selected raid and dungeon into limits without enabling or unbanking it.
+    local previousName = C_Item.GetItemNameByID
+    C_Item.GetItemNameByID = function(id)
+        return id == 10455 and "Chained Essence of Eranikus" or previousName(id)
+    end
+    local restricted = "Equip Chained Essence of Eranikus when targeting a Troll in Zul'Gurub or Zul'Farrak."
     load({ items = { { id = 10455, enabled = false, slot = 13, autoStoreInBank = false,
         environment = "places", extraPlaces = {
             { category = "raid", name = "Zul'Gurub", instanceID = 309 },
@@ -1449,10 +1660,12 @@ do
     click(panel.rows[1].rule)
     checkCustom()
     assert(editor.kind.text == "In a custom list of locations" and not Trink:OptionsDirty())
+    checkRuleHints(1, "Equip Chained Essence of Eranikus in Zul'Gurub or Zul'Farrak.")
     click(editor.resetRule)
     checkRecommended("Targeting a creature", "Troll")
     checkMode(onlyPlaces)
     checkSummary(1, Trink.TARGET_SUMMARIES.troll, "Only in 1 raid, 1 dungeon")
+    checkRuleHints(1, restricted)
     checkAction(editor.placeRows[1], "Limit to")
     checkAction(editor.placeRows[2], "Limit to")
     menu(editor.kind)["Targeting a creature type"]()
@@ -1467,6 +1680,103 @@ do
     assert(saved.environment == "troll" and not saved.enabled and not saved.autoStoreInBank
         and not saved.recoverOnBankOpen and saved.slot == 13
         and saved.extraPlaces[1].instanceID == 309 and saved.extraPlaces[2].name == "Zul'Farrak")
+    open()
+    click(panel.overrideTabs.disabled)
+    click(panel.rows[1].rule)
+    checkRuleHints(1, restricted)
+    assert(not Trink:OptionsDirty(), "updated tooltips must not modify saved rules")
+    Trink:FinishOptions(false)
+    C_Item.GetItemNameByID = previousName
+end
+
+-- Enemy-player rules apply to open-world PvP. Only zones can narrow the location.
+do
+    local player, creature = "Targeting an enemy player", "Targeting a creature type"
+    local onlyZones, exceptZones = "Only in selected zones", "All except selected zones"
+    local function checkPlayerHint(index, condition)
+        local sentence = "Equip " .. C_Item.GetItemNameByID(Trink.db.items[index].id)
+            .. " before combat when targeting " .. condition .. "."
+        checkRuleHints(index, sentence, "On cooldown, Trink will re-equip the slot's default if available.")
+        assert(GameTooltip.text == "Enemy player")
+    end
+    bags = { [0] = { 7080, 275347 } }
+    load(nil, 101, 102)
+    open()
+    click(button)
+    click(panel.rows[1].rule)
+    menu(editor.kind)[player]()
+    checkManualReset()
+    checkMode("All zones")
+    assert(editor.summary.text:find("open-world PvP", 1, true),
+        "the unrestricted summary should explain where enemy-player rules apply")
+    assert(editor.conditionLabel:IsShown() and editor.conditionLabel.text == "Class"
+        and editor.biome:IsShown() and editor.biome.text == "Any class")
+    local classes = menu(editor.biome)
+    assert(#classes.order == 10 and classes.order[1] == "Any class" and not classes.Undead)
+    for _, class in ipairs({ "Druid", "Hunter", "Mage", "Paladin", "Priest", "Rogue", "Shaman", "Warlock", "Warrior" }) do
+        assert(classes[class], "missing enemy class " .. class)
+    end
+    classes.Hunter()
+    checkPlayerHint(1, "an enemy Hunter in open-world PvP")
+    classes.Mage()
+    menu(editor.biome)["Any class"]()
+    assert(Trink.db.items[1].environment == "enemyPlayer")
+    checkSummary(1, player)
+    checkPlayerHint(1, "an enemy player in open-world PvP")
+    chooseMode(exceptZones)
+    menu(editor.extraPick).Westfall()
+    click(editor.add)
+    local zone = Trink.db.items[1].extraPlaces[1]
+    assert(zone.category == "zone" and zone.name == "Westfall" and zone.negative)
+    chooseMode(onlyZones)
+    assert(not zone.negative)
+    chooseMode("Include and exclude zones")
+    chooseMode("All zones")
+    assert(#Trink.db.items[1].extraPlaces == 0)
+    checkPlayerHint(1, "an enemy player in open-world PvP")
+    click(editor.done)
+
+    click(panel.rows[2].rule)
+    checkRecommended("Targeting a creature", "Undead")
+    menu(editor.kind)[player]()
+    checkCustom()
+    menu(editor.biome).Mage()
+    checkSummary(2, "Targeting an enemy Mage")
+    chooseMode(onlyZones)
+    assert(editor.tabs.zone:IsShown() and not editor.tabs.battleground:IsShown()
+        and not editor.tabs.dungeon:IsShown() and not editor.tabs.raid:IsShown(),
+        "only the Zone tab applies to an enemy player")
+    menu(editor.extraPick).Westfall()
+    click(editor.add)
+    checkAction(editor.placeRows[1], "Limit to")
+    checkSummary(2, "Targeting an enemy Mage", "Only in Westfall")
+    checkPlayerHint(2, "an enemy Mage in Westfall (open-world PvP only)")
+    assert(editor.summary.text:find("After use, re-equip", 1, true), "keep after-use details in the editor")
+    checkHint(editor.kind, editor.summary.text)
+    click(editor.done)
+    assert(Trink:FinishOptions(true))
+    load(TrinkDB, 101, 102)
+    open()
+    assert(TrinkDB.items[1].environment == "enemyPlayer" and TrinkDB.items[2].environment == "enemyPlayerMAGE")
+    assert(TrinkDB.items[2].extraPlaces[1].category == "zone")
+    checkSummary(1, player)
+    checkSummary(2, "Targeting an enemy Mage", "Only in Westfall")
+    click(panel.rows[2].rule)
+    checkMode(onlyZones)
+    assert(editor.conditionLabel.text == "Class" and editor.biome.text == "Mage")
+    click(editor.resetRule)
+    checkRecommended("Targeting a creature", "Undead")
+    assert(editor.conditionLabel.text == "Creature type")
+    click(editor.done)
+    click(panel.rows[1].rule)
+    menu(editor.kind)[creature]()
+    local types = menu(editor.biome)
+    assert(types.Undead and not types.Mage and not types["Any class"])
+    menu(editor.kind)[player]()
+    click(editor.resetRule)
+    checkSummary(1, "Manual")
+    assert(not editor.biome:IsShown() and not editor.conditionLabel:IsShown())
+    Trink:FinishOptions(false)
 end
 
 -- A new item needs only a required biome to inherit the matching tabs and limits.

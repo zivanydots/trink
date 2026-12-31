@@ -28,6 +28,30 @@ for _, option in ipairs(Trink.TARGET_TYPES) do
     typeKeys[option.label] = option.key
 end
 
+-- Keep players out of the creature picker and creature type lookup.
+Trink.PLAYER_TARGET_TYPES = {
+    { key = "enemyPlayer", label = "Any class", summary = "Targeting an enemy player" },
+}
+local classKeys = {}
+for _, class in ipairs({
+    { "Druid", 11 }, { "Hunter", 3 }, { "Mage", 8 }, { "Paladin", 2 }, { "Priest", 5 },
+    { "Rogue", 4 }, { "Shaman", 7 }, { "Warlock", 9 }, { "Warrior", 1 },
+}) do
+    local label, id = class[1], class[2]
+    local token = label:upper()
+    local key = "enemyPlayer" .. token
+    classKeys[token], classKeys[id] = key, key
+    table.insert(Trink.PLAYER_TARGET_TYPES, {
+        key = key, label = label, summary = "Targeting an enemy " .. label,
+    })
+end
+Trink.PLAYER_TARGET_LABELS = {}
+for _, option in ipairs(Trink.PLAYER_TARGET_TYPES) do
+    Trink.PLAYER_TARGET_LABELS[option.key] = option.label
+    Trink.TARGET_LABELS[option.key] = option.key == "enemyPlayer" and "Enemy player" or option.label
+    Trink.TARGET_SUMMARIES[option.key] = option.summary
+end
+
 Trink.TARGET_TRINKETS = {
     [273840] = "murloc", -- Cursed Murloc Eye
     [275347] = "undead", -- Lichbane
@@ -56,6 +80,7 @@ local beastFurbolgTarget = "beast:furbolg"
 
 function Trink:IsSpeciesRule(key)
     return parents[key] ~= nil or key == "nagaOrSatyr" or key == beastFurbolgTarget
+        or (key ~= "enemyPlayer" and self.PLAYER_TARGET_LABELS[key] ~= nil)
 end
 
 local species = {}
@@ -164,9 +189,34 @@ local function TargetSpecies(kind, id)
     if name == "Troll" or name:find(" Troll$") or name:find("^Troll ") then return "troll" end
 end
 
-function Trink:TargetInfo()
+local function EnemyPlayerInfo()
+    -- An attackable player can still be friendly. Require a public hostile
+    -- relationship, independently of whether the player's class is visible.
+    if not UnitIsFriend and not UnitIsEnemy then return nil, nil, nil, "information unavailable" end
+    if UnitIsFriend then
+        local friend = UnitIsFriend("player", "target")
+        if Secret(friend) or friend == nil then return nil, nil, nil, "information restricted by WoW" end
+        if friend then return nil, nil, nil, "friendly player" end
+    end
+    if UnitIsEnemy then
+        local enemy = UnitIsEnemy("player", "target")
+        if Secret(enemy) then return nil, nil, nil, "information restricted by WoW" end
+        if not enemy then return nil, nil, nil, "not an enemy player" end
+    end
+    if UnitClass then
+        local ok, _, token, id = pcall(UnitClass, "target")
+        if ok then
+            local key = not Secret(token) and classKeys[token] or not Secret(id) and classKeys[id]
+            if key then return "enemyPlayer", key end
+            if Secret(token) or Secret(id) then return "enemyPlayer", nil, nil, "class restricted by WoW" end
+        end
+    end
+    return "enemyPlayer", nil, nil, "class unavailable"
+end
+
+function Trink:TargetInfo(instanceType)
     if InCombatLockdown() then return nil, nil, nil, "swaps paused in combat" end
-    if not UnitExists or not UnitCreatureType or not UnitCanAttack
+    if not UnitExists or not UnitCanAttack
         or not UnitIsPlayer or not UnitIsDeadOrGhost then return nil, nil, nil, "information unavailable" end
     local exists = UnitExists("target")
     if Secret(exists) then return nil, nil, nil, "information restricted by WoW" end
@@ -176,9 +226,17 @@ function Trink:TargetInfo()
     if Secret(player) or Secret(dead) or Secret(attackable) then
         return nil, nil, nil, "information restricted by WoW"
     end
-    if player then return nil, nil, nil, "player" end
     if dead then return nil, nil, nil, "dead" end
     if not attackable then return nil, nil, nil, "cannot be attacked" end
+    if player then
+        if dead ~= false then return nil, nil, nil, "information unavailable" end
+        if not instanceType and GetInstanceInfo then instanceType = select(2, GetInstanceInfo()) end
+        if Secret(instanceType) or instanceType ~= "none" then
+            return nil, nil, nil, "enemy player rules apply in open-world PvP only"
+        end
+        return EnemyPlayerInfo()
+    end
+    if not UnitCreatureType then return nil, nil, nil, "creature type unavailable" end
     local name, id = UnitCreatureType("target")
     local kind = not Secret(id) and typeKeys[id] or not Secret(name) and typeKeys[name]
     if not kind then
@@ -206,7 +264,7 @@ function Trink:ReadTarget(environment)
         local key = row.environment
         if row.enabled and self.TARGET_LABELS[key] then
             if not kind then
-                kind, related = self:TargetInfo()
+                kind, related = self:TargetInfo(environment and environment.instanceType)
                 if not kind then return end
             end
             -- Switching between Furbolgs can change the other slot's broader rule.

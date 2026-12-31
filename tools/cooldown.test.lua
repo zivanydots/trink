@@ -79,6 +79,105 @@ pair(BANANA, ICON, "automatic return")
 advance(40)
 check(calls, 2, "exactly one swap each way")
 
+-- A use in combat may leave an active effect, a worthwhile cooldown or
+-- almost no cooldown by the time the player can swap again.
+for _, elapsed in ipairs({ 8, 50, 280 }) do
+    setup()
+    settle()
+    combat = true
+    use(BANANA, 300)
+    Trink:CheckOnUseCooldowns()
+    advance(elapsed)
+    pair(BANANA, ICON, "never swap in combat")
+    check(calls, 0, "no protected equip attempts in combat")
+    combat = false
+    event("PLAYER_REGEN_ENABLED")
+    advance(2)
+    if elapsed == 8 then
+        pair(BANANA, ICON, "early combat exit must not cut short the buff")
+        advance(22)
+        pair(SPARE, ICON, "swap once both combat and effect have ended")
+    elseif elapsed == 50 then
+        pair(SPARE, ICON, "swap at combat exit with substantial cooldown left")
+    else
+        pair(BANANA, ICON, "skip a swap after a long fight")
+        check(calls, 0, "no cooldown churn with 20 seconds left")
+    end
+end
+
+-- A rule that inherits the global preference uses the default of its
+-- actual Auto slot, even when another rule would otherwise match.
+for _, slot in ipairs({ 13, 14 }) do
+    local active = setup()
+    active.swapOnCooldown = nil
+    Trink.db.defaults[14], bag[2] = 808012, 808012
+    Trink.db.restoreDefaultsAfterUse = true
+    inventory[slot], inventory[27 - slot] = BANANA, ICON
+    settle()
+    use(BANANA, 30)
+    Trink:CheckOnUseCooldowns()
+    check(Trink.scheduled, nil, "global setting ignores a fresh equip lock")
+    local usedAt = now
+    use(BANANA, 300)
+    Trink:CheckOnUseCooldowns()
+    advance(29.99)
+    check(inventory[slot], BANANA, "global restore waits for the full Banana effect")
+    advance(2)
+    check(inventory[slot], Trink.db.defaults[slot], "restore the actual Auto slot's default")
+    check(inventory[27 - slot], ICON, "keep the other rule in place")
+    advance(usedAt + 269.99 - now)
+    check(inventory[slot], Trink.db.defaults[slot], "hold the default until the return window")
+    advance(2)
+    check(inventory[slot], BANANA, "restore the matching rule before the cooldown ends")
+    check(calls, 2, "one swap each way for an inherited default")
+end
+
+first = setup()
+Trink.db.restoreDefaultsAfterUse = false
+first.swapOnCooldown, first.restoreDefault = nil, true
+use(BANANA, 300, 60)
+settle()
+pair(900, ICON, "explicit slot default overrides global off")
+Trink.db.restoreDefaultsAfterUse = true
+first.restoreDefault = false
+settle()
+pair(BANANA, ICON, "explicit keep overrides global on")
+first.restoreDefault, first.swapOnCooldown = nil, true
+settle()
+pair(SPARE, ICON, "let Trink choose overrides global on")
+Trink.db.cooldownReplacements = { [BANANA] = USE }
+settle()
+pair(USE, ICON, "specific replacement overrides global on")
+
+-- No configured or safe default means keep the cooling trinket. A matching
+-- spare and the old baseline are both available but neither was requested.
+for _, unavailable in ipairs({ false, 808099, ICON, SAME, SHARED, USE }) do
+    first = setup()
+    first.swapOnCooldown, first.restoreDefault = nil, true
+    Trink.db.defaults[13], Trink.db.baseline[13] = unavailable or nil, 900
+    use(BANANA, 300, 60)
+    use(SHARED, 300, 60)
+    clocks[USE] = { secret, secret, secret }
+    settle()
+    pair(BANANA, ICON, "no substitution for an absent, occupied or unsafe slot default " .. tostring(unavailable))
+    check(calls, 0, "no attempt to equip an unsafe default")
+end
+
+first = setup()
+first.swapOnCooldown, first.restoreDefault = nil, true
+Trink.db.defaults[13] = USE
+use(BANANA, 300, 60)
+settle()
+pair(USE, ICON, "on-use slot default can cover a long cooldown")
+advance(205)
+use(USE, 120)
+helpful[1] = { spellId = effects[USE], expirationTime = now + 15 }
+advance(14)
+pair(USE, ICON, "do not cut short the slot default's active effect")
+helpful = {}
+advance(2)
+pair(BANANA, ICON, "restore the original rule after the default's effect ends")
+
 -- A shared clock, the identical use spell, disabled rows and conflicting pins
 -- must not prevent reaching a later usable candidate.
 first = setup()
@@ -478,10 +577,88 @@ advance(207)
 pair(BANANA, ICON, "chosen backup returns to the original pair")
 check(calls, 2, "one replacement and one restore")
 
--- The Pouch may also be the default under the Banana. Its cooldown must
--- still be checked, and a normal backup must yield when the Pouch is ready.
 local POUCH = 276744
 effects[POUCH] = 314
+
+-- The Pouch's chosen backup should win even when both forest rules match.
+do
+    local function forest()
+        setup()
+        Trink.db.defaults = { [13] = POUCH, [14] = 901 }
+        Trink.db.defaultCooldowns = { [POUCH] = true }
+        Trink.db.cooldownReplacements = { [POUCH] = USE }
+        Trink.db.items = { row(ICON, "forest"), row(BANANA, "forest") }
+        inventory, bag = { [13] = POUCH, [14] = BANANA }, { ICON, USE, SPARE, 901 }
+    end
+
+    forest()
+    check(Trink:PreviewCooldownChoice(POUCH, nil, USE), USE, "default preview prefers the chosen bag item")
+    check(Trink:PreviewCooldownChoice(POUCH), ICON, "Let Trink choose still previews the ordinary rule")
+    use(POUCH, 30)
+    check(Trink:PreviewCooldownChoice(POUCH, nil, USE), USE, "an equip lock does not hide the next-use preview")
+    check(Trink.cooldownDue, nil, "hover does not arm a cooldown timer")
+    settle()
+    pair(ICON, BANANA, "an equip lock does not activate the chosen backup")
+
+    forest()
+    inventory[13], bag[1] = ICON, POUCH
+    use(POUCH, 300, 60)
+    settle()
+    pair(ICON, BANANA, "a cooling default in bags cannot start a swap over a worn rule")
+    check(calls, 0, "an unrelated cooldown leaves both equipped items alone")
+
+    forest()
+    use(POUCH, 300, 3)
+    helpful[1] = { spellId = effects[POUCH], expirationTime = now + 10 }
+    settle()
+    pair(POUCH, BANANA, "a matching rule waits for a buff even without a spell event")
+    helpful = {}
+    advance(10)
+    pair(USE, BANANA, "the cooldown timer resumes the chosen swap after the buff")
+
+    forest()
+    inventory[14], bag[4] = 901, BANANA
+    zone = "Tanaris"
+    settle()
+    local usedAt = now
+    use(POUCH, 300)
+    helpful[1] = { spellId = effects[POUCH], expirationTime = now + 12 }
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", effects[POUCH])
+    zone = "Elwynn Forest"
+    event("ZONE_CHANGED_NEW_AREA")
+    advance(11.99)
+    pair(POUCH, BANANA, "the confirmed effect survives entering the forest")
+    helpful = {}
+    advance(2)
+    pair(USE, BANANA, "the chosen backup replaces the Pouch before the matching Icon")
+    advance(usedAt + 269.99 - now)
+    pair(USE, BANANA, "the chosen backup holds its slot during cooldown")
+    advance(2)
+    pair(ICON, BANANA, "the forest rule resumes when the cooldown swap ends")
+    check(calls, 3, "one swap to Banana, one to the chosen backup, one to Icon")
+
+    for _, reason in ipairs({ "missing", "occupied", "shared", "too late", "battleground" }) do
+        forest()
+        use(POUCH, 300, reason == "too late" and 245 or 60)
+        if reason == "missing" then table.remove(bag, 2)
+        elseif reason == "occupied" then Trink.db.cooldownReplacements[POUCH] = BANANA
+        elseif reason == "shared" then use(USE, 300, 60)
+        elseif reason == "battleground" then
+            instanceName, instanceType, instanceID = "Warsong Gulch", "pvp", 489
+            local bg = row(SPARE, "instance", "fixed", 13)
+            bg.instanceName = instanceName
+            Trink.db.items[3] = bg
+        end
+        local winner = reason == "battleground" and SPARE or ICON
+        check(Trink:PreviewCooldownChoice(POUCH, nil, Trink.db.cooldownReplacements[POUCH]), winner,
+            "default preview respects " .. reason)
+        settle()
+        pair(winner, reason == "battleground" and 901 or BANANA, "default fallback for " .. reason)
+    end
+end
+
+-- The Pouch may also be the default under the Banana. Its cooldown must
+-- still be checked, and a normal backup must yield when the Pouch is ready.
 setup()
 bag[#bag + 1] = POUCH
 Trink.db.defaults[13] = POUCH
