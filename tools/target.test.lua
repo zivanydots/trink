@@ -52,6 +52,44 @@ do
         DEFAULT_CHAT_FRAME.AddMessage = oldPrint
         return table.concat(output, "\n")
     end
+    local function slotLine(output, slot, ...)
+        local line = assert(output:match("Slot " .. slot .. "[^\n]*"), "missing slot status")
+        local _, count = line:gsub("|Hitem:", "")
+        check(count, select("#", ...), "one link per distinct item in slot " .. slot)
+        for _, id in ipairs({ ... }) do
+            assert(line:find("|Hitem:" .. id .. "[^|]*|h%[[^%]]+%]|h|r %(" .. id .. "%)"),
+                "expected an item link followed by its ID outside the link: " .. line)
+        end
+        return line
+    end
+    scholo()
+    local oldLink, oldInfo = GetInventoryItemLink, C_Item.GetItemInfo
+    local commission = "|cff0070dd|Hitem:12846::::::42:12345:60:::::::::|h[Argent Dawn Commission]|h|r"
+    local pouch = "|cff0070dd|Hitem:276744|h[Zarla's Snack Pouch]|h|r"
+    GetInventoryItemLink = function(unit, slot)
+        if unit == "player" and slot == 13 then return commission end
+    end
+    C_Item.GetItemInfo = function(id)
+        if id == 276744 then return "Zarla's Snack Pouch", pouch end
+    end
+    Trink.db.managed[14] = nil
+    local report = status()
+    GetInventoryItemLink, C_Item.GetItemInfo = oldLink, oldInfo
+    assert(slotLine(report, 1, 12846, 276744):find(commission .. " (12846)", 1, true),
+        "preserve the equipped item's colour and link fields when it also matches managed")
+    assert(report:find(pouch .. " (276744)", 1, true), "show the cached link for a different default")
+    slotLine(report, 2, 20534) -- equipped and default match, unmanaged
+    Trink.db.managed[14] = 20534
+    assert(slotLine(status(), 2, 20534):find("default, managed", 1, true))
+    inventory[14], Trink.db.defaults[14], Trink.db.managed[14] = nil, nil, nil
+    assert(slotLine(status(), 2):find("empty", 1, true))
+    local oldName = C_Item.GetItemNameByID
+    C_Item.GetItemNameByID = function() return "secret" end
+    inventory[14], Trink.db.defaults[14], Trink.db.managed[14] = "secret", 20534, 20534
+    local restricted = slotLine(status(), 2, 20534)
+    assert(restricted:find("restricted", 1, true) and restricted:find("[Unknown trinket]", 1, true)
+        and not restricted:find("secret", 1, true), "retain a clickable fallback without revealing hidden values")
+    C_Item.GetItemNameByID = oldName
     for _, unit in ipairs({ { kind = "Undead", typeID = "secret" }, { kind = "secret", typeID = 6 } }) do
         scholo()
         selectTarget(unit)
@@ -69,10 +107,10 @@ do
     assert(status():find("Target: creature type restricted", 1, true))
     local _, key = Trink:ReadEnvironment()
     Trink.db.suspend[14] = key
-    assert(status():find("paused", 1, true))
+    assert(slotLine(status(), 2, 20534):find("paused", 1, true))
     Trink.db.suspend[14] = nil
     Trink.db.onUseSlots[14] = { id = 20534 }
-    assert(status():find("equipped until used", 1, true))
+    assert(slotLine(status(), 2, 20534):find("equipped until used", 1, true))
     setup({ row(EYE, "murloc", "fixed", 14) })
     assert(status():find("Target: none.", 1, true))
     selectTarget(hidden)

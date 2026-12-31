@@ -157,22 +157,28 @@ local function InBags(itemID)
     return false
 end
 
-local function ItemName(id)
-    return C_Item.GetItemNameByID(id) or ("item " .. id)
+local function ItemName(id, fallback)
+    local name = C_Item.GetItemNameByID(id)
+    if issecretvalue and issecretvalue(name) then name = nil end
+    return name or fallback or ("item " .. id)
 end
 
-local function ChatItemLink(slot, id, savedLink)
+local function ChatItemLink(slot, id, savedLink, fallback)
     local link = savedLink
+    if issecretvalue and issecretvalue(link) then link = nil end
     if type(link) ~= "string" then
         local currentID = GetInventoryItemID("player", slot)
         if not (issecretvalue and issecretvalue(currentID)) and currentID == id then
             link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
-            if issecretvalue and issecretvalue(link) then link = nil end
+        elseif C_Item.GetItemInfo then
+            local _, itemLink = C_Item.GetItemInfo(id)
+            link = itemLink
         end
+        if issecretvalue and issecretvalue(link) then link = nil end
     end
     if type(link) == "string" and link:find("|Hitem:", 1, true) then return link end
     local key = type(link) == "string" and link:match("^(item:[^|]+)")
-    return "|cffffffff|H" .. (key or "item:" .. id) .. "|h[" .. ItemName(id) .. "]|h|r"
+    return "|cffffffff|H" .. (key or "item:" .. id) .. "|h[" .. ItemName(id, fallback) .. "]|h|r"
 end
 
 function Trink:FlushSwapReport(serial)
@@ -578,6 +584,7 @@ function Trink:NormalizeItems(items, migrateCommission)
                 legacyRidingPlaces = entry.legacyRidingPlaces == true or nil,
                 movementDelay = self.MOVEMENT_TRINKETS[id] and self:MovementDelay(entry.movementDelay) or nil,
                 unequipOnTarget = TargetSetting(id, entry.unequipOnTarget),
+                swapOnCooldown = entry.swapOnCooldown == true or nil,
                 enabled = entry.enabled ~= false,
                 autoStoreInBank = entry.autoStoreInBank ~= false,
                 recoverOnBankOpen = entry.recoverOnBankOpen == true or nil,
@@ -1109,10 +1116,27 @@ local function EquippedItemToKeep(self, incoming, lower, first, second)
     if PreferToKeep(self, other, lower, other == first) then return other end
 end
 
-function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
+-- Auto must still see the displaced item in its original slot. Otherwise
+-- equipping an on-use backup can reverse the next slot decision.
+local function OriginalItem(self, slot, environment, instance, instanceID)
+    local current = Equipped(slot)
+    local swap = self.cooldownSwaps and self.cooldownSwaps[slot]
+    if swap and swap.backup == current then
+        if swap.default and self.db.defaults[slot] == swap.id and self:ItemAvailable(swap.id) then
+            return swap.id
+        end
+        for _, entry in ipairs(self.db.items) do
+            if entry.id == swap.id and entry.enabled and self:ItemAvailable(entry.id)
+                and MatchingPriority(entry, environment, instance, instanceID) then return swap.id end
+        end
+    end
+    return current
+end
+
+local function PriorityPlan(self, environment, instance, instanceID, exactOnly, allowed, cleanses)
     local plan, selected, selectedIDs, fixedSlots = {}, {}, {}, {}
-    local cleanses = {}
-    local first, second = Equipped(13), Equipped(14)
+    local first = OriginalItem(self, 13, environment, instance, instanceID)
+    local second = OriginalItem(self, 14, environment, instance, instanceID)
     local firstPriority, tied, keepID
 
     -- Rank by condition specificity, then by the visible row order. A missing
@@ -1204,6 +1228,179 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
         end
     end
     return plan
+end
+
+-- Fill only the cooling slot. Never move the other winner, take its pinned
+-- backup or let a generic rule into a battleground-specific loadout.
+local function CooldownBackup(self, state, plan, slot, original, finish, environment, instance,
+    instanceID, exactOnly, allowed, cleanses, isDefault, held)
+    local current = Equipped(slot)
+    local other = slot == 13 and 14 or 13
+    local otherID = Equipped(other)
+    local otherDefault = not plan[other] and (self.db.defaults[other] or self.db.baseline[other])
+    local function available(id, rule)
+        return id and id ~= original and id ~= otherID and id ~= otherDefault and not state.used[id]
+            and not state.used[self.EXCLUSIVE_PARTNER[id]]
+            and (not otherID or self.EXCLUSIVE_PARTNER[id] ~= otherID)
+            and (not otherDefault or self.EXCLUSIVE_PARTNER[id] ~= otherDefault)
+            and self:ItemAvailable(id)
+            and ((current == id and not (rule and rule.swapOnCooldown))
+                or self:CanReplaceDuringCooldown(state, original, finish, id, current == id and slot or nil))
+    end
+    -- A chosen bag trinket is an instruction for this slot, even when it
+    -- has no matching rule. Keep exact battleground loadouts exclusive.
+    local preferred = self.db.cooldownReplacements and self.db.cooldownReplacements[original]
+    if type(preferred) == "number" and self:IsTrinket(preferred) then
+        local match
+        for _, entry in ipairs(self.db.items) do
+            if entry.id == preferred and entry.enabled then match = entry; break end
+        end
+        local restricted = exactOnly and environment.instanceType == "pvp"
+        if (not restricted or (match and (match.slotMode == "auto" or match.slot == slot)
+            and MatchingPriority(match, environment, instance, instanceID) == 1))
+            and available(preferred, match) then
+            return preferred, { id = preferred, environment = "cooldown", slotMode = "fixed", slot = slot,
+                swapOnCooldown = match and match.swapOnCooldown }
+        end
+    end
+    if isDefault then return end
+    -- A temporary rule in the other slot can free up a passive trinket.
+    -- Don't reset a working on-use backup's equip delay to take it. Only
+    -- retain an actual Automatic swap, never a stale explicit choice.
+    local function keepOnUse()
+        return held and not held.default and not exactOnly
+            and (not held.rule or held.rule.environment ~= "cooldown")
+            and self:HasUseEffect(current)
+            and self:CanReplaceDuringCooldown(state, original, finish, current, slot)
+    end
+    local best, rank
+    for _, entry in ipairs(self.db.items) do
+        if entry.enabled and (entry.slotMode == "auto" or entry.slot == slot)
+            and (not allowed or allowed(entry)) then
+            local priority = MatchingPriority(entry, environment, instance, instanceID)
+            if priority and (not exactOnly or priority == 1)
+                and (not rank or priority < rank or (priority == rank and entry.id == current
+                    and best.slotMode == "auto" and keepOnUse()))
+                and available(entry.id, entry) and (entry.environment ~= "cleanse"
+                    or environment.cleanse == true or self:SelectCleanse(entry.id, cleanses)) then
+                best, rank = entry, priority
+            end
+        end
+    end
+    -- A baseline is only for leaving a rule. Restoring it here would clear
+    -- management of this slot, then cause the cooling item to equip again.
+    local fallback = self.db.defaults[slot]
+    if best then
+        -- A default has no rule of its own. Compare the incoming candidate
+        -- with the rule whose cooldown the default is covering.
+        if current == fallback and best.slotMode == "auto" and available(fallback) and keepOnUse() then
+            local priority = MatchingPriority(plan[slot], environment, instance, instanceID)
+            if priority and rank >= priority then return fallback end
+        end
+        return best.id, best
+    end
+    if available(fallback) then return fallback end
+end
+
+local function NewCooldownState(plan)
+    local state = { now = GetTime(), watch = {}, swaps = {}, used = {} }
+    for _, winner in pairs(plan) do state.used[winner.id] = true end
+    return state
+end
+
+-- Automatic placement can redirect a lone Auto rule to a cooling default.
+-- Two winners, a specific replacement or a pinned rule already decide placement.
+local function PreferCoolingDefault(self, plan, state)
+    local db, prefs = self.db, self.db.defaultCooldowns
+    if not prefs or not next(prefs) or HasManualSlot(db)
+        or (plan[13] and plan[14]) then return end
+    local from = plan[13] and 13 or 14
+    local incoming = plan[from]
+    if not incoming or incoming.slotMode ~= "auto" or Equipped(from) == incoming.id then return end
+    local slot = from == 13 and 14 or 13
+    local id, current = db.defaults[slot], Equipped(slot)
+    if not id or prefs[id] ~= true or not self:HasUseEffect(id) or not self:ItemAvailable(id) then return end
+    local held = self.cooldownSwaps and self.cooldownSwaps[slot]
+    if held and (not held.default or held.id ~= id or held.backup ~= current) then held = nil end
+    if not held and current ~= id then return end
+    local other = db.defaults[from]
+    if not other or not self:ItemAvailable(other) or self.EXCLUSIVE_PARTNER[incoming.id] == other then
+        return
+    end
+    state = state or NewCooldownState(plan)
+    local finish = self:CooldownSwapWindow(state, id, current == id and slot or nil, held)
+    -- When both defaults are cooling, keep the usual Auto tie-breaker.
+    if finish and prefs[other] and Equipped(from) == other and self:HasUseEffect(other)
+        and self:CooldownSwapWindow(state, other, from) then finish = nil end
+    local keep = finish and (current == incoming.id
+        or self:CanReplaceDuringCooldown(state, id, finish, incoming.id))
+    if held and not keep and current == incoming.id and self:CooldownEffectActive(state, current, slot) then
+        keep, finish = true, held.finish
+    end
+    if keep then
+        plan[slot], plan[from] = incoming, nil
+        state.swaps[slot] = { default = true, id = id, backup = incoming.id, finish = finish }
+    elseif held then
+        state.swaps[slot] = held
+    end
+    return state
+end
+
+function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
+    local cleanses = {}
+    local plan = PriorityPlan(self, environment, instance, instanceID, exactOnly, allowed, cleanses)
+    local state
+    local function rotate(slot, id, isDefault)
+        if (self.db.suspend and self.db.suspend[slot]) or self:OnUsePick(slot) then return end
+        state = state or NewCooldownState(plan)
+        local current = Equipped(slot)
+        local held = self.cooldownSwaps and self.cooldownSwaps[slot]
+        if held and (held.id ~= id or held.backup ~= current) then held = nil end
+        local finish = self:CooldownSwapWindow(state, id, current == id and slot or nil, held)
+        local backup, rule
+        if finish then
+            backup, rule = CooldownBackup(self, state, plan, slot, id, finish, environment,
+                instance, instanceID, exactOnly, allowed, cleanses, isDefault, held)
+        end
+        if held and backup ~= current and self:CooldownEffectActive(state, current, slot) then
+            -- Don't cut short a buff the player just activated on the backup.
+            backup, rule, finish = current, held.rule, held.finish
+        end
+        if backup then
+            plan[slot] = rule
+            state.used[backup] = true
+            state.swaps[slot] = { default = isDefault, id = id, backup = backup, rule = rule, finish = finish }
+            if current == backup and rule and rule.swapOnCooldown then
+                self:WatchCooldown(state, backup, slot)
+            end
+        elseif held then
+            -- Retain the slot until a delayed restoration is confirmed.
+            state.swaps[slot] = held
+        end
+    end
+    -- Explicit defaults also need cooldown notifications when no rules match.
+    local db = self.db
+    if db.defaultCooldowns and next(db.defaultCooldowns) and db.cooldownReplacements then
+        for _, slot in ipairs(SLOTS) do
+            local id = db.defaults[slot]
+            local held = self.cooldownSwaps and self.cooldownSwaps[slot]
+            -- Returning to Automatic must not remove a backup with an active buff.
+            local active = held and held.default and held.id == id and held.rule
+                and held.rule.environment == "cooldown" and held.backup == Equipped(slot)
+            if not plan[slot] and id and db.defaultCooldowns[id] and (db.cooldownReplacements[id] or active)
+                and self:HasUseEffect(id) and self:ItemAvailable(id) then
+                rotate(slot, id, true)
+            end
+        end
+    end
+    state = PreferCoolingDefault(self, plan, state) or state
+    for _, slot in ipairs(SLOTS) do
+        local entry = plan[slot]
+        if entry and entry.environment ~= "cooldown" and entry.swapOnCooldown and self:SupportsCooldownSwap(entry) then
+            rotate(slot, entry.id)
+        end
+    end
+    return plan, state
 end
 
 function Trink:CurrentRulePlan()
@@ -1552,9 +1749,9 @@ end
 -- Only a riding rule that would actually win a slot can pause shared gear.
 -- Check this during equipment planning, never on the movement ticker.
 local function EquipmentRules(self, environment, instance, instanceID, exactOnly, blocked)
-    if not self.db.enabled then return {}, false end
+    if not self.db.enabled then return {} end
     if not environment.mountedBlocked then
-        return self:PlanRules(environment, instance, instanceID, exactOnly), false
+        return self:PlanRules(environment, instance, instanceID, exactOnly)
     end
     -- A new target can claim the same slot as the riding trinket. Compare
     -- against the loadout before targeting to decide whether to restore gear.
@@ -1567,7 +1764,7 @@ local function EquipmentRules(self, environment, instance, instanceID, exactOnly
     end
     riding.mountedBlocked = false
     local normalBG = riding.instanceType == "pvp" and self:HasBattlegroundRule(riding, instance, instanceID)
-    local normal = self:PlanRules(riding, instance, instanceID, normalBG)
+    local normal, cooldowns = self:PlanRules(riding, instance, instanceID, normalBG)
     environment.mountedBlocked = true
     local replan, pauseGear = environment.target ~= nil, false
     for _, slot in ipairs(SLOTS) do
@@ -1576,8 +1773,9 @@ local function EquipmentRules(self, environment, instance, instanceID, exactOnly
             if not blocked[slot] then pauseGear = true end
         end
     end
-    if not replan then return normal, false end
-    return self:PlanRules(environment, instance, instanceID, exactOnly), pauseGear
+    if not replan then return normal, cooldowns, false end
+    local plan, active = self:PlanRules(environment, instance, instanceID, exactOnly)
+    return plan, active, pauseGear
 end
 
 function Trink:Evaluate()
@@ -1606,7 +1804,8 @@ function Trink:Evaluate()
         end
     end
 
-    local rules, pauseGear = EquipmentRules(self, environment, instance, instanceID, battlegroundProfile, blocked)
+    local rules, cooldowns, pauseGear = EquipmentRules(self, environment, instance, instanceID, battlegroundProfile, blocked)
+    self:SetCooldownWatch(cooldowns)
     if self.priorityChanges and rules[13] and rules[14]
         and rules[13].id == Equipped(13) and rules[14].id == Equipped(14) then
         local changes = self.priorityChanges[rules[13].id]
@@ -1682,6 +1881,32 @@ function Trink:Evaluate()
     end
 end
 
+local function SlotStatus(slot, default, managed, note)
+    local current = Equipped(slot)
+    local hidden = issecretvalue and issecretvalue(current)
+    if hidden then current = nil end
+    local function item(id)
+        return ChatItemLink(slot, id, nil, "Unknown trinket") .. " (" .. id .. ")"
+    end
+
+    -- Show each item once, even when all three roles refer to the same trinket.
+    local text = current and item(current) or (hidden and "restricted" or "empty")
+    local labels = {}
+    if not default then labels[#labels + 1] = "no default"
+    elseif default == current then labels[#labels + 1] = "default" end
+    if not managed then labels[#labels + 1] = "unmanaged"
+    elseif managed == current then labels[#labels + 1] = "managed" end
+    if note then labels[#labels + 1] = note end
+    if #labels > 0 then text = text .. " - " .. table.concat(labels, ", ") end
+    if default and default ~= current then
+        text = text .. (default == managed and ". Default and managed: " or ". Default: ") .. item(default)
+    end
+    if managed and managed ~= current and managed ~= default then
+        text = text .. ". Managed: " .. item(managed)
+    end
+    return text
+end
+
 function Trink:Status()
     local env, key, zone, subzone, instance, instanceID = self:ReadEnvironment()
     local kind, related, creatureID, reason = self:TargetInfo()
@@ -1710,12 +1935,11 @@ function Trink:Status()
         "; auto " .. (self.db.enabled and "on" or "off") .. ".")
     if OnTaxi() then Print("Automatic swaps paused until the flight path ends.") end
     for _, slot in ipairs(SLOTS) do
-        local note = ""
-        if self:OnUsePick(slot) then note = " (equipped until used)"
-        elseif self.db.suspend[slot] == key then note = " (paused after manual change)" end
-        Print("Slot " .. (slot - 12) .. ": " .. tostring(Equipped(slot) or "empty") ..
-            "; default " .. tostring(self.db.defaults[slot] or "unset") ..
-            "; managed " .. tostring(self.db.managed[slot] or "no") .. note .. ".")
+        local note
+        if self:OnUsePick(slot) then note = "equipped until used"
+        elseif self.db.suspend[slot] == key then note = "paused after manual change" end
+        Print("Slot " .. (slot - 12) .. ": " ..
+            SlotStatus(slot, self.db.defaults[slot], self.db.managed[slot], note) .. ".")
     end
 end
 
@@ -1794,6 +2018,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
         TrinkDB.showSpeedOnBar = nil
         TrinkDB.defaults = type(TrinkDB.defaults) == "table" and TrinkDB.defaults or {}
+        TrinkDB.defaultCooldowns = type(TrinkDB.defaultCooldowns) == "table" and TrinkDB.defaultCooldowns or {}
+        TrinkDB.cooldownReplacements = type(TrinkDB.cooldownReplacements) == "table" and TrinkDB.cooldownReplacements or {}
         TrinkDB.items = Trink:NormalizeItems(TrinkDB.items,
             TrinkDB.argentDawnAreasMigrated ~= true)
         TrinkDB.argentDawnAreasMigrated = true

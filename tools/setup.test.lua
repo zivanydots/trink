@@ -85,7 +85,7 @@ assert(not button:IsShown() and not separator:IsShown() and hint:IsShown()
 click(panel.overrideTabs.enabled)
 checkSetupPrompt()
 assert(preview[13].itemID == 101 and preview[14].itemID == 102 and not panel.saveButton.enabled)
-preview[13].scripts.OnMouseUp(preview[13], "RightButton")
+clearDefault(preview[13])
 Trink:FinishOptions(true)
 load(TrinkDB, 103, 104)
 open()
@@ -166,7 +166,7 @@ end
 bags = { [0] = { 19141 } }
 click(button)
 assert(#Trink.db.items == 3 and not Trink:OptionsDirty(), "stale callback must not edit an existing list")
-preview[13].scripts.OnMouseUp(preview[13], "RightButton")
+clearDefault(preview[13])
 click(preview[13].emptyButton)
 left(13)
 assert(not Trink.db.defaults[13] and panel.message.text:find("already has a rule"))
@@ -424,29 +424,58 @@ local function checkRemove(row, locked)
     assert(remove:IsShown() and remove.text == "X" and remove:IsEnabled() == not locked
         and remove.alpha == (locked and .55 or 1), "only a recommended main rule has a dimmed, disabled X")
 end
-local function checkRecommended(caption, placesHeading)
-    assert(editor.recommendedRule:IsShown() and editor.recommendedRule.text == caption
-        and editor.recommendedRule:IsEnabled() and editor.recommendedRule.scripts.OnClick,
-        "expected a clickable recommendation: " .. caption)
-    local rule = editor.recommendedRule
-    assert(rule.width >= rule.label:GetStringWidth() and rule.anchorX + rule.width <= editor.kind.anchorX + editor.kind.width)
+local function menu(button)
+    return contextMenu(button, "OnClick", "LeftButton")
+end
+local function checkRuleMenu(activity, combatOptions)
+    local choices = menu(editor.kind)
+    local expected, sections = {}, 0
+    local function section(title, options)
+        if #expected > 0 then expected[#expected + 1] = "-" end
+        sections = sections + 1
+        assert(choices.titleAt[#expected + 1] == title, "expected " .. title .. " above its rule choices")
+        for _, label in ipairs(options) do
+            assert(type(choices[label]) == "function", "missing rule action: " .. label)
+            expected[#expected + 1] = label
+        end
+    end
+    section("Location", { "In a specific biome", "In a specific zone", "In a dungeon, raid or battleground",
+        "In Argent Dawn areas", "In a custom list of locations" })
+    local water = "While swimming or submerged"
+    section("Activity", activity and { activity, water } or { water })
+    if combatOptions then section("Combat", combatOptions) end
+    section("Other", { "No auto-equip rule" })
+    assert(#choices.titles == sections and table.concat(choices.order, "|") == table.concat(expected, "|"),
+        "only applicable rules, with one divider between visible groups")
+    return choices
+end
+local function checkRulePicker()
+    local rule = editor.kind
+    assert(not editor.recommendedRule and rule:IsShown() and rule:IsEnabled() and rule.scripts.OnClick)
+    assert(rule.label.text == rule.text and rule.label.width == rule.width - 20
+        and rule.width == math.min(216, math.ceil(rule.label:GetUnboundedStringWidth()) + 20),
+        "the rule type and recommendation use one clickable value with arrow space")
     rule.scripts.OnEnter(rule)
     assert(rule.label.textColor[2] == .82 and rule.label.textColor[3] == 0)
     rule.scripts.OnLeave(rule)
     assert(rule.label.textColor[2] == 1 and rule.label.textColor[3] == 1)
-    assert(not editor.kind:IsShown() and not editor.biome:IsShown() and not editor.conditionLabel:IsShown())
+end
+local function checkRecommended(caption, placesHeading)
+    checkRulePicker()
+    assert(editor.kind.text == caption, "expected a clickable recommendation: " .. caption)
+    assert(not editor.biome:IsShown() and not editor.conditionLabel:IsShown())
     assert(not editor.customise and not editor.resetRule:IsShown())
     checkRemove(editor.placeRows[1], true)
     checkAction(editor.placeRows[1], "Equip")
     assert(editor.extraHeading.text == placesHeading and editor.add:IsShown() and editor.extraPlace:IsShown())
 end
 local function checkCustom()
-    assert(editor.kind:IsShown() and not editor.recommendedRule:IsShown()
-        and editor.resetRule:IsShown() and editor.resetRule.text == "Reset to recommended")
+    checkRulePicker()
+    assert(editor.resetRule:IsShown() and editor.resetRule.text == "Reset to recommended")
     checkRemove(editor.placeRows[1], false)
 end
 checkRecommended("Running and swimming", restrictedHeading)
-checkHint(editor.recommendedRule, "Click to customise this rule.")
+checkHint(editor.kind, "Click to choose a rule.")
 checkHint(slider, "How long you must keep moving before this trinket equips.")
 click(editor.placeRows[1].remove) -- Invoke the callback even though a real click is disabled.
 assert(Trink.db.items[1].environment == "movement" and not Trink:OptionsDirty())
@@ -483,8 +512,9 @@ click(panel.rows[1].rule)
 checkRecommended("Running", restrictedHeading)
 assert(speedCheck:IsShown() and not speedCheck:GetChecked(), "the disabled Stopwatch keeps its own setting")
 assert(slider.value == 2 and editor.placeRows[1].place.text == "Running (2s)")
-click(editor.recommendedRule)
+checkRuleMenu("While running", { "Targeting a creature type" })["While running"]()
 checkCustom()
+assert(editor.kind.text == "Movement", "the custom rule value stays short after picking a descriptive option")
 checkHint(editor.resetRule, "Restore this trinket's recommended rule.")
 slider:SetValue(8)
 click(editor.done)
@@ -504,7 +534,7 @@ assert(speedCheck:GetChecked() and not TrinkDB.hiddenSpeedItems[260308] and Trin
     and not Trink:OptionsDirty(), "speed preferences survive save and reload")
 speedCheck:SetChecked(false)
 click(speedCheck)
-click(editor.recommendedRule)
+checkRuleMenu("While running or swimming", { "Targeting a creature type" })["While running or swimming"]()
 checkCustom()
 click(editor.placeRows[1].remove)
 assert(Trink.db.items[1].environment == "off", "unlocked main rule can be removed")
@@ -541,6 +571,29 @@ open()
 click(panel.rows[1].rule)
 local targetCheck = editor.unequipOnTarget
 checkRecommended("Mounted", restrictedHeading)
+do
+    local carrot = checkRuleMenu("While mounted") -- Riding rules have no Combat choices.
+    checkRecommended("Mounted", restrictedHeading)
+    assert(not Trink:OptionsDirty(), "opening the rule list must leave the recommendation locked")
+    combat = true
+    carrot["In a specific biome"]()
+    combat = false
+    checkRecommended("Mounted", restrictedHeading)
+    click(editor.done)
+    carrot["In a specific biome"]()
+    assert(not Trink:OptionsDirty(), "combat and a closed editor invalidate pending rule changes")
+    click(panel.rows[3].rule)
+    carrot["In a specific biome"]()
+    assert(slider:IsShown() and not Trink:OptionsDirty(), "a stale menu cannot edit another trinket")
+    click(editor.done)
+    click(panel.rows[1].rule)
+    menu(editor.kind)["In a specific biome"]()
+    checkCustom()
+    assert(editor.biome:IsShown() and editor.kind.text == "Biome" and Trink:OptionsDirty(),
+        "selecting a different rule type applies it immediately")
+    click(editor.resetRule)
+    checkRecommended("Mounted", restrictedHeading)
+end
 assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY < targetCheck.anchorY - targetCheck.height,
     "the speed checkbox starts on below the targeting option for Carrot")
 speedCheck:SetChecked(false)
@@ -695,12 +748,17 @@ for index, spec in ipairs({
     checkTabs(true)
     assert(not targetCheck:IsShown() and not slider:IsShown())
     assert(not speedCheck:IsShown(), "unrelated trinkets do not offer speed settings")
+    if spec[1] == "Removable debuff" then
+        checkRuleMenu(nil, { "Targeting a creature type", "When a debuff can be removed" })
+        checkRecommended(spec[1], spec[2])
+    end
     if spec[2] == "Also use in" then addZone("Tanaris", false, "Equip") end
     click(editor.done)
 end
 checkSummary(3, "Forest & Grassland", "Also in Tanaris")
 click(panel.rows[6].rule)
-assert(editor.kind:IsShown() and not editor.resetRule:IsShown() and not editor.recommendedRule:IsShown())
+checkRulePicker()
+assert(not editor.resetRule:IsShown())
 click(editor.kind)
 assert(editor.biome:IsShown() and not editor.resetRule:IsShown(), "unknown items keep the full editor")
 checkTabs(true)
@@ -722,10 +780,11 @@ reopenRose()
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 checkSummary(3, "Forest & Grassland", "Also in Tanaris")
 checkRecommended("Mounted in a desert", restrictedHeading)
-click(editor.recommendedRule)
+menu(editor.kind)["In a specific biome"]()
 checkCustom()
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
-assert(editor.biome:IsShown())
+assert(editor.biome:IsShown() and editor.biome.text == "Desert" and Trink.db.items[1].environment == "desert",
+    "choosing Biome on the recommended Rose reveals the current biome")
 assert(speedCheck:IsShown() and speedCheck.anchorY == targetCheck.anchorY
     and speedCheck.anchorX < targetCheck.anchorX and speedCheck.anchorY < editor.biome.anchorY,
     "custom Rose speed and enemy targeting controls fit side by side below the biome")
@@ -851,7 +910,9 @@ open()
 assert(Trink:AddItem(icon) and Trink.db.items[1].environment == "forest")
 click(panel.rows[1].rule)
 checkRecommended("Forest & Grassland", "Also use in")
-click(editor.recommendedRule)
+menu(editor.kind)["In a specific biome"]()
+checkCustom()
+assert(editor.biome:IsShown() and editor.biome.text == "Forest & Grassland")
 click(editor.biome)
 local iconBiome = Trink.db.items[1].environment
 assert(iconBiome ~= "forest")
@@ -888,21 +949,8 @@ do
         assert(GameTooltip.text == "Target" and GameTooltip.allLinesWhite)
         click(editor.done)
     end
-    local savedMenu = MenuUtil
-    local function menu(button)
-        local options = {}
-        MenuUtil = { CreateContextMenu = function(owner, build)
-            build(owner, {
-                CreateTitle = function() end,
-                CreateButton = function(_, label, choose) options[label] = choose end,
-            })
-        end }
-        click(button)
-        MenuUtil = savedMenu
-        return options
-    end
     click(panel.rows[4].rule)
-    menu(editor.kind).Target()
+    menu(editor.kind)["Targeting a creature type"]()
     local types = menu(editor.biome)
     for _, option in ipairs(Trink.TARGET_TYPES) do assert(types[option.label]) end
     types.Beast()
@@ -911,8 +959,7 @@ do
     click(editor.done)
     for index = 5, 6 do
         click(panel.rows[index].rule)
-        click(editor.recommendedRule)
-        assert(not menu(editor.kind).Target, "riding rules already have an enemy target option")
+        assert(not menu(editor.kind)["Targeting a creature type"], "riding rules already have an enemy target option")
         click(editor.done)
     end
     Trink:FinishOptions(true)
@@ -939,7 +986,7 @@ do
     checkSummary(1, Trink.TARGET_SUMMARIES.troll, "Only in 1 raid, 1 dungeon")
     checkAction(editor.placeRows[2], "Limit to")
     checkAction(editor.placeRows[3], "Limit to")
-    click(editor.recommendedRule)
+    menu(editor.kind)["Targeting a creature type"]()
     checkCustom()
     assert(editor.biome.text == "Troll" and editor.conditionLabel.text == "Creature type")
     click(editor.resetRule)
@@ -984,7 +1031,7 @@ assert(not Trink:HasBattlegroundRule(snowBG, "Alterac Valley", 30)
     "a matching location must never override a required biome")
 assert(not next(Trink:PlanRules({ snowy = true, zoneName = "Winterspring", instanceType = "none" }, "", nil, false)),
     "positive restrictions must narrow the required biome")
-click(editor.recommendedRule)
+menu(editor.kind)["In a specific biome"]()
 assert(not editor.tabs.raid:IsShown() and editor.extraHeading.text == restrictedHeading,
     "unlocking alone should not change which locations apply")
 click(editor.done)

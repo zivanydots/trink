@@ -11,11 +11,11 @@
 - **First setup.** Trink uses your equipped trinkets as defaults. Choose **Load all trinkets from bags** to add the remaining trinkets at once, or drag them in individually.
 - **Choose your defaults.** Drop a trinket into either default slot. When no rule applies, Trink returns to your defaults or restores the trinkets it displaced.
 - **Auto-equip rules.** The **Equip when** summary turns gold and shows details on hover. Extra places appear on a second line. Click the summary or **Configure rule...** to open the editor. The switch beside the heading controls auto-equip. The tabs on the right filter the list.
-- **Edit recommendations.** Recognised trinkets start with a recommended rule. Click its white text in the editor to change it. **Reset to recommended** brings it back.
+- **Choose a rule.** In the editor, click the value under **Equip when** to see the available choices grouped by **Location**, **Activity**, **Combat** and **Other**. Recognised trinkets start with a recommendation. **Reset to recommended** brings it back.
 - **Choose locations.** Trink hides tabs with no places in the required biome. Click **Here** to select the right tab and fill in your location, then click **Add**. Check **Active rules** to see where the trinket can equip.
 - **Movement.** Trink equips Hyjal Postal Clasp while running or swimming and Nifty Stopwatch while running on land. Set each delay from 1 to 10 seconds under **Equip when**. Both default to 2 seconds. Trink swaps back after 1 second at rest or immediately when you target a living hostile or neutral unit.
 - **Cleanse.** Equip Luffa for bleeds anywhere, or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket.
-- **Target.** Select an enemy before combat to equip Cursed Murloc Eye for Murlocs, Lichbane for Undead or Chained Essence of Eranikus for Trolls. Choose **Target** and a creature type to set up other trinkets. You activate on-use effects yourself.
+- **Target.** Select an enemy before combat to equip Cursed Murloc Eye for Murlocs, Lichbane for Undead or Chained Essence of Eranikus for Trolls. For other trinkets, choose **Targeting a creature type** and pick the type.
 - **Control priority.** Exact battleground selections come first, followed by matching targets and then places. Drag rows or use the **Priority** arrows to break ties. Click **Save** to apply the new order. Dimmed trinkets are backups or unavailable.
 - **Choose a slot.** Pin a rule to Slot 1 or Slot 2, or choose **Auto**. When swapping one trinket, Auto prefers to replace a passive item so your on-use trinket stays ready. If both have a Use ability or neither does, Auto replaces Slot 2.
 - **Keep manual choices.** Trink respects a trinket you change yourself until the relevant environment changes again. Missing items are skipped until they return to your bags or equipped slots.
@@ -26,11 +26,22 @@
 
 *Use **Also use in** to add Dire Maul to Rune of the Dawn's usual Argent Dawn areas.*
 
+## Swap trinkets during long cooldowns
+
+After Golden Banana's buff ends, Trink can equip Zarla's Snack Pouch in the same slot. If the Banana's rule still applies, Trink can re-equip it up to 30 seconds before its cooldown ends to allow for the equip delay.
+
+Cooldown swaps start **Off** for each trinket. Open a supported rule and click the value under **When on cooldown**, or right-click a default trinket and open **Swap to on cooldown**.
+
+- **Automatic** uses the next matching rule, then the slot's default. If a default is cooling down and nothing qualifies, it stays equipped.
+- **Pick a trinket** from your bags to use it even without a matching rule. If it is unavailable or shares the cooldown, Trink follows your normal rules. Specific battleground loadouts still take priority.
+
+Click **Done** if editing a rule, then **Save**. To change an enabled swap on the fly, right-click the slot on the Trink bar.
+
 ## A bar for the trinkets you are wearing
 
 The movable two-slot bar shows your **equipped** trinkets and their cooldowns. Click an icon to use its slot. Hover over a rule to preview the pair Trink would choose without changing what the buttons do.
 
-In **Settings → Keybindings**, click the key or **Unbound** beside a trinket, press a key combination and click **Save**. Use **X** to clear a binding. Keys stay with their slots when trinkets change.
+In **Settings → Keybindings**, click the key or **Unbound** beside a slot, press a key combination and click **Save**. Use **X** to clear a binding. Keys stay with their slots. **Currently equipped** shows which trinket each key will use.
 
 **Equip until used.** Outside combat, right-click either button to pick an on-use trinket from your bags. It stays in that slot across zone changes and battlegrounds. Activate it with a left-click or keybinding. Trink returns to your current rules or defaults when safe. To cancel, right-click and select **Return to normal**.
 
@@ -38,7 +49,7 @@ In **Settings → Keybindings**, click the key or **Unbound** beside a trinket, 
 
 Trinket tooltips show just the hovered item. Mount trinkets also show a breakdown of your speed bonuses.
 
-Click **Equip when** for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick or The Desert Rose to toggle **Show movement speed** for that trinket. The percentage on the icon follows your speed, fades after you stop and stays hidden on flight paths.
+Toggle **Show movement speed** for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick or The Desert Rose by opening its rule or right-clicking its default slot. The percentage on the icon follows your speed, fades after you stop and stays hidden on flight paths.
 
 ![Trink's two-slot button bar beside the player frame](docs/screenshots/two-slot-button-bar.png)
 
@@ -52,17 +63,17 @@ Equipping a pole adds a temporary button. Left-click it to restore your weapons 
 
 ## Riding gear and optional Buff Rag support
 
-With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. A **TR** badge marks defaults, favourites and trinkets with enabled or disabled rules in Blizzard's bags, bank and character sheet.
+With Carrot on a Stick or The Desert Rose equipped while mounted, Trink can equip carried boots with **Mithril Spurs** and gloves with **Enchant Gloves - Riding Skill**, then restore the displaced gear afterward. Its **RG** badge shows which riding pieces are available. A **TR** badge marks defaults, favourites, chosen cooldown backups and trinkets with enabled or disabled rules in Blizzard's bags, bank and character sheet.
 
 Carrot on a Stick works while mounted. The Desert Rose requires a mount and a desert area. Both start with **Unequip when targeting enemy** enabled, so targeting an enemy restores your usual gear without dismounting. Clear the target to re-equip your riding gear wherever the rule applies. You can turn this off for each trinket.
 
 Trink reports confirmed trinket and riding gear changes together in one chat line with clickable item links. You can turn those updates off in Button Bar settings.
 
-Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wow/addons/buffrag) installation is present, supported self-cleanse trinkets can also appear on Buff Rag's self frame; the **BR** badge shows the link's status.
+Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wow/addons/buffrag) installation is present, supported self-cleanse trinkets can also appear on Buff Rag's self frame. The **BR** badge shows the link's status.
 
 ## Install and start
 
-1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.53 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.53/Trink-0.2.53-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install [Trink on CurseForge](https://www.curseforge.com/wow/addons/trink), or download the [v0.2.54 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.54/Trink-0.2.54-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, set your defaults, drag trinkets into **Auto-equip rules**, configure their rules, and click **Save**.
 
@@ -73,14 +84,14 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 | Command | Action |
 | --- | --- |
 | `/trink` | Open or close Trink's settings. |
-| `/trink status` or `/trink where` | Show location, biome, target type and trinket state. |
+| `/trink status` or `/trink where` | Show the **Where am I?** report with location, biome, target type and clickable trinket names with item IDs. |
 | `/trink timing` | Check when the last Movement swap was requested, confirmed and shown on the bar. |
 | `/trink on` or `/trink off` | Turn conditional swaps on or off. |
 | `/trink forget` | Leave the current gear equipped and stop managing it until conditions change. |
 
 ## Compatibility and development
 
-Trink v0.2.53 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.54 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](Trink/README.md) explains matching, recovery, and settings. The four local test suites are `tools/trink.test.cjs`, `tools/item-badges.test.cjs`, `tools/auto-slots.test.cjs`, and `tools/mounted-gear.test.cjs`.
 

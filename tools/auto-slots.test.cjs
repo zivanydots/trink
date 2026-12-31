@@ -349,8 +349,9 @@ advance(3)
 expectPair(111, 112, 'no forced exchange across different rule priorities')
 `, 'Auto slot planner checks');
 
+run(fs.readFileSync(path.join(__dirname, 'cooldown.test.lua'), 'utf8'), '@cooldown.test.lua');
 run(fs.readFileSync(path.join(__dirname, 'cleanse.test.lua'), 'utf8'), '@cleanse.test.lua');
 run(fs.readFileSync(path.join(__dirname, 'movement.test.lua'), 'utf8'), '@movement.test.lua');
 run(fs.readFileSync(path.join(__dirname, 'target.test.lua'), 'utf8'), '@target.test.lua');
 assert.ok(true);
-process.stdout.write('Auto slot planner, Cleanse, Movement, Feign Death and Target checks passed.\n');
+process.stdout.write('Auto slots, cooldown backups, Cleanse, Movement, Feign Death and Target checks passed.\n');

@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.53\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.53');
+if (!/^## Version: 0\.2\.54\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.54');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -242,6 +242,11 @@ function Widget:IsShown() return self.shown end
 function Widget:IsMouseOver() return self.mouseOver ~= false end
 function Widget:SetShown(value) if value then self:Show() else self:Hide() end end
 function Widget:SetFontString(label) self.fontString = label end
+function Widget:GetFontString() return self.fontString or self end
+function Widget:GetUnboundedStringWidth()
+  local text, icons = (self.text or ""):gsub("|T.-|t", "")
+  return #text * 6 + icons * 16
+end
 function Widget:SetText(value)
   self.text = value
   if self.fontString then self.fontString:SetText(value) end
@@ -416,6 +421,67 @@ function LibStub(name)
   if name == "LibDataBroker-1.1" then return dataBroker end
   if name == "LibDBIcon-1.0" then return dbIcon end
 end
+local function menuItems()
+  local menu = { order = {}, titles = {}, titleAt = {}, tooltips = {} }
+  local function description(label, option)
+    function option:SetTooltip(callback) menu.tooltips[label] = callback end
+    return option
+  end
+  function menu:CreateTitle(name)
+    self.title = self.title or name
+    self.titles[#self.titles+1] = name
+    self.titleAt[#self.order+1] = name
+  end
+  function menu:SetScrollMode(height) self.scrollHeight = height end
+  function menu:CreateCheckbox(label, selected, toggle)
+    self.order[#self.order+1] = label
+    self[label] = { selected = selected, toggle = toggle }
+    return self[label]
+  end
+  function menu:CreateRadio(label, selected, choose)
+    self.order[#self.order+1] = label
+    self[label] = { selected = selected, choose = choose }
+    return description(label, self[label])
+  end
+  function menu:CreateDivider() self.order[#self.order+1] = "-" end
+  function menu:CreateButton(label, choose)
+    self.order[#self.order+1] = label
+    local child = menuItems()
+    self[label] = choose or child
+    return description(label, child)
+  end
+  return menu
+end
+function contextMenu(widget, trigger, mouse)
+  local saved, menu = MenuUtil
+  MenuUtil = { CreateContextMenu = function(owner, build)
+    assert(owner == widget)
+    menu = menuItems()
+    build(owner, menu)
+  end }
+  widget.scripts[trigger](widget, mouse)
+  MenuUtil = saved
+  return menu
+end
+function defaultMenu(preview)
+  local id = Trink.db.defaults[preview.slot]
+  local menu = contextMenu(preview, "OnMouseUp", "RightButton")
+  assert(Trink.db.defaults[preview.slot] == id, "right-click should not clear a default")
+  return menu
+end
+function menuItemLabel(id)
+  return "|T" .. C_Item.GetItemIconByID(id) .. ":16:16|t  " .. C_Item.GetItemNameByID(id)
+end
+function checkItemHover(menu, label, id, detail)
+  if not menu.Off then assert(not menu.tooltips.Automatic, "Automatic has no trinket tooltip") end
+  GameTooltip:SetText("previous item")
+  menu.tooltips[label](GameTooltip)
+  assert(GameTooltip.text == C_Item.GetItemNameByID(id) and not GameTooltip.link
+    and GameTooltip.lines:find(detail, 1, true), "hover shows details for just this trinket")
+end
+function clearDefault(preview)
+  defaultMenu(preview)["Clear slot"]()
+end
 `;
 
 function mockWorld() {
@@ -523,6 +589,590 @@ end
   } finally {
     lua.lua_close(movement);
   }
+}
+
+// Start with an empty item cache so a passive or uncached item cannot inherit
+// the previously edited trinket's cooldown picker in the shared rule editor.
+const cooldownUI = mockWorld();
+try {
+  run(cooldownUI, `
+local banana, icon, watch, luffa, delayed, pouch = 270226, 270276, 2820, 19141, 600, 276744
+local tooltip, loaded = C_TooltipInfo.GetItemByID, false
+C_TooltipInfo.GetItemByID = function(id)
+  if id == icon then return { lines = { { leftText = "Icon" }, { leftText = "Equip: Passive" } } } end
+  if id == delayed and not loaded then return { lines = { { leftText = "Loading" } } } end
+  return tooltip(id)
+end
+bag = { banana, icon, watch, luffa, delayed, pouch }
+TrinkDB = { items = {
+  { id = banana, environment = "forest", slotMode = "auto" },
+  { id = icon, environment = "forest", slotMode = "auto" },
+  { id = watch, environment = "movement", slotMode = "auto" },
+  { id = luffa, environment = "cleanse", slotMode = "auto" },
+  { id = delayed, environment = "water", slotMode = "auto" },
+} }
+local function click(button) button.scripts.OnClick(button) end
+local function open()
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  Trink:TogglePanel()
+  click(TrinkOptions.rows[1].rule)
+  assert(not Trink:OptionsDirty())
+end
+open()
+local editor, save = TrinkOptions.ruleEditor, TrinkOptions.saveButton
+local picker, label, pouchName = editor.cooldownReplacement, editor.replacementLabel, menuItemLabel(pouch)
+local function choices(expected)
+  local menu = contextMenu(picker, "OnClick", "LeftButton")
+  assert(menu.title == "When on cooldown" and #menu.titles == 1
+    and menu.order[1] == "Off" and menu.order[2] == "Automatic" and not menu["Swap to on cooldown"],
+    "the rule picker opens directly onto the cooldown choices")
+  if expected then
+    assert(menu[expected] and menu[expected].selected(), "expected the selected rule option " .. expected)
+    for _, item in ipairs(menu.order) do
+      assert(menu[item].choose and (not not menu[item].selected()) == (item == expected), "exactly one rule option must be selected")
+    end
+  end
+  return menu
+end
+local function checkPickerPlacement()
+  assert(label:IsShown() and label:GetText() == "When on cooldown" and picker:IsShown()
+    and label.anchorX >= 12 and picker.anchorX >= 12
+    and picker.anchorX + picker.width <= editor.width - 12 and picker.width <= 236
+    and picker.anchorY - picker.height > editor.topDivider.anchorY,
+    "keep the cooldown label and button inside the editor above the divider")
+  assert(picker.label and picker.label:GetText() == picker:GetText()
+    and picker.width == math.min(236, math.ceil(picker.label:GetUnboundedStringWidth()) + 20)
+    and picker.label.width == picker.width - 20,
+    "the clickable value fits its text and reserves room for the dropdown arrow")
+  if not editor.biome:IsShown() then
+    assert(label.anchorX == 244 and picker.anchorX == 244
+      and label.anchorY == -45 and picker.anchorY == -62
+      and label.anchorY == editor.ruleLabel.anchorY and picker.anchorY == editor.kind.anchorY,
+      "align When on cooldown with Equip when beside the recommended rule")
+  elseif not editor.showMovementSpeed:IsShown() then
+    assert(label.anchorX == 12 and picker.anchorX > label.anchorX + label:GetStringWidth()
+      and math.abs(label.anchorY - picker.anchorY) <= 8 and picker.anchorY < editor.biome.anchorY - editor.biome.height,
+      "a custom biome puts When on cooldown inline on the next row")
+  else
+    local speed = editor.showMovementSpeed
+    assert(speed.anchorX == 12 and label.anchorX == 244 and picker.anchorX == 244
+      and speed.anchorX + speed.width + speed.caption:GetStringWidth() < label.anchorX
+      and speed.anchorY < editor.biome.anchorY - editor.biome.height
+      and label.anchorY < editor.biome.anchorY - editor.biome.height and picker.anchorY < label.anchorY,
+      "custom Stopwatch speed and cooldown options share the space below the biome")
+  end
+end
+assert(not editor.swapOnCooldown and picker:GetText() == "Off",
+  "a single compact picker replaces the checkbox and starts Off")
+checkPickerPlacement()
+local offWidth = picker.width
+local function checkPickerColour(green, blue)
+  local color = picker.label.textColor
+  assert(color and color[1] == 1 and color[2] == green and color[3] == blue,
+    "the cooldown value is white at rest and gold while hovered")
+end
+checkPickerColour(1, 1)
+picker.scripts.OnEnter(picker)
+checkPickerColour(.82, 0)
+assert(GameTooltip:GetOwner() == picker and GameTooltip.text == label:GetText()
+  and GameTooltip.lines ~= "" and GameTooltip.allLinesWhite)
+picker.scripts.OnLeave(picker)
+checkPickerColour(1, 1)
+assert(not GameTooltip:IsShown())
+picker.scripts.OnEnter(picker)
+picker:Hide()
+checkPickerColour(1, 1)
+assert(not GameTooltip:IsShown(), "hiding a hovered picker dismisses its help")
+picker:Show()
+local menu = choices("Off")
+assert(menu[pouchName] and not menu[menuItemLabel(banana)] and not menu[C_Item.GetItemNameByID(banana)],
+  "a rule can pick a bag trinket without a rule, but never itself")
+assert(#menu.order == 7)
+for index, id in ipairs({ luffa, icon, pouch, watch, delayed }) do
+  assert(menu.order[index + 2] == menuItemLabel(id), "the rule picker lists trinkets alphabetically with icons")
+end
+checkItemHover(menu, menuItemLabel(icon), icon, "Equip: Passive")
+checkItemHover(menu, pouchName, pouch, "Use: Test effect " .. pouch)
+GameTooltip:SetText("Automatic")
+menu.tooltips.Automatic(GameTooltip)
+assert(GameTooltip.lines:find("matching rule", 1, true) and GameTooltip.allLinesWhite,
+  "the rule's Automatic option explains the normal priority fallback")
+combat = true
+menu.Automatic.choose()
+menu[pouchName].choose()
+combat = false
+assert(not Trink.db.items[1].swapOnCooldown and not Trink.db.cooldownReplacements[banana]
+  and not Trink:OptionsDirty() and picker:GetText() == "Off", "combat locks an open rule picker")
+choices("Off").Automatic.choose()
+assert(Trink.db.items[1].swapOnCooldown and not TrinkDB.items[1].swapOnCooldown and save.enabled
+  and picker:GetText() == "Automatic" and not Trink.db.cooldownReplacements[banana])
+local automaticWidth = picker.width
+assert(automaticWidth > offWidth, "the picker widens from Off to Automatic")
+checkPickerPlacement()
+choices("Automatic").Off.choose()
+assert(not Trink:OptionsDirty() and not save.enabled, "undoing the opt-in must leave the draft clean")
+choices("Off")[pouchName].choose()
+assert(picker:GetText() == pouchName and Trink.db.items[1].swapOnCooldown and not TrinkDB.items[1].swapOnCooldown
+  and Trink.db.cooldownReplacements[banana] == pouch and not TrinkDB.cooldownReplacements[banana],
+  "choosing the Pouch directly from Off enables the editable Banana rule")
+checkPickerPlacement()
+assert(picker.width > automaticWidth, "make room for the selected trinket and icon")
+local previousName = C_Item.GetItemNameByID
+C_Item.GetItemNameByID = function(id)
+  if id == pouch then return string.rep("Long item name ", 5) end
+  return previousName(id)
+end
+editor:Refresh()
+checkPickerPlacement()
+assert(picker.width == 236, "long names use the available width without displacing the arrow")
+C_Item.GetItemNameByID = previousName
+editor:Refresh()
+local getIcon, secret = C_Item.GetItemIconByID, {}
+function issecretvalue(value) return value == secret end
+C_Item.GetItemIconByID = function(id)
+  if id == pouch then return secret end
+  if id ~= icon then return getIcon(id) end
+end
+local fallback = choices()
+assert(fallback[C_Item.GetItemNameByID(icon)] and fallback[C_Item.GetItemNameByID(pouch)],
+  "when an icon is missing or private the item name remains selectable")
+editor:Refresh()
+assert(picker:GetText() == C_Item.GetItemNameByID(pouch), "the selected option also tolerates private icons")
+C_Item.GetItemIconByID, issecretvalue = getIcon, nil
+editor:Refresh()
+local ruleTypes = contextMenu(editor.kind, "OnClick", "LeftButton")
+assert(ruleTypes.title == "Location" and not editor.biome:IsShown() and not editor.resetRule:IsShown()
+  and picker:GetText() == pouchName, "opening the recommended rule menu leaves the cooldown choice in place")
+ruleTypes["In a specific biome"]()
+assert(editor.biome:IsShown() and editor.biome:GetText() == "Forest & Grassland"
+  and editor.biome.label.width + 20 == editor.biome.width and picker:GetText() == pouchName,
+  "customising preserves the chosen trinket and exposes the current biome dropdown")
+checkPickerPlacement()
+click(editor.resetRule)
+checkPickerPlacement()
+click(editor.done)
+assert(not TrinkDB.items[1].swapOnCooldown and not TrinkDB.cooldownReplacements[banana], "Done alone must not commit a rule")
+click(save)
+assert(TrinkDB.items[1].swapOnCooldown and TrinkDB.cooldownReplacements[banana] == pouch and not Trink:OptionsDirty())
+Trink:FinishOptions(false)
+open()
+assert(Trink.db.items[1].swapOnCooldown and picker:IsShown() and picker:GetText() == pouchName,
+  "the per-item settings survive saving and reloading")
+choices(pouchName).Automatic.choose()
+assert(Trink.db.items[1].swapOnCooldown and not Trink.db.cooldownReplacements[banana]
+  and picker:GetText() == "Automatic" and save.enabled,
+  "Automatic restores the old replacement behaviour without disabling cooldown swapping")
+choices("Automatic")[pouchName].choose()
+assert(not Trink:OptionsDirty())
+local stale = choices(pouchName)
+click(editor.done)
+stale.Off.choose()
+assert(not Trink:OptionsDirty(), "closing the rule editor invalidates its open picker")
+for i = 2, 5 do
+  click(TrinkOptions.rows[i].rule)
+  assert(not label:IsShown() and not picker:IsShown(), "hide cooldown swapping for passive, self-managed and unknown effects")
+  stale.Automatic.choose()
+  assert(not contextMenu(picker, "OnClick", "LeftButton"), "an unsupported item cannot open a stale picker")
+  assert(not Trink:OptionsDirty(), "a stale click cannot edit an unsupported rule")
+  if i == 5 then
+    assert(editor.events.GET_ITEM_INFO_RECEIVED)
+    loaded = true
+    editor.scripts.OnEvent(editor, "GET_ITEM_INFO_RECEIVED", banana, true)
+    assert(not picker:IsShown(), "ignore unrelated item data")
+    editor.scripts.OnEvent(editor, "GET_ITEM_INFO_RECEIVED", delayed, true)
+    assert(picker:IsShown() and label:IsShown() and picker:GetText() == "Off" and not editor.events.GET_ITEM_INFO_RECEIVED,
+      "show the independent option when item data arrives and stop watching the event")
+  end
+  click(editor.done)
+end
+click(TrinkOptions.rows[1].rule)
+choices(pouchName).Off.choose()
+assert(picker:GetText() == "Off" and picker.width == offWidth and not Trink.db.items[1].swapOnCooldown
+  and not Trink.db.cooldownReplacements[banana] and TrinkDB.items[1].swapOnCooldown
+  and TrinkDB.cooldownReplacements[banana] == pouch and save.enabled, "Off clears the draft choice and opt-in")
+click(editor.done)
+click(TrinkOptions.rows[3].rule)
+contextMenu(editor.kind, "OnClick", "LeftButton")["In a specific biome"]()
+assert(editor.biome:IsShown() and editor.showMovementSpeed:IsShown() and picker:GetText() == "Off")
+checkPickerPlacement()
+choices("Off").Automatic.choose()
+assert(Trink.db.items[3].swapOnCooldown and not Trink.db.items[1].swapOnCooldown)
+checkPickerPlacement()
+stale[pouchName].choose()
+assert(not Trink.db.cooldownReplacements[watch] and picker:GetText() == "Automatic",
+  "a menu opened for the Banana cannot set a different rule's replacement")
+choices("Automatic")[pouchName].choose()
+assert(Trink.db.cooldownReplacements[watch] == pouch)
+checkPickerPlacement()
+Trink:FinishOptions(false)
+assert(TrinkDB.items[1].swapOnCooldown and not TrinkDB.items[3].swapOnCooldown,
+  "discarding the opt-out restores the saved setting on that trinket alone")
+assert(TrinkDB.cooldownReplacements[banana] == pouch and not TrinkDB.cooldownReplacements[watch],
+  "discarding restores saved replacement choices")
+`, 'Cooldown swap rule editor');
+} finally {
+  lua.lua_close(cooldownUI);
+}
+
+const defaultCooldownUI = mockWorld();
+try {
+  run(defaultCooldownUI, `
+local pouch, shard, passive, banana, boots = 276744, 20534, 503, 270226, 601
+local name = menuItemLabel
+local getIcon = C_Item.GetItemIconByID
+C_Item.GetItemIconByID = function(id)
+  if id == banana then return "z-last-texture" end
+  return getIcon(id)
+end
+local instant = C_Item.GetItemInfoInstant
+C_Item.GetItemInfoInstant = function(id)
+  if id == boots then return id, nil, nil, "INVTYPE_FEET" end
+  return instant(id)
+end
+inventory[13], inventory[14], bag = pouch, shard, { passive, banana, boots, banana, pouch, shard }
+TrinkDB = { defaults = { [13] = pouch, [14] = shard } }
+local function open()
+  frame.script(frame, "ADDON_LOADED", "Trink")
+  Trink:TogglePanel()
+  assert(not Trink:OptionsDirty())
+end
+open()
+local previews, save = {}, TrinkOptions.saveButton
+assert(not TrinkOptions.defaultCooldownChecks, "keep checkbox controls off the main window")
+for _, widget in ipairs(widgets) do
+  if rawget(widget, "emptyButton") then previews[widget.slot] = widget end
+end
+local first, second = previews[13], previews[14]
+local cooldown = "Swap to on cooldown"
+local function choices(preview)
+  local root = defaultMenu(preview)
+  assert(#root.titles == 1 and root.title == C_Item.GetItemNameByID(preview.itemID))
+  assert(table.concat(root.order, "|") == cooldown .. "|-|Clear slot" and not root.scrollHeight,
+    "keep the item name and a single cooldown submenu above Clear slot")
+  local child = root[cooldown]
+  assert(#child.titles == 0 and child.Off and child.Automatic,
+    "cooldown choices are immediately available in a pop-out without another heading")
+  return child
+end
+local function selected(preview, expected)
+  local menu = choices(preview)
+  assert(menu[expected] and menu[expected].selected(), "expected the selected default option " .. expected)
+  for _, label in ipairs(menu.order) do
+    local option = menu[label]
+    if type(option) == "table" and option.choose and label ~= expected then
+      assert(not option.selected(), "only one cooldown choice may be selected")
+    end
+  end
+  return menu
+end
+for _, preview in pairs(previews) do
+  preview.scripts.OnEnter(preview)
+  assert(GameTooltip:GetOwner() == preview and GameTooltip.lines:find("Right-click for trinket options.", 1, true))
+  local menu = selected(preview, "Off")
+  assert(not GameTooltip:IsShown())
+  assert(table.concat(menu.order, "|") == table.concat({"Off", "Automatic", name(banana), name(passive)}, "|"),
+    "show each bag trinket once in plain-name order, skipping the source, other default and non-trinkets")
+  GameTooltip:SetText("Automatic")
+  menu.tooltips.Automatic(GameTooltip)
+  assert(GameTooltip.text == "Automatic" and GameTooltip.lines ~= "" and GameTooltip.allLinesWhite,
+    "Automatic explains the default behaviour instead of showing an item's details")
+  checkItemHover(menu, name(passive), passive, "Trinket detail 2")
+  checkItemHover(menu, name(banana), banana, "Use: Test effect " .. banana)
+end
+local originalBag = bag
+bag = {}
+for i = 1, 10 do bag[i] = 6000 + i end
+local short = choices(first)
+assert(#short.order == 12 and not short.scrollHeight, "twelve child options fit without scrolling")
+bag[11] = banana
+local clock = C_Item.GetItemCooldown
+C_Item.GetItemCooldown = function(id)
+  if id == banana then return GetTime(), 125, 1 end
+  return 0, 0, 1
+end
+local long, timed = choices(first), name(banana) .. "  |cffffcc662:05|r"
+assert(#long.order == 13 and long.scrollHeight == 12 * 22 and long[timed],
+  "scroll the child alone past twelve options, counting Off and Automatic and retaining cooldowns")
+checkItemHover(long, timed, banana, "Use: Test effect " .. banana)
+bag, C_Item.GetItemCooldown = originalBag, clock
+local stale = defaultMenu(first)
+combat = true
+stale[cooldown].Automatic.choose()
+stale[cooldown][name(banana)].choose()
+stale["Clear slot"]()
+combat = false
+selected(first, "Off")
+assert(not Trink:OptionsDirty(), "combat blocks menu edits")
+choices(first)[name(banana)].choose()
+selected(first, name(banana))
+selected(second, "Off")
+assert(Trink.db.defaultCooldowns[pouch] and Trink.db.cooldownReplacements[pouch] == banana
+  and not TrinkDB.defaultCooldowns[pouch] and not TrinkDB.cooldownReplacements[pouch] and save.enabled,
+  "choosing a bag trinket enables swapping in one step, on this default only")
+local active = choices(first)
+combat = true
+active.Off.choose()
+active.Automatic.choose()
+active[name(passive)].choose()
+combat = false
+selected(first, name(banana))
+choices(first).Off.choose()
+selected(first, "Off")
+assert(not Trink.db.defaultCooldowns[pouch] and not Trink.db.cooldownReplacements[pouch]
+  and not save.enabled and not Trink:OptionsDirty(), "Off clears both settings and undoing the opt-in leaves the draft clean")
+choices(first).Automatic.choose()
+selected(first, "Automatic")
+assert(Trink.db.defaultCooldowns[pouch] and not Trink.db.cooldownReplacements[pouch] and save.enabled,
+  "Automatic alone enables normal cooldown swaps")
+save.scripts.OnClick(save)
+assert(TrinkDB.defaultCooldowns[pouch] and not TrinkDB.defaultCooldowns[shard] and not Trink:OptionsDirty())
+choices(first)[name(banana)].choose()
+assert(Trink.db.cooldownReplacements[pouch] == banana and not TrinkDB.cooldownReplacements[pouch]
+  and save.enabled, "a default replacement by itself enables Save and remains staged")
+choices(first).Automatic.choose()
+selected(first, "Automatic")
+assert(not Trink:OptionsDirty() and not save.enabled and not Trink.db.cooldownReplacements[pouch])
+choices(first)[name(banana)].choose()
+save.scripts.OnClick(save)
+assert(TrinkDB.cooldownReplacements[pouch] == banana and not Trink:OptionsDirty())
+stale = defaultMenu(first)
+Trink:FinishOptions(false)
+stale[cooldown].Off.choose()
+stale["Clear slot"]()
+stale[cooldown].Automatic.choose()
+assert(TrinkDB.defaultCooldowns[pouch] and TrinkDB.defaults[13] == pouch
+  and TrinkDB.cooldownReplacements[pouch] == banana, "closed menu cannot edit saved defaults")
+open()
+selected(first, name(banana))
+selected(second, "Off")
+stale[cooldown][name(passive)].choose()
+assert(not Trink:OptionsDirty(), "reopening settings does not reactivate a previous draft's choices")
+local savedBag = bag
+bag = { passive }
+inventory[13] = banana
+selected(first, name(banana) .. " (equipped)")
+inventory[13] = pouch
+local missing = selected(first, name(banana) .. " (not carried)")
+missing.Automatic.choose()
+assert(not selected(first, "Automatic")[name(banana)], "a missing saved choice remains clearable")
+bag = savedBag
+choices(first)[name(banana)].choose()
+assert(not Trink:OptionsDirty(), "reopening the picker detects the returned bag item")
+stale = defaultMenu(first)
+assert(Trink:SetDefault(14, pouch))
+stale[cooldown].Off.choose()
+stale["Clear slot"]()
+stale[cooldown].Automatic.choose()
+stale[cooldown][name(passive)].choose()
+selected(second, name(banana))
+selected(first, "Off")
+assert(not Trink.db.cooldownReplacements[shard] and not Trink.db.defaultCooldowns[shard],
+  "a default's replacement follows the trinket and stale menu actions are ignored")
+choices(second)[name(passive)].choose()
+assert(Trink.db.cooldownReplacements[pouch] == passive and not Trink.db.cooldownReplacements[shard])
+assert(Trink.db.defaults[13] == shard and Trink.db.defaults[14] == pouch)
+second.scripts.OnMouseUp(second, "LeftButton")
+assert(CharacterFrame:IsShown() and bagOpens == 1)
+second.scripts.OnMouseUp(second, "LeftButton")
+assert(not CharacterFrame:IsShown() and bagCloses == 1)
+selected(second, name(passive))
+clearDefault(second)
+assert(not Trink.db.defaults[14] and not defaultMenu(second), "empty defaults have no context menu")
+cursorKind, cursorID = "item", passive
+second.scripts.OnReceiveDrag(second)
+local passiveMenu = defaultMenu(second)
+assert(not cursorKind and Trink.db.defaults[14] == passive and #passiveMenu.titles == 1
+  and table.concat(passiveMenu.order, "|") == "Clear slot", "passive defaults only offer Clear slot")
+passiveMenu["Clear slot"]()
+assert(not Trink.db.defaults[14] and Trink.db.defaults[13] == shard)
+choices(first).Automatic.choose()
+Trink:FinishOptions(false)
+assert(TrinkDB.defaults[13] == pouch and TrinkDB.defaults[14] == shard
+  and TrinkDB.defaultCooldowns[pouch] and not TrinkDB.defaultCooldowns[shard]
+  and TrinkDB.cooldownReplacements[pouch] == banana, "discard restores slots and preferences")
+open()
+assert(Trink:AddItem(pouch))
+TrinkOptions.rows[1].rule.scripts.OnClick(TrinkOptions.rows[1].rule)
+local picker = TrinkOptions.ruleEditor.cooldownReplacement
+assert(picker:IsShown() and picker:GetText() == "Off" and Trink.db.cooldownReplacements[pouch] == banana,
+  "a newly added rule starts Off even for a previously configured default")
+local targets = contextMenu(picker, "OnClick", "LeftButton")
+assert(targets.Off.selected() and not targets[name(banana)].selected())
+targets[name(banana)].choose()
+assert(picker:GetText() == name(banana) and Trink.db.items[1].swapOnCooldown,
+  "after moving a default to a rule its previous replacement can be selected in one step")
+Trink:FinishOptions(false)
+`, 'Default cooldown controls');
+} finally {
+  lua.lua_close(defaultCooldownUI);
+}
+
+const barCooldownUI = mockWorld();
+try {
+  run(barCooldownUI, `
+local pouch, shard, banana, passive = 276744, 20534, 270226, 503
+local name, submenu = menuItemLabel, "Swap to on cooldown"
+inventory[13], inventory[14], bag = pouch, shard, { banana, passive }
+TrinkDB = { defaults = { [13] = pouch, [14] = shard }, defaultCooldowns = { [pouch] = true },
+  items = { { id = banana, environment = "forest", slotMode = "auto", enabled = true, swapOnCooldown = true } } }
+frame.script(frame, "ADDON_LOADED", "Trink")
+for _, widget in ipairs(widgets) do
+  if widget ~= frame and rawget(widget, "events") and widget.events.ADDON_LOADED then
+    widget.scripts.OnEvent(widget, "ADDON_LOADED", "Trink")
+  end
+end
+local function barMenu(slot) return contextMenu(Trink.barButtons[slot], "PostClick", "RightButton") end
+local menu = barMenu(13)
+assert(menu[submenu].Automatic.selected() and menu[submenu][name(passive)] and menu[submenu][name(banana)])
+local bananaLabel = "|Titem-icon-270226:16:16|t  item 270226"
+assert(menu[bananaLabel] and menu[submenu][bananaLabel] and menu[submenu][name(passive)],
+  "the bar's equip-until-used action and cooldown replacement use identical 16px icon labels")
+local clock = C_Item.GetItemCooldown
+C_Item.GetItemCooldown = function(id)
+  if id == banana then return GetTime(), 125, 1 end
+  return 0, 0, 1
+end
+local timed, label = barMenu(13), bananaLabel .. "  |cffffcc662:05|r"
+assert(timed[label] and timed[submenu][label] and timed[submenu][name(passive)] and timed[submenu].Automatic,
+  "both menus show the same remaining time, leaving passive trinkets and Automatic unchanged")
+checkItemHover(timed, label, banana, "Use: Test effect " .. banana)
+checkItemHover(timed[submenu], label, banana, "Use: Test effect " .. banana)
+checkItemHover(timed[submenu], name(passive), passive, "Trinket detail 2")
+C_Item.GetItemCooldown = clock
+assert(not barMenu(14)[submenu] and table.concat(menu.order, "|"):find(name(banana), 1, true),
+  "only opted-in items get the extra submenu and the original equip-until-used menu remains")
+menu[submenu][name(passive)].choose()
+assert(TrinkDB.cooldownReplacements[pouch] == passive and inventory[13] == pouch and not Trink:OnUsePick(13),
+  "a bar preference saves immediately without an equip-until-used pick")
+local stale = barMenu(13)[submenu]
+Trink:TogglePanel()
+stale.Automatic.choose()
+assert(TrinkDB.cooldownReplacements[pouch] == passive, "an old bar action cannot bypass an open draft")
+barMenu(13)[submenu][name(banana)].choose()
+assert(Trink.db.cooldownReplacements[pouch] == banana and TrinkDB.cooldownReplacements[pouch] == passive
+  and TrinkOptions.saveButton.enabled, "changes made while editing belong to the draft")
+Trink:FinishOptions(false)
+assert(barMenu(13)[submenu][name(passive)].selected())
+inventory[13], bag = passive, { pouch, banana }
+Trink.cooldownSwaps = { [13] = { id = pouch, backup = passive, default = true } }
+local held = barMenu(13)[submenu]
+assert(held[name(passive) .. " (equipped)"].selected() and not held[name(pouch)],
+  "a temporary replacement still edits the original's preference")
+held[name(banana)].choose()
+assert(TrinkDB.cooldownReplacements[pouch] == banana and not TrinkDB.cooldownReplacements[passive])
+Trink.cooldownSwaps = nil
+inventory[13], bag = banana, { pouch, passive }
+held.Automatic.choose()
+assert(TrinkDB.cooldownReplacements[pouch] == banana, "stale action after the slot changed")
+local rule = barMenu(13)[submenu]
+assert(rule.Automatic.selected() and rule[name(passive)])
+rule[name(passive)].choose()
+assert(TrinkDB.cooldownReplacements[banana] == passive, "bar shortcut supports a configured rule as well")
+Trink.db.onUseSlots[13] = { id = banana, previous = pouch }
+rule.Automatic.choose()
+assert(not barMenu(13)[submenu] and TrinkDB.cooldownReplacements[banana] == passive,
+  "a manual pick suppresses the shortcut and invalidates pending changes")
+`, 'Cooldown replacement bar shortcut');
+} finally {
+  lua.lua_close(barCooldownUI);
+}
+
+// A speed default can be passive (Clasp, Carrot, Rose) or on-use (Stopwatch).
+// Test the actual bar while editing so changes must take effect before Save.
+const defaultSpeedUI = mockWorld();
+try {
+  run(defaultSpeedUI, `
+local clasp, watch, carrot, rose = 260308, 2820, 11122, 274648
+local speed, cooldown = "Show movement speed", "Swap to on cooldown"
+local tooltip = C_TooltipInfo.GetItemByID
+C_TooltipInfo.GetItemByID = function(id)
+  if id == clasp or id == carrot or id == rose then
+    return { lines = { { leftText = "item " .. id }, { leftText = "Equip: Speed bonus" } } }
+  end
+  return tooltip(id)
+end
+inventory[13], inventory[14], bag = clasp, watch, { carrot, rose }
+TrinkDB = { defaults = { [13] = clasp, [14] = watch } }
+frame.script(frame, "ADDON_LOADED", "Trink")
+for _, widget in ipairs(widgets) do
+  if widget ~= frame and rawget(widget, "events") and widget.events.ADDON_LOADED then
+    widget.scripts.OnEvent(widget, "ADDON_LOADED", "Trink")
+  end
+end
+advance(1.25)
+Trink:TogglePanel()
+local previews, save = {}, TrinkOptions.saveButton
+for _, widget in ipairs(widgets) do
+  if rawget(widget, "emptyButton") then previews[widget.slot] = widget end
+end
+local first, second = previews[13], previews[14]
+local function speedOnly(preview)
+  local menu = defaultMenu(preview)
+  assert(#menu.titles == 1 and table.concat(menu.order, "|") == speed .. "|-|Clear slot",
+    "passive speed trinkets have a speed toggle and one divider")
+  return menu[speed]
+end
+local claspCheck, watchMenu = speedOnly(first), defaultMenu(second)
+assert(#watchMenu.titles == 1 and #watchMenu[cooldown].titles == 0)
+assert(table.concat(watchMenu.order, "|") == table.concat({speed, cooldown, "-", "Clear slot"}, "|")
+  and table.concat(watchMenu[cooldown].order, "|") ==
+  table.concat({"Off", "Automatic", menuItemLabel(carrot), menuItemLabel(rose)}, "|"),
+  "the independent speed checkbox precedes the cooldown pop-out")
+assert(claspCheck.selected() and watchMenu[speed].selected() and watchMenu[cooldown].Off.selected())
+local a, b = Trink.barButtons[13].speedFrame, Trink.barButtons[14].speedFrame
+assert(a.shown and b.shown and not save.enabled)
+combat = true
+claspCheck.toggle()
+combat = false
+assert(a.shown and not Trink:OptionsDirty(), "ignore stale menu edits during combat")
+claspCheck.toggle()
+assert(not a.shown and b.shown and save.enabled and Trink.db.hiddenSpeedItems[clasp]
+  and not TrinkDB.hiddenSpeedItems[clasp], "right-click toggles just the equipped Clasp's badge immediately")
+claspCheck.toggle()
+assert(a.shown and b.shown and not save.enabled and not Trink:OptionsDirty())
+watchMenu[cooldown].Automatic.choose()
+assert(defaultMenu(second)[speed].selected() and defaultMenu(second)[cooldown].Automatic.selected())
+watchMenu[speed].toggle()
+assert(a.shown and not b.shown and defaultMenu(second)[cooldown].Automatic.selected(),
+  "Stopwatch speed and cooldown options are independent")
+defaultMenu(second)[cooldown][menuItemLabel(carrot)].choose()
+assert(not defaultMenu(second)[speed].selected() and Trink.db.cooldownReplacements[watch] == carrot)
+Trink:FinishOptions(false)
+assert(a.shown and b.shown and not TrinkDB.hiddenSpeedItems[watch] and not TrinkDB.defaultCooldowns[watch]
+  and not TrinkDB.cooldownReplacements[watch],
+  "discard resets both preferences and the live bar")
+Trink:TogglePanel()
+claspCheck.toggle()
+assert(not Trink:OptionsDirty(), "a menu from a previous draft cannot affect the new one")
+speedOnly(first).toggle()
+assert(Trink:FinishOptions(true))
+assert(TrinkDB.hiddenSpeedItems[clasp] and not a.shown and b.shown)
+frame.script(frame, "ADDON_LOADED", "Trink")
+Trink:TogglePanel()
+local stale = speedOnly(first)
+assert(not stale.selected() and not Trink:OptionsDirty(), "the Clasp preference survives reload")
+assert(Trink:SetDefault(14, clasp))
+stale.toggle()
+assert(not speedOnly(second).selected() and defaultMenu(first)[speed].selected(),
+  "the preference follows the item and stale actions cannot edit a new slot occupant")
+assert(Trink:AddItem(clasp))
+TrinkOptions.rows[1].rule.scripts.OnClick(TrinkOptions.rows[1].rule)
+local editor = TrinkOptions.ruleEditor
+assert(editor.showMovementSpeed:IsShown() and not editor.showMovementSpeed:GetChecked(),
+  "the rule editor sees the same preference after moving a default to the list")
+editor.showMovementSpeed:SetChecked(true)
+editor.showMovementSpeed.scripts.OnClick(editor.showMovementSpeed)
+editor.done.scripts.OnClick(editor.done)
+assert(Trink:SetDefault(14, clasp) and speedOnly(second).selected(),
+  "rule editor changes follow the Clasp back to a default")
+assert(Trink:SetDefault(13, carrot) and Trink:SetDefault(14, rose))
+speedOnly(first).toggle()
+assert(not speedOnly(first).selected() and speedOnly(second).selected()
+  and Trink.db.hiddenSpeedItems[carrot] and not Trink.db.hiddenSpeedItems[rose],
+  "Carrot and Desert Rose settings are independent")
+`, 'Default speed controls');
+} finally {
+  lua.lua_close(defaultSpeedUI);
 }
 
 const state = mockWorld();
@@ -1192,6 +1842,19 @@ do
     and second.label.text == "Use Slot 2" and second.name.text == "item 100" and second.icon.texture == "icon-100")
   assert(first.set.text == "CTRL-1" and second.set.text == "CTRL-2"
     and first.clear.text == "X" and second.clear.text == "X")
+  local headings = {}
+  for _, widget in ipairs(widgets) do
+    if widget.parent == settings.pages[2] and widget.text then headings[widget.text] = widget.anchorX end
+  end
+  local slotX, keyX, itemX = headings["Trinket slot"], headings.Keybinding, headings["Currently equipped"]
+  assert(slotX and keyX and itemX and slotX < keyX and keyX < itemX, "slot, binding and equipment headings in order")
+  for _, row in ipairs({first, second}) do
+    assert(row.label.anchorX + row.label:GetStringWidth() <= row.set.anchorX
+      and row.set.anchorX + row.set.width <= row.clear.anchorX
+      and row.clear.anchorX + row.clear.width <= row.icon.anchorX
+      and row.icon.anchorX + row.icon.width <= row.name.anchorX,
+      "each binding row keeps the slot, set and clear controls, icon and item name separate")
+  end
   assert(settings.events.PLAYER_EQUIPMENT_CHANGED)
   local function equip(id)
     inventory[13] = id
@@ -2152,7 +2815,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.53" then title = widget end
+  if widget.text == "Trink v0.2.54" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -2821,7 +3484,7 @@ Trink:RefreshPanel()
 GameTooltip:Hide()
 filledDefault.scripts.OnEnter(filledDefault)
 assert(GameTooltip.shown and GameTooltip.owner == filledDefault
-  and GameTooltip.lines:find("Right-click to clear this slot.", 1, true)
+  and GameTooltip.lines:find("Right-click for trinket options.", 1, true)
   and not filledDefault.hoverGlow.shown
   and slot1.previewArt.shown,
   "a filled default panel should explain its actions and preview the pair")
@@ -2832,20 +3495,20 @@ assert(characterOpens == 1 and bagOpens == 1 and CharacterFrame:IsShown())
 filledDefault.scripts.OnMouseUp(filledDefault, "LeftButton")
 assert(characterOpens == 1 and bagOpens == 1 and bagCloses == 1
   and not CharacterFrame:IsShown(), "a second click should close the character sheet and bags")
-filledDefault.scripts.OnMouseUp(filledDefault, "RightButton")
+clearDefault(filledDefault)
 assert(Trink.db.defaults[13] == nil and emptyDefault.shown)
 assert(TrinkOptions.portrait.texture:find("INV_Jewelry_Trinket_01", 1, true))
 emptyDefault.scripts.OnClick(emptyDefault)
 assert(Trink.db.defaults[13] == 200,
   "capture: " .. tostring(Trink.db.defaults[13]) .. ", equipped " .. tostring(inventory[13]))
-filledDefault.scripts.OnMouseUp(filledDefault, "RightButton")
+clearDefault(filledDefault)
 assert(Trink.db.defaults[13] == nil, "clear after capture: " .. tostring(Trink.db.defaults[13]))
 cursorKind, cursorID = "item", 502
 emptyDefault.scripts.OnMouseUp(emptyDefault)
 emptyDefault.scripts.OnClick(emptyDefault)
 assert(cursorKind == nil and Trink.db.defaults[13] == 502,
   "button drop: " .. tostring(cursorKind) .. ", " .. tostring(Trink.db.defaults[13]))
-filledDefault.scripts.OnMouseUp(filledDefault, "RightButton")
+clearDefault(filledDefault)
 assert(Trink.db.defaults[13] == nil)
 cursorKind, cursorID = "item", 502
 dropDefault.scripts.OnMouseUp(dropDefault)
@@ -2888,7 +3551,7 @@ assert(otherDefault.scroll:GetVerticalScroll() > 0,
 otherDefault.scripts.OnMouseWheel(otherDefault, 1)
 assert(otherDefault.scroll:GetVerticalScroll() == 0,
   "scrolling upward should return the tooltip to its first line")
-otherDefault.scripts.OnMouseUp(otherDefault, "RightButton")
+clearDefault(otherDefault)
 assert(Trink.db.defaults[14] == nil and otherDefault.emptyButton.shown)
 assert(filledDefault.height == 110 and otherDefault.height == 110 and not listScroll.ScrollBar.shown)
 assert(overrideHeading.anchorY == -297 and listScroll.anchorX == -28)

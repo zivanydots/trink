@@ -1,0 +1,619 @@
+-- Exercise the real rule planner, equip calls, bar notifications and timer callbacks.
+local BANANA, ICON, SPARE, USE, SHARED, SAME = 270226, 270276, 808001, 808002, 808003, 808004
+local effects = { [BANANA] = 310, [USE] = 311, [SHARED] = 312, [SAME] = 310 }
+local clocks, helpful, calls, reads, original, secret = {}, {}, 0, 0, C_Item.EquipItemByName, {}
+local function equipped(slot) return inventory[slot] end
+function issecretvalue(v) return v == secret end
+function C_Item.GetItemSpell(id)
+    if effects[id] then return "Use " .. effects[id], effects[id] end
+end
+function C_Item.GetItemCooldown(id)
+    reads = reads + 1
+    if clocks[id] then return table.unpack(clocks[id]) end
+    return 0, 0, 1
+end
+function GetInventoryItemCooldown(_, slot) return C_Item.GetItemCooldown(equipped(slot)) end
+C_UnitAuras = { GetAuraDataByIndex = function(unit, index, filter)
+    assert(unit == "player" and filter == "HELPFUL")
+    return helpful[index]
+end }
+C_Item.EquipItemByName = function(id, slot)
+    calls = calls + 1
+    original(id, slot)
+end
+local function setup()
+    reset()
+    Trink.cooldownDue, Trink.cooldownSwaps, Trink.cooldownWatch = nil, nil, nil
+    Trink.looting, Trink.bankTransfer = nil, nil
+    now, clocks, helpful, calls, reads = 100, {}, {}, 0, 0
+    local first = row(BANANA, "forest")
+    first.swapOnCooldown = true
+    Trink.db.items = { first, row(ICON, "forest"), row(SPARE, "forest") }
+    Trink.db.defaults = { [13] = 900, [14] = 901 }
+    inventory, bag = { [13] = BANANA, [14] = ICON }, { 900, 901, SPARE, USE, SHARED, SAME }
+    TrinkDB = Trink.db
+    return first
+end
+local function event(name, ...)
+    frames[1].OnEvent(frames[1], name, ...)
+end
+local function settle()
+    Trink:Evaluate()
+    advance(2)
+end
+local function use(id, duration, ago)
+    clocks[id] = { now - (ago or 0), duration, true }
+end
+local function pair(first, second, label)
+    check(inventory[13], first, label .. " (slot 1)")
+    check(inventory[14], second, label .. " (slot 2)")
+end
+
+local first = setup()
+first.swapOnCooldown = nil
+use(BANANA, 300, 45)
+settle()
+Trink:CheckOnUseCooldowns()
+check(reads, 0, "opt-out does not read clocks")
+check(Trink.cooldownDue, nil, "opt-out does not start timers")
+pair(BANANA, ICON, "opt-out")
+
+-- A cooldown update by itself must work, without a bag change or zone transition.
+setup()
+settle()
+use(BANANA, 30)
+Trink:CheckOnUseCooldowns()
+check(Trink.scheduled, nil, "equip lock ignored")
+use(BANANA, 300)
+local start = now
+Trink:CheckOnUseCooldowns()
+advance(29.99)
+pair(BANANA, ICON, "doubled Banana effect")
+advance(2)
+pair(SPARE, ICON, "next eligible backup in original slot")
+check(Trink.cooldownDue, start + 270, "restore timer overlaps last 30 seconds")
+advance(start + 270 - now)
+pair(SPARE, ICON, "don't restore too early")
+advance(2)
+pair(BANANA, ICON, "automatic return")
+advance(40)
+check(calls, 2, "exactly one swap each way")
+
+-- A shared clock, the identical use spell, disabled rows and conflicting pins
+-- must not prevent reaching a later usable candidate.
+first = setup()
+use(BANANA, 300, 45)
+use(SHARED, 300, 45)
+local blocked = row(808005, "forest")
+blocked.enabled = false
+table.insert(bag, 808005)
+Trink.db.items = { first, row(ICON, "forest"), blocked, row(SAME, "forest"), row(SHARED, "forest"),
+    row(USE, "forest", "fixed", 14), row(808006, "forest"), row(SPARE, "forest") }
+local plan = Trink:PreviewRulePair(first)
+check(plan[13].id, SPARE, "preview skips invalid backups")
+check(Trink.cooldownDue, nil, "preview has no restore timer")
+check(Trink.cooldownSwaps, nil, "preview has no slot history")
+settle()
+pair(SPARE, ICON, "skip locked, missing, pinned and shared-CD items")
+
+first = setup()
+first.slotMode, first.slot = "fixed", 13
+Trink.db.items[3] = row(USE, "forest")
+clocks[USE] = { secret, secret, secret }
+use(BANANA, 300, 60)
+settle()
+pair(900, ICON, "hidden backup clock falls back to same slot default")
+Trink.db.items[1].swapOnCooldown = nil
+settle()
+pair(BANANA, ICON, "unchecking restores the preferred item")
+check(Trink.cooldownDue, nil, "unchecking cancels wakeup")
+
+setup()
+Trink.db.defaults = {}
+bag = { ICON }
+use(BANANA, 300, 60)
+settle()
+pair(BANANA, ICON, "keep original without a safe replacement")
+check(calls, 0, "no empty slot")
+
+setup()
+Trink.db.defaults, Trink.db.items[3] = {}, nil
+Trink.db.baseline[13], Trink.db.managed[13] = 900, BANANA
+use(BANANA, 300, 60)
+settle()
+advance(10)
+check(calls, 0, "no loop when the only option is an unconfigured baseline")
+
+setup()
+local bagClock, equippedClock = C_Item.GetItemCooldown, GetInventoryItemCooldown
+GetInventoryItemCooldown = function(_, slot) return bagClock(equipped(slot)) end
+C_Item.GetItemCooldown = function() return 0, 0, 1 end
+use(BANANA, 300, 60)
+settle()
+advance(10)
+check(calls, 1, "a transient zero in bags must not cause repeated swaps")
+advance(200)
+pair(BANANA, ICON, "use the verified original deadline")
+check(calls, 2, "one restore after a stale bag clock")
+C_Item.GetItemCooldown, GetInventoryItemCooldown = bagClock, equippedClock
+
+setup()
+Trink.db.items[3] = row(USE, "forest")
+Trink.db.items[3].swapOnCooldown = true
+Trink.db.items[4] = row(SPARE, "forest")
+use(BANANA, 300, 60)
+settle()
+pair(USE, ICON, "higher matching on-use backup")
+use(USE, 120)
+Trink:CheckOnUseCooldowns()
+advance(8)
+pair(SPARE, ICON, "backup can opt in too")
+advance(117)
+pair(USE, ICON, "higher backup ready again")
+advance(90)
+pair(BANANA, ICON, "return after two successive backups")
+
+setup()
+Trink.db.items[3] = row(USE, "forest")
+Trink.db.items[4] = row(SPARE, "forest")
+use(BANANA, 300, 60)
+settle()
+use(USE, 120)
+settle()
+pair(USE, ICON, "backup without opt-in stays until original returns")
+clocks[USE] = { secret, secret, secret }
+advance(230)
+pair(USE, ICON, "wait for backup information before returning")
+clocks[USE] = { 0, 0, 1 }
+Trink:CheckOnUseCooldowns()
+advance(2)
+pair(BANANA, ICON, "return when backup's clock becomes readable")
+
+setup()
+Trink.db.items[2] = row(USE, "forest")
+Trink.db.items[2].swapOnCooldown = true
+Trink.db.items[4] = row(808007, "forest")
+inventory[14] = USE
+bag = { 900, 901, SPARE, 808007 }
+use(BANANA, 300, 60)
+use(USE, 180, 60)
+settle()
+advance(4)
+pair(SPARE, 808007, "two cooling slots choose distinct stable backups")
+advance(90)
+pair(SPARE, USE, "second slot returns independently")
+advance(120)
+pair(BANANA, USE, "both restored")
+check(calls, 4, "no extra swaps when both opted in")
+
+setup()
+use(BANANA, 300, 60)
+helpful = { { spellId = secret, name = secret } }
+settle()
+pair(BANANA, ICON, "skip unreadable aura")
+helpful = {}
+event("UNIT_AURA", "player")
+advance(2)
+pair(SPARE, ICON, "recheck on aura change")
+
+first = setup()
+inventory[13] = USE
+first.id = USE
+C_TooltipInfo = { GetItemByID = function()
+    return { lines = { { leftText = "Use: Restores mana over 20 sec. (5 Min Cooldown)" } } }
+end }
+use(USE, 300)
+settle()
+advance(17)
+pair(USE, ICON, "keep a timed effect even if the buff uses another spell ID")
+advance(3)
+pair(SPARE, ICON, "only the effect duration, not the cooldown text, sets the hold")
+C_TooltipInfo = nil
+
+first = setup()
+instanceName, instanceType, instanceID = "Warsong Gulch", "pvp", 489
+first.environment, first.instanceName = "instance", instanceName
+first.slotMode, first.slot = "fixed", 13
+Trink.db.items = { first, row(SPARE, "forest") }
+use(BANANA, 300, 60)
+settle()
+pair(900, 901, "exact battleground profile excludes generic backup")
+
+setup()
+clocks[BANANA] = { secret, 300, 1 }
+settle()
+clocks[BANANA] = { now - 40, 300, 0 }
+settle()
+pair(BANANA, ICON, "unreadable or disabled original clock")
+
+setup()
+Trink.db.items[3] = row(USE, "forest")
+use(BANANA, 300, 249)
+settle()
+pair(900, ICON, "no useful window to equip a fresh on-use backup")
+advance(22)
+pair(BANANA, ICON, "short remaining window still restores once")
+
+-- The ordinary planner would prefer the opposite default slot if it saw
+-- the temporary on-use replacement as the original trinket.
+first = setup()
+inventory[13], inventory[14] = 900, BANANA
+bag = { USE }
+Trink.db.defaults[14] = USE
+Trink.db.items = { first }
+use(BANANA, 300, 70)
+settle()
+pair(900, USE, "one-slot override uses correct slot")
+use(USE, 30)
+settle()
+pair(900, USE, "new backup's equip lock is stable")
+advance(180)
+use(USE, 120)
+helpful[1] = { spellId = 311, expirationTime = now + 30 }
+advance(20)
+pair(900, USE, "do not cancel backup buff to put original on early")
+helpful = {}
+advance(12)
+pair(900, BANANA, "restore after backup effect expires")
+check(calls, 2, "no slot churn")
+
+setup()
+Trink.db.items[3] = row(USE, "forest")
+use(BANANA, 300, 60)
+settle()
+advance(200)
+use(USE, 30)
+helpful[1] = { spellId = 311, expirationTime = now + 15 }
+advance(10)
+pair(USE, ICON, "a real buff on a short cooldown survives restoration")
+helpful = {}
+advance(6)
+pair(BANANA, ICON, "restore after short buff")
+
+setup()
+use(BANANA, 300, 60)
+helpful[1] = { spellId = 310, expirationTime = now + 3 }
+settle()
+pair(BANANA, ICON, "readable aura extends hold")
+helpful = {}
+advance(3)
+pair(SPARE, ICON, "aura expiry wakes planner")
+combat = true
+advance(240)
+pair(SPARE, ICON, "no combat restoration")
+combat = false
+event("PLAYER_REGEN_ENABLED")
+advance(2)
+pair(BANANA, ICON, "re-evaluate when combat ends")
+
+setup()
+use(BANANA, 300, 60)
+event("LOOT_OPENED")
+settle()
+pair(BANANA, ICON, "loot frame blocks rotation")
+event("LOOT_CLOSED")
+advance(2)
+pair(SPARE, ICON, "loot closed")
+zone = "Tanaris"
+settle()
+advance(300)
+pair(900, 901, "late timer never restores a rule that stopped matching")
+
+setup()
+use(BANANA, 300, 60)
+Trink.db.onUseSlots[13] = { id = BANANA }
+settle()
+pair(BANANA, ICON, "manual pick wins")
+Trink.db.onUseSlots[13] = nil
+settle()
+inventory[13] = 808099
+settle()
+advance(300)
+pair(808099, ICON, "manual replacement wins even after expiry")
+
+-- Automatic default slots never get a substitute from an arbitrary bag item. A
+-- newly matching Auto rule can take a cooling default's slot instead of
+-- displacing a useful passive or ready on-use default.
+local function defaults(second, other)
+    setup()
+    local slot = second and 14 or 13
+    other = other or USE
+    Trink.db.defaults = { [slot] = BANANA, [27 - slot] = other }
+    Trink.db.defaultCooldowns = { [BANANA] = true }
+    inventory = { [slot] = BANANA, [27 - slot] = other }
+    bag = { SPARE, SHARED, SAME, 900, 901 }
+    Trink.db.items = { row(SPARE, "desert"), row(SHARED, "off") }
+    use(BANANA, 300, 60)
+    settle()
+    return Trink.db.items[1]
+end
+
+local nextRule = defaults(false)
+pair(BANANA, USE, "no matching rule leaves both defaults in place")
+check(calls, 0, "no arbitrary backup from bags")
+nextRule.environment = "forest"
+local preview, ids = Trink:PreviewRulePair(nextRule)
+check(preview[13].id, SPARE, "preview prefers cooling default")
+check(ids[14], USE, "preview keeps ready default")
+check(Trink.cooldownSwaps, nil, "preview alone never rotates gear")
+settle()
+pair(SPARE, USE, "cooling default yields to next matching Auto")
+check(calls, 1, "one swap to cover cooling default")
+advance(209)
+pair(BANANA, SPARE, "ready default returns, active rule resumes regular Auto placement")
+check(calls, 3, "single return without churn")
+
+nextRule = defaults(true, ICON)
+nextRule.environment = "forest"
+settle()
+pair(ICON, SPARE, "slot two cooling default takes precedence over passive replacement")
+nextRule.enabled = false
+settle()
+pair(ICON, BANANA, "no longer matching restores default even if still cooling")
+advance(240)
+check(calls, 2, "obsolete deadline causes no gear change")
+
+nextRule = defaults(false)
+nextRule.environment, nextRule.slotMode, nextRule.slot = "forest", "fixed", 14
+settle()
+pair(BANANA, SPARE, "pin beats default cooldown preference")
+
+nextRule = defaults(false)
+Trink.db.defaultCooldowns[BANANA] = nil
+nextRule.environment = "forest"
+settle()
+pair(BANANA, SPARE, "unchecked defaults retain existing placement")
+Trink.db.defaultCooldowns[BANANA] = true
+settle()
+pair(BANANA, SPARE, "don't steal a matching rule already in the other slot")
+
+nextRule = defaults(false)
+nextRule.environment, nextRule.id = "forest", SHARED
+use(SHARED, 300, 62)
+settle()
+pair(BANANA, SHARED, "a shared cooldown cannot redirect the ordinary rule to the cooling slot")
+
+nextRule = defaults(false)
+nextRule.environment = "forest"
+Trink.db.onUseSlots[13] = { id = BANANA }
+settle()
+pair(BANANA, USE, "a manual slot is not a cooldown swap opportunity")
+
+nextRule = defaults(false)
+nextRule.environment = "forest"
+use(USE, 180, 40)
+Trink.db.defaultCooldowns[USE] = true
+settle()
+pair(BANANA, SPARE, "two cooling defaults keep normal Auto placement")
+
+-- An explicit replacement can be a bag item without its own rule. It should
+-- still beat an eligible third row, in preview and during the actual swap.
+first = setup()
+Trink.db.cooldownReplacements = { [BANANA] = USE }
+use(BANANA, 300, 60)
+local _, preferredPreview = Trink:PreviewRulePair(first)
+check(preferredPreview[13], USE, "preview shows the chosen bag item")
+check(Trink.cooldownDue, nil, "preferred preview does not arm a timer")
+settle()
+pair(USE, ICON, "chosen backup beats matching rule")
+use(USE, 30)
+settle()
+pair(USE, ICON, "preferred backup's own equip delay is stable")
+advance(207)
+pair(BANANA, ICON, "chosen backup returns to the original pair")
+check(calls, 2, "one replacement and one restore")
+
+-- The Pouch may also be the default under the Banana. Its cooldown must
+-- still be checked, and a normal backup must yield when the Pouch is ready.
+local POUCH = 276744
+effects[POUCH] = 314
+setup()
+bag[#bag + 1] = POUCH
+Trink.db.defaults[13] = POUCH
+Trink.db.cooldownReplacements = { [BANANA] = POUCH }
+use(BANANA, 300, 60)
+use(POUCH, 120, 100)
+settle()
+pair(SPARE, ICON, "use matching rule while chosen Pouch is cooling")
+advance(20)
+pair(POUCH, ICON, "choose the Pouch in the Banana slot once usable")
+advance(190)
+pair(BANANA, ICON, "return to Banana before its cooldown ends")
+check(calls, 3, "no swapping back and forth between backups")
+
+-- In Un'Goro, running temporarily displaces the passive Icon. The newly
+-- displaced Icon must not also evict the Pouch covering the Banana.
+do
+    local CLASP, SHARD = 260308, 20534
+    local oldSpeed, running = GetUnitSpeed, false
+    effects[SHARD] = 315
+    function GetUnitSpeed() return running and 7 or 0, 7 end
+    for _, slot in ipairs({ 13, 14 }) do
+        local banana = setup()
+        local other = 27 - slot
+        zone = "Un'Goro Crater"
+        Trink.db.items = { banana, row(ICON, "forest"), row(CLASP, "movement") }
+        Trink.db.defaults = { [slot] = POUCH, [other] = SHARD }
+        inventory, bag = { [slot] = BANANA, [other] = ICON }, { POUCH, SHARD, CLASP, USE }
+        local function expect(cover, travel, label)
+            check(inventory[slot], cover, label .. " (Banana slot)")
+            check(inventory[other], travel, label .. " (Icon slot)")
+        end
+        use(BANANA, 300, 60)
+        local restore = now + 210
+        settle()
+        expect(POUCH, ICON, "Automatic uses the same-slot default")
+        use(POUCH, 30)
+        for cycle = 1, 3 do
+            if cycle == 3 then advance(30) end -- also exercise a ready Pouch
+            running = true
+            event("PLAYER_STARTED_MOVING")
+            advance(3)
+            expect(POUCH, CLASP, "running keeps the default covering the cooldown")
+            running = false
+            event("PLAYER_STOPPED_MOVING")
+            advance(2)
+            expect(POUCH, ICON, "stopping restores only the Icon")
+            check(calls, 1 + cycle * 2, "one equip per movement transition")
+        end
+        if slot == 14 then
+            Trink.db.cooldownReplacements = { [BANANA] = USE }
+            settle()
+            expect(USE, ICON, "explicit replacement overrides Automatic retention")
+        end
+        advance(restore - now + 1)
+        expect(BANANA, ICON, "movement does not reset the original restore timer")
+        check(calls, slot == 14 and 9 or 8, "no unnecessary swaps during repeated runs")
+    end
+    GetUnitSpeed, Trink.movementState, Trink.movementTiming = oldSpeed, nil, nil
+end
+
+-- Retention applies to a matching on-use backup as well as a default.
+-- It cannot override a pin, a failed condition or a real cooldown.
+for _, change in ipairs({ "pin", "no match", "cooldown" }) do
+    setup()
+    local spare, active = row(SPARE, "desert"), row(USE, "forest")
+    Trink.db.items[3], Trink.db.items[4] = spare, active
+    use(BANANA, 300, 60)
+    settle()
+    pair(USE, ICON, "matching on-use backup")
+    spare.environment = "forest"
+    settle()
+    pair(USE, ICON, "keep ready on-use backup over a newly matching peer")
+    if change == "pin" then spare.slotMode, spare.slot = "fixed", 13
+    elseif change == "no match" then active.environment = "desert"
+    else use(USE, 120, 5) end
+    settle()
+    pair(SPARE, ICON, "release backup for " .. change)
+end
+
+-- A stored choice does not opt in, and making the choice explicit does
+-- not require enabling the replacement's unrelated auto-equip rule.
+first = setup()
+first.swapOnCooldown = nil
+Trink.db.cooldownReplacements = { [BANANA] = USE }
+Trink.db.items[4] = row(USE, "desert")
+Trink.db.items[4].enabled = false
+Trink.db.items[4].swapOnCooldown = true
+use(BANANA, 300, 60)
+settle()
+pair(BANANA, ICON, "rule choice ignored when swap is off")
+first.swapOnCooldown = true
+settle()
+pair(USE, ICON, "explicit backup need not have an active rule")
+use(USE, 120, 10)
+settle()
+pair(USE, ICON, "disabled rule does not make its own replacement")
+Trink.db.cooldownReplacements[BANANA] = nil
+settle()
+pair(SPARE, ICON, "Automatic goes back to the matching backup")
+
+for _, invalid in ipairs({ 808099, BANANA, ICON, SAME, SHARED, USE }) do
+    setup()
+    Trink.db.cooldownReplacements = { [BANANA] = invalid }
+    use(BANANA, 300, 60)
+    use(SHARED, 300, 60)
+    clocks[USE] = { secret, secret, secret }
+    settle()
+    pair(SPARE, ICON, "normal backup for missing, self, occupied or blocked choice " .. invalid)
+end
+
+first = setup()
+instanceName, instanceType, instanceID = "Warsong Gulch", "pvp", 489
+first.environment, first.instanceName = "instance", instanceName
+first.slotMode, first.slot = "fixed", 13
+Trink.db.items = { first, row(SPARE, "forest") }
+Trink.db.cooldownReplacements = { [BANANA] = SPARE }
+use(BANANA, 300, 60)
+settle()
+pair(900, 901, "explicit generic backup cannot bypass exact BG rules")
+
+-- A default with a chosen replacement must notice a use even when the
+-- inventory and the set of matching rules never change.
+defaults(true, ICON)
+Trink.db.items = {}
+Trink.db.cooldownReplacements = { [BANANA] = 900 }
+clocks[BANANA] = nil
+settle()
+pair(ICON, BANANA, "ready default stays equipped")
+local started = now
+use(BANANA, 300)
+Trink:CheckOnUseCooldowns()
+advance(29.99)
+pair(ICON, BANANA, "chosen backup waits for the full Banana effect")
+advance(2)
+pair(ICON, 900, "cooldown notification alone swaps a standalone default")
+check(Trink.cooldownDue, started + 270, "default returns in time for the equip delay")
+advance(started + 270 - now)
+pair(ICON, 900, "standalone default does not return early")
+advance(2)
+pair(ICON, BANANA, "standalone default returns to slot two")
+check(calls, 2, "standalone default does not churn")
+
+-- Editing a running rotation takes effect without having to re-use the
+-- original item. Do not cut a buff short to apply the new choice.
+for _, choice in ipairs({false, 900}) do
+    defaults(false, ICON)
+    Trink.db.items = {}
+    Trink.db.cooldownReplacements = { [BANANA] = SHARED }
+    settle()
+    pair(SHARED, ICON, "explicit replacement active")
+    use(SHARED, 120)
+    helpful = { { spellId = effects[SHARED], expirationTime = now + 22 } }
+    Trink.db.cooldownReplacements[BANANA] = choice or nil
+    settle()
+    pair(SHARED, ICON, "hold a backup buff while editing its replacement")
+    advance(18)
+    helpful = {}
+    advance(4)
+    pair(choice or BANANA, ICON, "apply the new choice as soon as safe")
+    advance(200)
+    pair(BANANA, ICON, "editing the backup retains the original return time")
+end
+
+nextRule = defaults(false)
+Trink.db.cooldownReplacements = { [BANANA] = SHARED }
+use(SHARED, 300, 62)
+settle()
+pair(BANANA, USE, "unavailable choice and no matching rule keep the default")
+nextRule.environment = "forest"
+settle()
+pair(SPARE, USE, "unavailable choice preserves automatic default placement")
+
+defaults(false)
+Trink.db.cooldownReplacements = { [BANANA] = 900 }
+Trink.db.defaultCooldowns[BANANA] = nil
+settle()
+pair(BANANA, USE, "default choice ignored when swap is off")
+Trink.db.defaultCooldowns[BANANA] = true
+local _, pauseKey = Trink:ReadEnvironment()
+Trink.db.suspend[13] = pauseKey
+settle()
+pair(BANANA, USE, "an explicit replacement respects a manual pause")
+Trink.db.suspend[13] = nil
+Trink.db.onUseSlots[13] = { id = BANANA }
+settle()
+pair(BANANA, USE, "a manual on-use pick takes priority over a chosen replacement")
+
+setup()
+Trink.db.items[2] = row(USE, "forest")
+Trink.db.items[2].swapOnCooldown = true
+inventory[14] = USE
+bag = { 900, 901, SPARE, 808007 }
+Trink.db.cooldownReplacements = { [BANANA] = 808007, [USE] = 808007 }
+use(BANANA, 300, 60)
+use(USE, 180, 60)
+settle()
+pair(808007, SPARE, "only one cooling slot can claim the chosen backup")
+advance(90)
+pair(808007, USE, "second slot restores without stealing the shared choice")
+advance(120)
+pair(BANANA, USE, "both originals return independently after a collision")
+check(calls, 4, "collision does not cause extra swaps")
+
+-- Restore the shared suite's mocks.
+reset()
+Trink.cooldownDue, Trink.cooldownSwaps, Trink.cooldownWatch = nil, nil, nil
+now, C_Item.EquipItemByName = 0, original
+C_Item.GetItemSpell, C_Item.GetItemCooldown, C_UnitAuras = nil, nil, nil
+GetInventoryItemCooldown, issecretvalue = nil, nil

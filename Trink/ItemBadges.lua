@@ -41,18 +41,19 @@ local function TrackedItems()
     if visible == nil then visible = db.showItemBadges ~= false end
     if not visible then return ids, ridingBags, ridingEquipped end
     local riding = false
-    local function add(id)
+    local function add(id, swaps)
         if type(id) ~= "number" then return end
         ids[id] = true
         if SPEED_TRINKETS[id] then riding = true end
+        local replacement = swaps and db.cooldownReplacements and db.cooldownReplacements[id]
+        if type(replacement) == "number" then ids[replacement] = true end
     end
     if type(db.defaults) == "table" then
-        add(db.defaults[13])
-        add(db.defaults[14])
+        for _, id in pairs(db.defaults) do add(id, db.defaultCooldowns and db.defaultCooldowns[id]) end
     end
     if type(db.items) == "table" then
         for _, entry in ipairs(db.items) do
-            if type(entry) == "table" then add(entry.id) end
+            if type(entry) == "table" then add(entry.id, entry.swapOnCooldown) end
         end
     end
     -- Stars save immediately, independently of the open rule editor's draft.

@@ -54,6 +54,163 @@ function Trink:HasUseEffect(id)
     return useEffects[id]
 end
 
+-- Cleanse and the Stopwatch's Movement rule already decide exactly when
+-- the item is useful. An alternate rule on the same item can still opt in.
+function Trink:SupportsCooldownSwap(entry)
+    if entry.environment == "cleanse" or (entry.id == 2820 and entry.environment == "movement") then
+        return false
+    end
+    return self:HasUseEffect(entry.id)
+end
+
+-- A missing, restricted or disabled clock is different from a ready item.
+-- Return absolute times so an equip lock can overlap the end of a long CD.
+local EQUIP_DELAY = Trink.CLEANSE_EQUIP_DELAY or 30
+local MIN_USEFUL_TIME = 5
+local function Clock(id, slot)
+    local start, duration, enabled
+    if slot and GetInventoryItemCooldown then
+        start, duration, enabled = GetInventoryItemCooldown("player", slot)
+    elseif C_Item.GetItemCooldown then
+        start, duration, enabled = C_Item.GetItemCooldown(id)
+    end
+    start, duration, enabled = Public(start), Public(duration), Public(enabled)
+    if type(start) ~= "number" or type(duration) ~= "number"
+        or (enabled ~= 1 and enabled ~= true) then return end
+    return start, start + duration
+end
+
+-- Some use spells trigger a differently named buff. Cover the duration
+-- described by the item as well as checking the actual player auras.
+local function EffectDuration(id)
+    if id == 270226 then return 30 end -- Golden Banana doubles in Forest & Grassland.
+    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and Public(C_TooltipInfo.GetItemByID(id))
+    local lines = data and Public(data.lines)
+    local seconds = 1 -- allow time for the initial aura notification
+    for _, line in ipairs(lines or {}) do
+        local text = Public(line) and Public(line.leftText)
+        if type(text) == "string" and text:match("^%s*[Uu]se%s*:") then
+            text = text:lower()
+            for _, prefix in ipairs({ "for", "lasts", "over" }) do
+                for amount, unit in text:gmatch("%f[%a]" .. prefix .. "%s+(%d+)%s+(%a+)") do
+                    if unit:match("^sec") then seconds = math.max(seconds, tonumber(amount))
+                    elseif unit:match("^min") then seconds = math.max(seconds, tonumber(amount) * 60) end
+                end
+            end
+        end
+    end
+    return seconds
+end
+
+local function EffectUntil(id, start, now)
+    if start then
+        local hold = start + EffectDuration(id)
+        if hold > now then return hold end
+    end
+    local byIndex = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    local list
+    if not byIndex then
+        if not (C_UnitAuras and C_UnitAuras.GetUnitAuras) then return end
+        local ok, data = pcall(C_UnitAuras.GetUnitAuras, "player", "HELPFUL")
+        if not ok or not Public(data) then return end
+        list = data
+    end
+    local name, spell
+    if C_Item.GetItemSpell then name, spell = C_Item.GetItemSpell(id) end
+    name, spell = Public(name), Public(spell)
+    local itemName = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
+    for index = 1, 255 do
+        local ok, aura
+        if list then ok, aura = true, list[index]
+        else ok, aura = pcall(byIndex, "player", index, "HELPFUL") end
+        if not ok or (issecretvalue and issecretvalue(aura)) then return end
+        if not aura then return 0 end
+        local key, label = Public(aura.spellId), Public(aura.name)
+        if not key and not label then return end
+        if (key and key == spell) or (label and (label == name or label == itemName)) then
+            local expires = Public(aura.expirationTime)
+            if type(expires) == "number" and expires > now then return expires end
+            return -- wait for UNIT_AURA when the expiration time isn't readable
+        end
+    end
+end
+
+-- Only the live plan requests a wake-up. A hover preview must never start
+-- an equipment timer or change which slot will be restored.
+local function WakeAt(state, when)
+    if when and when > state.now and (not state.due or when < state.due) then state.due = when end
+end
+
+function Trink:WatchCooldown(state, id, slot)
+    local start, finish = Clock(id, slot)
+    if slot then state.watch[slot] = { id = id, finish = finish } end
+    return start, finish
+end
+
+function Trink:CooldownSwapWindow(state, id, slot, held)
+    local start, finish = self:WatchCooldown(state, id, slot)
+    -- A newly bagged item can briefly report zero, a shorter shared lock,
+    -- or a private clock. Preserve the deadline seen while it was worn.
+    if held then finish = math.max(finish or 0, held.finish) end
+    if not finish then return end
+    local restoreAt = finish - EQUIP_DELAY
+    if restoreAt <= state.now or (not held and restoreAt - state.now < MIN_USEFUL_TIME) then return end
+    if slot then
+        local safe = EffectUntil(id, start, state.now)
+        if not safe or safe > state.now then
+            if safe and safe < restoreAt then WakeAt(state, safe) end
+            return
+        end
+    end
+    WakeAt(state, restoreAt)
+    return finish
+end
+
+function Trink:CanReplaceDuringCooldown(state, original, finish, id, slot)
+    local use = self:HasUseEffect(id)
+    if use == false then return true end
+    if not use then return false end
+    local spell = UseSpell(id)
+    if type(spell) == "number" and spell == UseSpell(original) then return false end
+    local start, ready = Clock(id, slot)
+    if not ready then return false end
+    -- A backup already in its slot can be waiting out its own equip lock.
+    if slot and ready - start <= EQUIP_DELAY then return true end
+    local latest = finish - EQUIP_DELAY * 2 - MIN_USEFUL_TIME
+    if not slot and state.now > latest then return false end
+    if ready > state.now then
+        if ready < latest then WakeAt(state, ready) end
+        return false
+    end
+    return true
+end
+
+function Trink:CooldownEffectActive(state, id, slot)
+    if self:HasUseEffect(id) == false then return false end
+    local start, finish = self:WatchCooldown(state, id, slot)
+    if not finish then return true end
+    -- A short cooldown alone could be the equip lock. A matching buff
+    -- still needs to finish before this slot can be restored.
+    local safe = EffectUntil(id, finish - start > EQUIP_DELAY and start or nil, state.now)
+    WakeAt(state, safe or finish)
+    return not safe or safe > state.now
+end
+
+function Trink:SetCooldownWatch(state)
+    self.cooldownWatch = state and next(state.watch) and state.watch or nil
+    self.cooldownSwaps = state and next(state.swaps) and state.swaps or nil
+    local due = state and state.due
+    if due == self.cooldownDue then return end
+    self.cooldownDue = due
+    if due then
+        C_Timer.After(due - state.now + .05, function()
+            if self.cooldownDue ~= due then return end
+            self.cooldownDue = nil
+            self:Schedule(0)
+        end)
+    end
+end
+
 local function Choice(bag, index)
     local id = Public(C_Container.GetContainerItemID(bag, index))
     if not id or not Trink:IsTrinket(id) or id == Public(GetInventoryItemID("player", 13))
@@ -62,10 +219,9 @@ local function Choice(bag, index)
     if not spell then return end
     local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, index))
     local name = Public(C_Item.GetItemNameByID(id)) or ("Item #" .. id)
-    local icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id))
     local locked = info and Public(info.isLocked) == true
     local link = C_Container.GetContainerItemLink and Public(C_Container.GetContainerItemLink(bag, index))
-    return { id = id, name = name, icon = icon, link = link, locked = locked,
+    return { id = id, name = name, link = link, locked = locked,
         spellID = type(spell) == "number" and spell or nil, bag = bag, index = index }
 end
 
@@ -145,6 +301,19 @@ end
 -- require a ready slot and a new cooldown starting at that click. Ignore GCDs,
 -- equip delays already in progress and shared cooldowns without a click.
 function Trink:CheckOnUseCooldowns()
+    -- Reuse the bar's existing notifications. No bag scans on a global cooldown.
+    if self.cooldownWatch and not self.scheduled and not InCombatLockdown() then
+        for slot, watch in pairs(self.cooldownWatch) do
+            if Public(GetInventoryItemID("player", slot)) == watch.id then
+                local start, finish = Clock(watch.id, slot)
+                if finish and finish ~= watch.finish and (finish - start > EQUIP_DELAY
+                    or not watch.finish or watch.finish > GetTime() + EQUIP_DELAY) then
+                    self:Schedule(.1)
+                    break
+                end
+            end
+        end
+    end
     for slot, attempt in pairs(attempts) do
         local pick = self:OnUsePick(slot)
         if pick ~= attempt.pick then
@@ -190,12 +359,13 @@ local function Select(slot, item)
     end
 end
 
-local function ItemLabel(item)
-    local icon = item.icon and ("|T" .. item.icon .. ":16:16|t  ") or ""
-    local label = icon .. item.name
-    if item.locked then return label .. " (locked)" end
-    if C_Item.GetItemCooldown then
-        local start, duration = C_Item.GetItemCooldown(item.id)
+-- Format after sorting so texture IDs never affect the order of item names.
+function Trink:TrinketMenuLabel(id, name, showCooldown)
+    if not id then return name end
+    local icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id))
+    local label = icon and ("|T" .. icon .. ":16:16|t  " .. name) or name
+    if showCooldown and C_Item.GetItemCooldown then
+        local start, duration = C_Item.GetItemCooldown(id)
         start, duration = Public(start), Public(duration)
         if start and duration then
             local remaining = math.ceil(start + duration - GetTime())
@@ -205,6 +375,12 @@ local function ItemLabel(item)
         end
     end
     return label
+end
+
+function Trink:SetTrinketMenuTooltip(option, id, link)
+    if id and option and option.SetTooltip then
+        option:SetTooltip(function(tooltip) self:SetTrinketDetails(tooltip, id, link) end)
+    end
 end
 
 -- Use the menu's pooled child controls. The star handles its own click,
@@ -280,16 +456,15 @@ function Trink:OpenOnUseMenu(button)
                 if root.CreateDivider then root:CreateDivider() end
                 root:CreateTitle("Other trinkets")
             end
-            local option = root:CreateButton(ItemLabel(item), function() Select(slot, item) end)
+            local label = self:TrinketMenuLabel(item.id, item.name, not item.locked)
+            if item.locked then label = label .. " (locked)" end
+            local option = root:CreateButton(label, function() Select(slot, item) end)
             if option and option.SetEnabled and item.locked then option:SetEnabled(false) end
             if option and option.AddInitializer and MenuTemplates and MenuTemplates.AttachBasicButton then
                 option:AddInitializer(function(row) return AddStar(row, item) end)
             end
-            if option and option.SetTooltip then
-                option:SetTooltip(function(tooltip)
-                    Trink:SetTrinketDetails(tooltip, item.id, item.link)
-                end)
-            end
+            self:SetTrinketMenuTooltip(option, item.id, item.link)
         end
+        if self.AddBarCooldownMenu then self:AddBarCooldownMenu(root, slot) end
     end)
 end

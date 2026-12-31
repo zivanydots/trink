@@ -304,6 +304,21 @@ assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked
   "removing a standalone favourite should clear all its badges")
 assert(marked(default) and marked(disabled) and marked(active),
   "removing favourites must keep badges from defaults and enabled or disabled rules")
+TrinkDB.cooldownReplacements = { [100] = 1490 }
+TrinkDB.defaultCooldowns = { [100] = true }
+Trink:RefreshItemBadges()
+flush()
+assert(marked(ContainerFrame1Item1) and marked(unrelated) and marked(CharacterTrinket1Slot),
+  "a default's chosen backup is configured even without a rule")
+TrinkDB.defaultCooldowns[100] = nil
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(unrelated), "a dormant choice alone is not a configured item")
+TrinkDB.items[2].swapOnCooldown = true
+TrinkDB.cooldownReplacements[11122] = 1490
+Trink:RefreshItemBadges()
+flush()
+assert(marked(unrelated), "a rule's chosen backup is also marked")
 `, 'badge scenarios');
 
 process.stdout.write('Item badges: favourites, bags, equipment, bank pages, transfers, deferred updates and settings passed.\n');

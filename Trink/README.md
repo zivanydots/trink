@@ -1,4 +1,4 @@
-# Trink v0.2.53
+# Trink v0.2.54
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -14,9 +14,9 @@ If **Load equipped trinket** finds that the equipped trinket already has a rule,
 
 On a flight path or while player status values are restricted, left-clicking a filled default toggles only your bags. You can still use your character key to open or close the character sheet yourself.
 
-1. Drop your usual trinkets onto either of the two side-by-side default panels. An empty panel has a **Load equipped trinket** button inside it. Once filled, it displays the item's in-game tooltip text and border, including its name, properties, and effects. Scroll inside a panel if the tooltip is long. Left-click a filled panel to open or close the character sheet and bags; right-click it to remove that default. Hover the panel for these controls. Drag a conditional list item onto a default panel to put it there; the former default moves into the Disabled tab without an active rule. Defaults are optional: with no default, Trink remembers the trinket it displaced and restores it later.
+1. Drop a trinket onto either default panel or click **Load equipped trinket** in an empty slot. Scroll inside the panel to read a long tooltip. Left-click a filled panel to toggle your character sheet and bags. Right-click for trinket options, including **Clear slot**. Dragging a rule onto a default panel moves the former default to the **Disabled** tab. If a default slot is empty, Trink remembers and restores the trinket it displaced.
 2. Drag a trinket from your bags into **Auto-equip rules**. The switch beside the heading turns auto-equip on or off. The **Enabled** and **Disabled** tabs on the right change which rows you see. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana and Cleansed Vilebranch Icon start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp and Nifty Stopwatch start with **Movement**. Unconfigured rows show **Configure rule...**.
-3. The **Equip when** summary turns gold and shows details on hover. Extra places appear on a second line. Click the summary to open the editor. For a recommended rule, adjust the options beside the white text or click the text to unlock editing and enable its **X**. **Reset to recommended** brings the original rule back. For a new rule, click **Configure rule...** and click **No rule** under **Equip when** to choose a condition. Trink keeps your existing custom rules.
+3. Click a rule summary or **Configure rule...** to open the editor. Under **Equip when**, click the white text or gold arrow once. The menu groups available choices under **Location**, **Activity**, **Combat** and **Other**. For example, to change Golden Banana’s biome, choose **In a specific biome**, then pick a value under **Selection**. Closing the menu without choosing leaves your rule unchanged. **Reset to recommended** restores the original recommendation.
 4. For a rule based on places alone, choose locations under **Use in**. **Also use in** adds places to an existing rule. For example, Rune of the Dawn covers Western and Eastern Plaguelands, Scholomance and Stratholme. Add Dire Maul under **Dungeon** to include it too. Use **Location restrictions (optional)** to narrow a rule to selected places. Target, riding, Movement and Cleanse still require the matching enemy, activity or debuff. Leave restrictions empty to use the rule everywhere it applies.
 5. The location picker starts on **Zone**, followed by **Dungeon**, **Raid** and **Battleground**. Trink hides tabs with no places in a required biome. Type a name, use the dropdown or click **Here** to select the matching tab and fill in your current location. Tick **Exclude** to block the trinket there. Click **Add** to put the place on the list.
    The raid picker lists [WoW Forever's open raids](https://worldofwarcraft.blizzard.com/en-us/forever) — Barrow Deeps, Hyjal Summit and Onyxia's Lair. Older raid selections stay in **Active rules** until you remove them.
@@ -29,6 +29,19 @@ New rows use **Auto**. Trink keeps a matching trinket in its current slot when p
 For a single swap, Auto prefers to replace a passive trinket so your on-use trinket stays ready. This works with defaults and with two equally eligible Auto rules. For example, when you run in a forest, **Hyjal Postal Clasp** replaces **Cleansed Vilebranch Icon** and **Golden Banana** stays equipped. The Icon returns when you stop.
 
 If both trinkets have a Use ability or neither does, a single Auto swap replaces **Slot 2** and keeps **Slot 1** equipped. Two new Auto trinkets fill Slot 1 then Slot 2. Use **Slot** to pin a rule to Slot 1 or 2. Existing pins are preserved. Two pinned rows for the same condition are balanced across the slots.
+
+Cooldown swapping is off by default. Right-click a default trinket and hover over **Swap to on cooldown**. Choose **Off**, **Automatic** or a bag trinket in the side menu. Picking a trinket enables swapping in the same step.
+
+For a rule, click **Equip when**, then click the value under **When on cooldown** to choose **Off**, **Automatic** or a trinket. Both menus show icons and remaining cooldowns. Hover over an item to read its effects. Click **Done** if editing a rule, then **Save**. Cleanse rules and Nifty Stopwatch's Movement rule already manage cooldowns.
+
+- **Choose a trinket** to use it in the same slot even without a matching rule. For example, Trink can equip Zarla's Snack Pouch after Golden Banana's buff ends. If the Pouch is missing, shares the cooldown or is needed in the other slot, Trink falls back to Automatic. Specific battleground loadouts still take priority.
+- **Automatic** uses the next matching rule, then the slot's default. If a default is cooling down, Trink prefers that slot for a new Auto rule and keeps the default if nothing matches. Fixed slots still take priority.
+
+Automatic keeps a usable on-use backup equipped when an equal-priority trinket becomes available. For example, while Zarla's Snack Pouch covers Golden Banana's cooldown, running swaps Cleansed Vilebranch Icon for Hyjal Postal Clasp in the other slot. Stopping brings the Icon back without restarting the Pouch's equip cooldown.
+
+To change your pick on the fly, right-click the Trink bar icon and choose **Swap to on cooldown**. This edits the original trinket's choice even while its replacement is equipped. The choice saves immediately unless the main Trink window is open, in which case click **Save** there.
+
+Trink allows 30 seconds for each on-use equip delay and looks for at least five useful seconds with the backup. If the original rule still applies, it can return up to 30 seconds before the cooldown ends. Combat or an active effect can delay the swap. You still activate the trinkets yourself.
 
 Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point in the list; a gold outline marks the default slot under the cursor.
 
@@ -62,13 +75,13 @@ The cog opens **Trink Settings**. The window adjusts its height to the selected 
 
 **Button Bar** previews layout and icon size changes as you make them. Choose Horizontal, Vertical or Separate and set the icon size from 24 to 64 pixels. Under **Bar frame**, click either picture to preview your equipped icons with or without the shared frame and Trink title. Separate icons keep their individual borders and remember your frame preference for grouped layouts.
 
-To show or hide the speed percentage for one trinket, click its **Equip when** text and toggle **Show movement speed**. This works independently for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick and The Desert Rose. Your choice follows the item between slots and the mount tooltip still shows the full breakdown. Click **Done**, then **Save** in the main window.
+Right-click a default trinket or click **Equip when** on a rule to toggle **Show movement speed**. Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick and The Desert Rose each remember their own setting, even when moved between defaults and rules. The mount tooltip still shows the full breakdown. Click **Done** if editing a rule, then **Save**.
 
 Outside combat, hold **Ctrl** and drag an icon to move the bar. In Separate mode each icon moves independently. Choose **Ctrl**, **Shift** or **Alt** under **Drag modifier**. The narrow space above each icon is also draggable.
 
 The gold **TR** minimap icon matches Buff Rag's monogram style. Left-click it to open Trink's main options, middle-click to hide the minimap icon, or right-click to turn conditional trinket swapping off. The **Show minimap icon** checkbox in Trink's Button Bar settings can restore an icon hidden by middle-click.
 
-**Keybindings** shows the trinket currently equipped in each slot. Click its key or **Unbound**, then press a key combination. Press **Esc** to cancel or click **X** to clear that slot’s bindings. If another action uses the key, press it again to confirm reassignment. Click **Save** to apply the change. Bindings stay with the slot when Trink swaps trinkets.
+**Keybindings** assigns keys to slots. **Currently equipped** shows which trinket each key will use. Click the key or **Unbound** beside a slot, then press a key combination. Press **Esc** to cancel or click **X** to clear that slot’s bindings. If another action uses the key, press it again to confirm reassignment. Click **Save** to apply the change.
 
 Changes made in the window take effect while you edit. Click **Save** at the bottom right to keep them; the button is disabled when there is nothing new to save. Closing with unsaved changes offers Save, Don't save, or Cancel. Closing without saving discards rule, default, and Auto changes while keeping the window's size and position. The window hides when combat starts and reopens afterward with your unsaved changes intact.
 
@@ -110,7 +123,7 @@ Select a living NPC you can attack before you pull. Trink equips matching trinke
 
 WoW can hide an enemy's creature type, even before combat. Trink uses the type name or ID when either is readable. Type `/trink status` to see when the type is restricted or a slot is paused. For a single encounter, right-click a slot on the bar and choose an on-use trinket from your bags.
 
-Click **Equip when** on a trinket, choose **Target**, then pick a **Creature type**. If you see a recommendation, click the white text to edit it. Choose **Demon or Undead** to use one trinket against either type. You can limit a Target rule to certain places or exclude places. A Murloc or Troll rule takes priority over a general Humanoid rule.
+Open the trinket's rule, select **Targeting a creature type** under **Combat**, then pick a **Creature type**. Choose **Demon or Undead** to use one trinket against either type. You can limit a Target rule to certain places or exclude places. A Murloc or Troll rule takes priority over a general Humanoid rule.
 
 These items get a suggested target when you add them. Existing location rules are preserved. For example, on Chained Essence of Eranikus, **Reset to recommended** changes **Specific places** to **Targeting a Troll** and keeps the listed raids and dungeons as limits. Remove the limits to use it anywhere.
 
@@ -130,7 +143,7 @@ WoW often identifies Murlocs and Trolls as Humanoids. Trink checks known NPC IDs
 
 ## Movement
 
-Drag **Hyjal Postal Clasp** or **Nifty Stopwatch** into the rule list. Both start with **Movement**. For an existing row, select **Movement** under **Equip when** and save. Add places under **Location restrictions (optional)** to limit where the rule applies. Exact battleground loadouts keep priority.
+Drag **Hyjal Postal Clasp** or **Nifty Stopwatch** into the rule list. Both start with **Movement**. To set it on an existing row, open **Equip when**. Under **Activity**, choose **While running or swimming** for the Clasp or **While running** for the Stopwatch. Add places under **Location restrictions (optional)** to limit where the rule applies. Exact battleground loadouts keep priority.
 
 - The delay starts when you begin moving. After **2 seconds** by default, Trink checks that you’re still running or swimming and requests the swap if it’s safe. To change one trinket, adjust **Movement delay** (1–10 seconds) under **Equip when**, then click **Done** and **Save**. The other trinket keeps its own delay.
 - The Clasp counts continuous running and swimming.
@@ -143,9 +156,9 @@ Drag **Hyjal Postal Clasp** or **Nifty Stopwatch** into the rule list. Both star
 
 ## Cleanse
 
-New Luffa rows start on **Cleanse**. The first time each character loads this update, Trink switches existing Luffa **Water** rules to **Cleanse**, including disabled rows. Slot preferences, enabled status, bank settings and place selections carry over. Other main rules and default slots stay as configured.
+New Luffa rows start on **Cleanse**. To select this rule yourself, choose **When a debuff can be removed** under **Combat**.
 
-If you want Luffa ready whenever you swim, click the white **Removable debuff** text under **Equip when**, select **Water**, then click **Done** and **Save**. Trink remembers that choice on future logins.
+If you want Luffa ready whenever you swim, click **Removable debuff** under **Equip when**, select **While swimming or submerged**, then click **Done** and **Save**. Trink remembers that choice on future logins.
 
 - **Luffa** matches Bleed on land and in water. It also matches Poison and Disease while swimming or submerged.
 - **Heart of Noxxion** matches Poison anywhere. Other trinkets can use Cleanse if their tooltip clearly identifies the debuff types they remove from you.
@@ -172,7 +185,7 @@ The red border pulses when you target an enemy. Entering combat with the pole eq
 Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Report swaps in chat** under **Button Bar → General** to hide these reports.
 
 - `/trink`: open or close the list, asking about unsaved changes when closing.
-- `/trink status` or `/trink where`: print the detected zone, subzone, instance, biome matches, target type and trinket state.
+- **Where am I?**, `/trink status` and `/trink where` report your location, biome matches, target type and clickable trinket names with item IDs. Each slot lists the equipped item first and shows a separate link if its default differs.
 - `/trink on` or `/trink off`: enable or disable environment rules. Off restores defaults or displaced trinkets.
 - `/trink forget`: leave the current gear equipped and stop managing it until the environment changes.
 

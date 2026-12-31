@@ -801,9 +801,11 @@ end
 
 local function CreateKeyPage(page)
     local buttons = window.controls.keybinds
+    local keyX, keyWidth, itemX = 88, 142, 280
     MakeText(page, "Trinket slot", "GameFontNormal", 12, 0)
-    local keyHeading = MakeText(page, "Keybinding", "GameFontNormal", 273, 0, 150)
+    local keyHeading = MakeText(page, "Keybinding", "GameFontNormal", keyX, 0, keyWidth)
     keyHeading:SetJustifyH("CENTER")
+    MakeText(page, "Currently equipped", "GameFontNormal", itemX, 0)
     for index, slot in ipairs(SLOTS) do
         local row = CreateFrame("Frame", nil, page, "BackdropTemplate")
         row:SetSize(468, 58)
@@ -813,14 +815,20 @@ local function CreateKeyPage(page)
         if index == 1 then row:SetBackdropColor(.06, .06, .06, 1)
         else row:SetBackdropColor(.125, .12, .075, 1) end
         row:SetBackdropBorderColor(.27, .24, .19, 1)
+        local label = MakeText(row, "Use Slot " .. index, "GameFontHighlight", 12, 0, keyX - 18)
+        label:SetHeight(58)
+        label:SetJustifyV("MIDDLE")
+        local divider = row:CreateTexture(nil, "ARTWORK")
+        divider:SetSize(1, 40)
+        divider:SetPoint("LEFT", row, "LEFT", itemX - 12, 0)
+        divider:SetColorTexture(.27, .24, .19, 1)
         local icon = row:CreateTexture(nil, "ARTWORK")
-        icon:SetSize(36, 36)
-        icon:SetPoint("LEFT", row, "LEFT", 12, 0)
-        local label = MakeText(row, "Use Slot " .. index, "GameFontHighlight", 58, -10)
-        local name = MakeText(row, "", "GameFontHighlightSmall", 58, -28, 207)
-        name:SetHeight(26)
-        name:SetJustifyV("TOP")
-        local set = MakeButton(row, "", 150, 273, -15, function(self)
+        icon:SetSize(32, 32)
+        icon:SetPoint("LEFT", row, "LEFT", itemX, 0)
+        local name = MakeText(row, "", "GameFontHighlightSmall", itemX + 40, -9, 468 - itemX - 52)
+        name:SetHeight(40)
+        name:SetJustifyV("MIDDLE")
+        local set = MakeButton(row, "", keyWidth, keyX, -15, function(self)
             if InCombatLockdown() or not window.draft then return end
             if self.capturing then CancelCapture(); return end
             CancelCapture()
@@ -853,7 +861,7 @@ local function CreateKeyPage(page)
                 window:BindingStatus(reason)
             end
         end)
-        local clear = MakeButton(row, "X", 22, 434, -18, function()
+        local clear = MakeButton(row, "X", 22, keyX + keyWidth + 5, -18, function()
             if InCombatLockdown() or not window.draft then return end
             CancelCapture()
             window.draft.keys[slot] = {}
@@ -868,7 +876,7 @@ local function CreateKeyPage(page)
     local status = MakeText(page, "", "GameFontHighlightSmall", 0, -149, 468)
     window.controls.status = status
     function window:BindingStatus(message)
-        status:SetText(message or "Keys stay with their slots when Trink swaps trinkets.")
+        status:SetText(message or "Each key uses the trinket in its slot, even after a swap.")
         if not message then status:SetTextColor(1, 1, 1)
         elseif self.capturing and not buttons[self.capturing].set.conflictKey then status:SetTextColor(1, .82, 0)
         else status:SetTextColor(1, .6, .42) end

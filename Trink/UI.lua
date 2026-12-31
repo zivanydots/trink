@@ -1,18 +1,27 @@
 local addonName, Trink = ...
 
+-- Preserve the older clients' cycling order and compact editor labels.
 local TYPE_CHOICES = {
-    { value = "biome", label = "Biome" },
-    { value = "instance", label = "Dungeon / raid / BG" },
-    { value = "zone", label = "Zone" },
-    { value = "argentdawn", label = "Argent Dawn" },
-    { value = "places", label = "Specific places" },
-    { value = "water", label = "Water" },
-    { value = "cleanse", label = "Cleanse" },
-    { value = "movement", label = "Movement" },
-    { value = "mounted", label = "Mounted" },
-    { value = "target", label = "Target" },
-    { value = "off", label = "No rule" },
+    { value = "biome", label = "Biome", description = "In a specific biome" },
+    { value = "instance", label = "Dungeon / raid / BG", description = "In a dungeon, raid or battleground" },
+    { value = "zone", label = "Zone", description = "In a specific zone" },
+    { value = "argentdawn", label = "Argent Dawn", description = "In Argent Dawn areas" },
+    { value = "places", label = "Specific places", description = "In a custom list of locations" },
+    { value = "water", label = "Water", description = "While swimming or submerged" },
+    { value = "cleanse", label = "Cleanse", description = "When a debuff can be removed" },
+    { value = "movement", label = "Movement", description = "While running" },
+    { value = "mounted", label = "Mounted", description = "While mounted" },
+    { value = "target", label = "Target", description = "Targeting a creature type" },
+    { value = "off", label = "No rule", description = "No auto-equip rule" },
 }
+local TYPE_GROUPS = {
+    { title = "Location", "biome", "zone", "instance", "argentdawn", "places" },
+    { title = "Activity", "mounted", "movement", "water" },
+    { title = "Combat", "target", "cleanse" },
+    { title = "Other", "off" },
+}
+local TYPE_LABELS = {}
+for _, choice in ipairs(TYPE_CHOICES) do TYPE_LABELS[choice.value] = choice.label end
 local SLOT_CHOICES = {
     { value = "auto", label = "Auto" },
     { value = 13, label = "Slot 1" },
@@ -440,6 +449,193 @@ local function ItemTooltipLines(id)
     return lines
 end
 
+-- Both the rule editor and the default slot menu use these item options.
+-- A default has an item ID but no conditional rule entry.
+local ITEM_OPTIONS = {
+    {
+        key = "showMovementSpeed",
+        label = "Show movement speed",
+        hint = "Show your speed as a percentage on this trinket's icon.",
+        applies = function(id) return Trink:IsSpeedTrinket(id) end,
+        checked = function(db, id) return not db.hiddenSpeedItems[id] end,
+        set = function(db, id, value)
+            db.hiddenSpeedItems[id] = not value or nil
+            Trink:UpdateBarSpeed()
+        end,
+    },
+    {
+        key = "cooldownReplacement",
+        label = "When on cooldown",
+        hint = "Choose a replacement for long cooldowns. Automatic follows your rules. Off disables cooldown swaps.",
+        defaultHint = "Use the next matching rule. Keep this trinket equipped if no rule matches.",
+        applies = function(id, entry)
+            if entry then return Trink:SupportsCooldownSwap(entry) end
+            return Trink:HasUseEffect(id)
+        end,
+        checked = function(db, id, entry)
+            if entry then return entry.swapOnCooldown == true end
+            return db.defaultCooldowns[id] == true
+        end,
+        set = function(db, id, value, entry)
+            if entry then entry.swapOnCooldown = value or nil
+            else db.defaultCooldowns[id] = value or nil end
+        end,
+    },
+}
+
+local function ReplacementName(id)
+    if not id then return "Automatic" end
+    local name = C_Item.GetItemNameByID(id)
+    if issecretvalue and issecretvalue(name) then name = nil end
+    return name or ("Item #" .. id)
+end
+
+-- Build the list only on demand. A passive trinket is a valid choice too.
+local function ReplacementChoices(db, id, other)
+    local choices, seen = {}, { [id] = true }
+    if other then seen[other] = true end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for index = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local item = C_Container.GetContainerItemID(bag, index)
+            if not (issecretvalue and issecretvalue(item)) and item and not seen[item] then
+                seen[item] = true
+                if Trink:IsTrinket(item) then
+                    choices[#choices + 1] = { value = item, label = ReplacementName(item) }
+                end
+            end
+        end
+    end
+    table.sort(choices, function(a, b) return a.label < b.label end)
+    local saved = db.cooldownReplacements[id]
+    if saved and not seen[saved] then
+        -- Keep the saved choice visible while it is worn or stored elsewhere.
+        local suffix = Trink:ItemAvailable(saved) and " (equipped)" or " (not carried)"
+        table.insert(choices, 1, { value = saved, label = ReplacementName(saved) .. suffix })
+    end
+    for _, choice in ipairs(choices) do
+        choice.label = Trink:TrinketMenuLabel(choice.value, choice.label, true)
+    end
+    table.insert(choices, 1, { label = "Automatic" })
+    return choices
+end
+
+local function SetReplacement(db, id, choice)
+    db.cooldownReplacements[id] = choice
+    if Trink.editingOptions then
+        Trink:UpdateSaveButton()
+        if ruleEditor and ruleEditor:IsShown() and ruleEditor.itemID == id then ruleEditor:Refresh() end
+    else
+        if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
+        Trink:Schedule(0)
+    end
+end
+
+local function ReplacementMenu(menu, db, id, other, canEdit, setting, entry)
+    local choices = ReplacementChoices(db, id, other)
+    local count = #choices + (setting and 1 or 0)
+    if count > 12 and menu.SetScrollMode then menu:SetScrollMode(12 * 22) end
+    -- Both configuration menus opt in directly. The bar shortcut changes
+    -- only the replacement for an already enabled rule or default.
+    if setting then
+        menu:CreateRadio("Off", function() return not setting.checked(db, id, entry) end, function()
+            if not canEdit() then return end
+            setting.set(db, id, false, entry)
+            SetReplacement(db, id, nil)
+        end)
+    end
+    for _, choice in ipairs(choices) do
+        local option = menu:CreateRadio(choice.label, function()
+            return (not setting or setting.checked(db, id, entry))
+                and db.cooldownReplacements[id] == choice.value
+        end, function()
+            if not canEdit() then return end
+            if setting then setting.set(db, id, true, entry) end
+            SetReplacement(db, id, choice.value)
+        end)
+        if choice.value then
+            Trink:SetTrinketMenuTooltip(option, choice.value)
+        elseif setting and option and option.SetTooltip then
+            option:SetTooltip(function(tooltip)
+                tooltip:AddLine(entry and "Use the next matching rule, then this slot's default." or setting.defaultHint,
+                    1, 1, 1, true)
+            end)
+        end
+    end
+end
+
+-- While a backup is worn, edit the original trinket's choice for this slot.
+local function BarCooldownSource(slot)
+    local db = Trink.db
+    if not db or not db.enabled or not db.cooldownReplacements or Trink:OnUsePick(slot)
+        or (db.suspend and db.suspend[slot]) then return end
+    local id = GetInventoryItemID("player", slot)
+    if (issecretvalue and issecretvalue(id)) or not id then return end
+    local held = Trink.cooldownSwaps and Trink.cooldownSwaps[slot]
+    if held and held.backup == id then id = held.id end
+    if db.defaults[slot] == id and db.defaultCooldowns[id] and Trink:HasUseEffect(id) then
+        return id, db.defaults[27 - slot]
+    end
+    for _, entry in ipairs(db.items) do
+        if entry.id == id and entry.enabled and entry.swapOnCooldown and Trink:SupportsCooldownSwap(entry) then
+            return id
+        end
+    end
+end
+
+function Trink:AddBarCooldownMenu(root, slot)
+    local id, other = BarCooldownSource(slot)
+    if not id then return end
+    local db = self.db
+    if root.CreateDivider then root:CreateDivider() end
+    root:CreateTitle(ReplacementName(id))
+    ReplacementMenu(root:CreateButton("Swap to on cooldown"), db, id, other, function()
+        return not InCombatLockdown() and self.db == db and BarCooldownSource(slot) == id
+    end)
+end
+
+local function OpenDefaultMenu(preview)
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+    local draft, slot, id = Trink.db, preview.slot, preview.itemID
+    -- Menu callbacks can outlive the draft or the item they were opened for.
+    local function canEdit()
+        return not InCombatLockdown() and Trink.editingOptions and panel:IsShown()
+            and Trink.db == draft and preview.itemID == id and draft.defaults[slot] == id
+    end
+    if not id or not canEdit() then return end
+    ClearHoverPreview()
+    HideOwnedTooltip(preview)
+    local name = C_Item.GetItemNameByID(id)
+    if issecretvalue and issecretvalue(name) then name = nil end
+    MenuUtil.CreateContextMenu(preview, function(_, root)
+        root:CreateTitle(name or ("Slot " .. (slot - 12)))
+        local hasOptions = false
+        for _, setting in ipairs(ITEM_OPTIONS) do
+            local applies = setting.applies(id)
+            if applies and setting.key == "cooldownReplacement" then
+                ReplacementMenu(root:CreateButton("Swap to on cooldown"), draft, id, draft.defaults[27 - slot], canEdit, setting)
+                hasOptions = true
+            elseif applies then
+                local function checked() return setting.checked(draft, id) end
+                local option = root:CreateCheckbox(setting.label, checked, function()
+                    if not canEdit() then return end
+                    setting.set(draft, id, not checked())
+                    Trink:UpdateSaveButton()
+                end)
+                if option and option.SetTooltip then
+                    option:SetTooltip(function(tooltip)
+                        tooltip:AddLine(setting.defaultHint or setting.hint, 1, 1, 1, true)
+                    end)
+                end
+                hasOptions = true
+            end
+        end
+        if hasOptions and root.CreateDivider then root:CreateDivider() end
+        root:CreateButton("Clear slot", function()
+            if canEdit() then Trink:SetDefault(slot, nil) end
+        end)
+    end)
+end
+
 local function MakeDefaultPreview(parent, slot)
     local preview = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     preview.slot = slot
@@ -460,7 +656,7 @@ local function MakeDefaultPreview(parent, slot)
         GameTooltip:SetText("Slot " .. (slot - 12) .. " default", 1, .82, 0)
         TooltipAction(BagsOnly() and "Left-click to toggle bags only."
             or "Left-click to toggle character sheet and bags.")
-        TooltipAction("Right-click to clear this slot.")
+        TooltipAction("Right-click for trinket options.")
         GameTooltip:Show()
     end)
     preview:SetScript("OnLeave", function(self)
@@ -468,11 +664,10 @@ local function MakeDefaultPreview(parent, slot)
         if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
     end)
     preview:SetScript("OnReceiveDrag", function() SetDefaultFromCursor(slot) end)
-    preview:SetScript("OnMouseUp", function(_, button)
+    preview:SetScript("OnMouseUp", function(self, button)
         if GetCursorInfo() == "item" then SetDefaultFromCursor(slot)
-        elseif button == "RightButton" and Trink.db.defaults[slot] then
-            Trink:SetDefault(slot, nil)
-            GameTooltip:Hide()
+        elseif button == "RightButton" then
+            OpenDefaultMenu(self)
         elseif button == "LeftButton" then
             if Trink.db.defaults[slot] then OpenCharacterAndBags()
             else SetDefaultFromCursor(slot, true) end
@@ -821,7 +1016,7 @@ local function SameValue(left, right)
     return true
 end
 
-local CONFIG_KEYS = { "enabled", "defaults", "items", "hiddenSpeedItems" }
+local CONFIG_KEYS = { "enabled", "defaults", "items", "hiddenSpeedItems", "defaultCooldowns", "cooldownReplacements" }
 
 function Trink:OptionsDirty()
     if not self.editingOptions then return false end
@@ -932,6 +1127,41 @@ local function ChooseFromMenu(button, title, options, current, onSelect)
     index = index % #options + 1
     button.menuCycleOptions, button.menuCycleIndex = options, index
     onSelect(options[index].value)
+end
+
+local function ChooseRuleType(button, entry, onSelect)
+    local riding = Trink:IsRidingTrinket(entry.id)
+    local allowed, choices = {}, {}
+    for _, choice in ipairs(TYPE_CHOICES) do
+        local key = choice.value
+        if (key ~= "mounted" or riding or entry.environment == "mounted")
+            and (key ~= "target" or not riding)
+            and (key ~= "movement" or Trink.MOVEMENT_TRINKETS[entry.id])
+            and (key ~= "cleanse" or entry.environment == "cleanse" or Trink:CleanseTypes(entry.id)) then
+            allowed[key] = choice.description
+            choices[#choices + 1] = choice
+        end
+    end
+    if not (MenuUtil and MenuUtil.CreateContextMenu) then
+        return ChooseFromMenu(button, "Rule type", choices, RuleType(entry), onSelect)
+    end
+    if allowed.movement and entry.id == 260308 then allowed.movement = "While running or swimming" end
+    MenuUtil.CreateContextMenu(button, function(_, root)
+        local hasGroup = false
+        for _, group in ipairs(TYPE_GROUPS) do
+            local started = false
+            for _, key in ipairs(group) do
+                if allowed[key] then
+                    if not started then
+                        if hasGroup and root.CreateDivider then root:CreateDivider() end
+                        root:CreateTitle(group.title)
+                        started, hasGroup = true, true
+                    end
+                    root:CreateButton(allowed[key], function() onSelect(key) end)
+                end
+            end
+        end
+    end)
 end
 
 local function AddFromCursor()
@@ -1305,6 +1535,16 @@ local function ShowConditionTooltip(owner, entry, editable)
 end
 
 -- Rule-specific controls share the space to the right of Equip when.
+local function RuleCheckbox(editor, caption)
+    local check = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+    check:SetSize(22, 22)
+    check.caption = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    check.caption:SetPoint("LEFT", check, "RIGHT", 2, 0)
+    check.caption:SetText(caption)
+    check:SetHitRectInsets(0, -check.caption:GetStringWidth() - 2, 0, 0)
+    return check
+end
+
 local function CreateMovementSlider(editor)
     local name = "TrinkMovementDelaySlider"
     local slider = CreateFrame("Slider", name, editor, "OptionsSliderTemplate")
@@ -1360,29 +1600,42 @@ local function CreateMovementSlider(editor)
     return slider
 end
 
-local function CreateRecommendationControls(editor)
+local function RuleValueButton(editor, maxWidth)
     local rule = CreateFrame("Button", nil, editor)
-    rule:SetPoint("TOPLEFT", editor, "TOPLEFT", 12, -62)
     rule:SetHeight(24)
     local text = rule:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     text:SetPoint("LEFT", rule, "LEFT", 0, 0)
     text:SetJustifyH("LEFT")
+    text:SetWordWrap(false)
     rule:SetFontString(text)
     rule.label = text
+    -- Draw the dropdown arrow without relying on the client's font glyphs.
+    for i = 0, 4 do
+        local line = rule:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(1, .82, 0, 1)
+        line:SetSize(9 - 2 * i, 1)
+        line:SetPoint("CENTER", rule, "RIGHT", -8, 2 - i)
+    end
+    function rule:SetRuleValue(value)
+        self:SetText(value)
+        local width = math.min(maxWidth - 20, math.ceil(text:GetUnboundedStringWidth()))
+        text:SetWidth(width)
+        self:SetWidth(width + 20)
+    end
     rule:SetScript("OnEnter", function() text:SetTextColor(1, .82, 0) end)
     local function WhiteText() text:SetTextColor(1, 1, 1) end
+    WhiteText()
     rule:SetScript("OnLeave", WhiteText)
     rule:SetScript("OnHide", WhiteText)
-    rule:SetScript("OnClick", function()
-        local current = Trink.db.items[editor.index]
-        if not current or InCombatLockdown() or not Trink:UsesRecommendedRule(current) then return end
-        current.customRule = true
-        editor:Refresh()
-        Trink:RefreshPanel()
-    end)
-    AddActionHint(rule, "Recommended rule", "Click to customise this rule.")
-    editor.recommendedRule = rule
+    return rule
+end
 
+local function CanEditRule(editor, entry)
+    return not InCombatLockdown() and Trink.editingOptions and editor:IsShown()
+        and entry and entry.id == editor.itemID and Trink.db.items[editor.index] == entry
+end
+
+local function CreateRuleReset(editor)
     local link = CreateFrame("Button", nil, editor)
     link:SetPoint("TOPRIGHT", editor, "TOPLEFT", 228, -42)
     link:SetSize(150, 18)
@@ -1453,7 +1706,12 @@ local function OpenRuleEditor(row)
         editor:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
         editor:SetScript("OnHide", function(self)
             self:StopMovingOrSizing()
+            self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
             if self.zoneSuggestions then self.zoneSuggestions:Hide() end
+        end)
+        editor:SetScript("OnEvent", function(self, _, id, success)
+            if issecretvalue and (issecretvalue(id) or issecretvalue(success)) then return end
+            if success and self:IsShown() and self.itemID == id then self:Refresh() end
         end)
         local title = editor:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOPLEFT", editor, "TOPLEFT", 48, -14)
@@ -1468,38 +1726,32 @@ local function OpenRuleEditor(row)
         ruleLabel:SetPoint("TOPLEFT", editor, "TOPLEFT", 12, -45)
         ruleLabel:SetText("Equip when")
         editor.ruleLabel = ruleLabel
-        CreateRecommendationControls(editor)
-        editor.kind = Button(editor, "Choose type", 216, 24, 12, -62, function(self)
+        CreateRuleReset(editor)
+        editor.kind = RuleValueButton(editor, 216)
+        editor.kind:SetPoint("TOPLEFT", editor, "TOPLEFT", 12, -62)
+        editor.kind:SetScript("OnClick", function(self)
             local current = Trink.db.items[editor.index]
-            if not current or InCombatLockdown() or Trink:UsesRecommendedRule(current) then return end
-            local choices = {}
-            for _, choice in ipairs(TYPE_CHOICES) do
-                if (choice.value ~= "mounted" or Trink:IsRidingTrinket(current.id)
-                    or current.environment == "mounted")
-                    and (choice.value ~= "target" or not Trink:IsRidingTrinket(current.id))
-                    and (choice.value ~= "movement" or Trink.MOVEMENT_TRINKETS[current.id])
-                    and (choice.value ~= "cleanse" or current.environment == "cleanse"
-                        or Trink:CleanseTypes(current.id)) then
-                    choices[#choices + 1] = choice
+            if not CanEditRule(editor, current) then return end
+            HideOwnedTooltip(self)
+            ChooseRuleType(self, current, function(value)
+                if not CanEditRule(editor, current) then return end
+                if value == RuleType(current) and Trink:UsesRecommendedRule(current) then
+                    -- Expose the existing biome or creature type without reapplying defaults.
+                    current.customRule = true
+                    Trink:RefreshPanel()
+                else
+                    SetRuleType(current, value)
                 end
-            end
-            ChooseFromMenu(self, "Rule type", choices, RuleType(current), function(value)
-                SetRuleType(current, value)
                 editor:Refresh()
             end)
         end)
+        AddActionHint(editor.kind, "Equip when", "Click to choose a rule.")
         local conditionLabel = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         conditionLabel:SetPoint("TOPLEFT", editor, "TOPLEFT", 244, -45)
         editor.conditionLabel = conditionLabel
         editor.movementDelay = CreateMovementSlider(editor)
-        local targetCheck = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+        local targetCheck = RuleCheckbox(editor, "Unequip when targeting enemy")
         editor.unequipOnTarget = targetCheck
-        targetCheck:SetSize(22, 22)
-        targetCheck:SetPoint("TOPLEFT", editor, "TOPLEFT", 244, -63)
-        targetCheck:SetHitRectInsets(0, -210, 0, 0)
-        local targetLabel = targetCheck:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        targetLabel:SetPoint("LEFT", targetCheck, "RIGHT", 2, 0)
-        targetLabel:SetText("Unequip when targeting enemy")
         targetCheck:SetScript("OnClick", function(self)
             local current = Trink.db.items[editor.index]
             if not current or not Trink:IsRidingRule(current) or InCombatLockdown() then
@@ -1512,38 +1764,62 @@ local function OpenRuleEditor(row)
         end)
         targetCheck:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(targetLabel:GetText(), 1, .82, 0)
+            GameTooltip:SetText(self.caption:GetText(), 1, .82, 0)
             AddMountedTargetHelp()
             GameTooltip:Show()
         end)
         targetCheck:SetScript("OnLeave", HideOwnedTooltip)
         targetCheck:HookScript("OnHide", HideOwnedTooltip)
-        local speedCheck = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
-        editor.showMovementSpeed = speedCheck
-        speedCheck:SetSize(22, 22)
-        speedCheck.caption = speedCheck:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        speedCheck.caption:SetPoint("LEFT", speedCheck, "RIGHT", 2, 0)
-        speedCheck.caption:SetText("Show movement speed")
-        speedCheck:SetHitRectInsets(0, -speedCheck.caption:GetStringWidth() - 2, 0, 0)
-        speedCheck:SetScript("OnClick", function(self)
+        for _, setting in ipairs(ITEM_OPTIONS) do
+            if setting.key == "cooldownReplacement" then
+                editor.replacementLabel = editor:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                editor.replacementLabel:SetText(setting.label)
+                local picker = RuleValueButton(editor, 236)
+                editor.cooldownReplacement = picker
+                picker:SetScript("OnClick", function(self)
+                    local db, id = Trink.db, editor.itemID
+                    local entry = db.items[editor.index]
+                    local function canEdit()
+                        return Trink.db == db and editor.itemID == id and CanEditRule(editor, entry)
+                            and setting.applies(id, entry)
+                    end
+                    if not canEdit() or not (MenuUtil and MenuUtil.CreateContextMenu) then return end
+                    HideOwnedTooltip(self)
+                    MenuUtil.CreateContextMenu(self, function(_, root)
+                        root:CreateTitle(setting.label)
+                        ReplacementMenu(root, db, id, nil, canEdit, setting, entry)
+                    end)
+                end)
+                AddActionHint(picker, setting.label, setting.hint)
+            else
+                local check = RuleCheckbox(editor, setting.label)
+                editor[setting.key] = check
+                check:SetScript("OnClick", function(self)
+                    local current = Trink.db.items[editor.index]
+                    if not current or current.id ~= editor.itemID or InCombatLockdown()
+                        or not setting.applies(current.id, current) then
+                        self:SetChecked(current and setting.checked(Trink.db, current.id, current))
+                        return
+                    end
+                    setting.set(Trink.db, current.id, self:GetChecked() == true, current)
+                    Trink:UpdateSaveButton()
+                end)
+                AddActionHint(check, setting.label, setting.hint)
+            end
+        end
+        editor.biome = RuleValueButton(editor, 236)
+        editor.biome:SetPoint("TOPLEFT", editor, "TOPLEFT", 244, -62)
+        editor.biome:SetScript("OnClick", function(self)
             local current = Trink.db.items[editor.index]
-            if not current or not Trink:IsSpeedTrinket(current.id) then return end
-            local hidden = Trink.db.hiddenSpeedItems
-            if InCombatLockdown() then self:SetChecked(not hidden[current.id]); return end
-            hidden[current.id] = not self:GetChecked() or nil
-            Trink:UpdateSaveButton()
-            Trink:UpdateBarSpeed()
-        end)
-        AddActionHint(speedCheck, "Show movement speed", "Show your speed as a percentage on this trinket's icon.")
-        editor.biome = Button(editor, "Forest & Grassland", 236, 24, 244, -62, function(self)
-            local current = Trink.db.items[editor.index]
-            if not current or InCombatLockdown() or Trink:UsesRecommendedRule(current) then return end
+            if not self:IsShown() or not CanEditRule(editor, current) then return end
             local targeting = RuleType(current) == "target"
             local choices = {}
             for _, option in ipairs(targeting and Trink.TARGET_TYPES or Trink.BIOMES) do
                 choices[#choices + 1] = { value = option.key, label = option.label }
             end
             ChooseFromMenu(self, targeting and "Creature type" or "Biome", choices, current.environment, function(value)
+                if not self:IsShown() or not CanEditRule(editor, current)
+                    or targeting ~= (RuleType(current) == "target") then return end
                 if not targeting and not CanSelectBiome(current, value) then return end
                 current.environment = value
                 if Trink:RecommendedEnvironment(current.id) then current.customRule = true end
@@ -1594,11 +1870,14 @@ local function OpenRuleEditor(row)
             editor:Refresh()
         end)
         AddActionHint(editor.here, "Here", "Select your current zone.")
-        editor.pick = Button(editor, "Choose dungeon, raid or BG", 236, 24, 244, -62, function(self)
+        editor.pick = RuleValueButton(editor, 236)
+        editor.pick:SetPoint("TOPLEFT", editor, "TOPLEFT", 244, -62)
+        editor.pick:SetScript("OnClick", function(self)
             local current = Trink.db.items[editor.index]
-            if not current or InCombatLockdown() then return end
+            if not self:IsShown() or not CanEditRule(editor, current) then return end
             ChooseFromMenu(self, "Dungeon, raid or battleground", PLACE_CHOICES.instance,
                 current.instanceName, function(value)
+                if not self:IsShown() or not CanEditRule(editor, current) then return end
                 current.instanceName, current.instanceID, current.instanceCategory = value, nil, nil
                 Trink:BalanceRuleSlots(); Trink:RefreshPanel(); Trink:Schedule(0)
                 editor:Refresh()
@@ -1993,24 +2272,12 @@ local function OpenRuleEditor(row)
                 or GENERIC_TRINKET_ICON)
             local kind = RuleType(current)
             local recommended = RecommendedLabel(current)
-            self.recommendedRule:SetShown(recommended ~= nil)
-            if recommended then
-                self.recommendedRule:SetText(recommended)
-                self.recommendedRule:SetWidth(math.min(216, math.ceil(self.recommendedRule.label:GetStringWidth()) + 4))
-            end
             self.resetRule:SetShown(not recommended and Trink:RecommendedEnvironment(current.id) ~= nil)
-            self.kind:SetShown(not recommended)
-            self.kind:SetText(kind == "biome" and "Biome" or kind == "instance" and "Dungeon/raid/BG"
-                or kind == "zone" and "Zone" or kind == "argentdawn" and "Argent Dawn"
-                or kind == "places" and "Specific places"
-                or kind == "cleanse" and "Cleanse"
-                or kind == "target" and "Target"
-                or kind == "movement" and "Movement"
-                or kind == "water" and "Water" or kind == "mounted" and "Mounted" or "No rule")
+            self.kind:SetRuleValue(recommended or TYPE_LABELS[kind])
             local choice = BIOME_LABELS[current.environment] or Trink.TARGET_LABELS[current.environment]
             local selection = not recommended and (choice ~= nil or kind == "zone" or kind == "instance")
             self.biome:SetShown(selection and choice ~= nil)
-            if choice then self.biome:SetText(choice) end
+            if choice then self.biome:SetRuleValue(choice) end
             self.conditionLabel:SetText(kind == "target" and "Creature type" or "Selection")
             self.conditionLabel:SetShown(selection)
             self.placeHeading:SetText(kind == "target" and "Target / Location" or "Location / Activity")
@@ -2018,14 +2285,36 @@ local function OpenRuleEditor(row)
             local riding = Trink:IsRidingRule(current)
             self.unequipOnTarget:SetShown(riding)
             self.unequipOnTarget:SetChecked(current.unequipOnTarget == true)
-            local speed = Trink:IsSpeedTrinket(current.id)
-            self.showMovementSpeed:SetShown(speed)
-            self.showMovementSpeed:SetChecked(speed and not Trink.db.hiddenSpeedItems[current.id])
+            local checks, pendingInfo = {}, false
+            for _, setting in ipairs(ITEM_OPTIONS) do
+                local control = self[setting.key]
+                local applies = setting.applies(current.id, current)
+                control:SetShown(applies == true)
+                if control == self.cooldownReplacement then
+                    self.replacementLabel:SetShown(applies == true)
+                    if applies then
+                        local replacement = Trink.db.cooldownReplacements[current.id]
+                        local enabled = setting.checked(Trink.db, current.id, current)
+                        control:SetRuleValue(enabled and Trink:TrinketMenuLabel(replacement, ReplacementName(replacement)) or "Off")
+                    end
+                else
+                    control:SetChecked(applies == true and setting.checked(Trink.db, current.id, current))
+                    if applies then checks[#checks + 1] = control end
+                end
+                if applies == nil then pendingInfo = true end
+            end
+            if riding then
+                -- Keep targeting beside speed below the biome picker.
+                local besideSpeed = selection and checks[1] == self.showMovementSpeed
+                table.insert(checks, besideSpeed and 2 or 1, self.unequipOnTarget)
+            end
+            if pendingInfo then self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+            else self:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
             self.place:SetShown(kind == "zone")
             self.here:SetShown(kind == "zone")
             self.pick:SetShown(kind == "instance")
             if kind == "instance" then
-                self.pick:SetText(current.instanceName and current.instanceName ~= ""
+                self.pick:SetRuleValue(current.instanceName and current.instanceName ~= ""
                     and current.instanceName or "Choose dungeon, raid or BG")
             end
             if kind == "zone" and not self.place:HasFocus() then
@@ -2085,20 +2374,35 @@ local function OpenRuleEditor(row)
                 widget:SetPoint("TOPLEFT", self, "TOPLEFT", x, -y)
             end
             local topY = 100
-            if selection and (riding or speed) then
-                Move(self.showMovementSpeed, 12, 92)
-                Move(self.unequipOnTarget, 244, 92)
-                topY = 126
-            elseif riding and speed then
-                Move(self.unequipOnTarget, 244, 48)
-                Move(self.showMovementSpeed, 244, 75)
-                topY = 109
-            elseif self.movementDelay:IsShown() then
-                Move(self.showMovementSpeed, 244, 99)
-                topY = 132
-            else
-                Move(self.unequipOnTarget, 244, 63)
-                Move(self.showMovementSpeed, 244, 63)
+            -- Put options below a slider or second picker, otherwise stack
+            -- them beside the rule.
+            local movement = self.movementDelay:IsShown()
+            local firstX, secondX = 12, 244
+            if movement then firstX, secondX = 244, 12 end
+            for i, check in ipairs(checks) do
+                local x, y = 244, #checks == 1 and 63 or 48 + (i - 1) * 27
+                if movement or selection then
+                    x = i % 2 == 1 and firstX or secondX
+                    y = (movement and 99 or 92) + math.floor((i - 1) / 2) * 27
+                end
+                Move(check, x, y)
+                topY = math.max(topY, y + (movement and 33 or 34))
+            end
+            local picker, label = self.cooldownReplacement, self.replacementLabel
+            if picker:IsShown() then
+                if not movement and not selection and #checks == 0 then
+                    -- Pair the picker with Equip when, without adding a row.
+                    Move(label, 244, 45)
+                    Move(picker, 244, 62)
+                elseif selection and #checks == 1 then
+                    Move(label, 244, 92)
+                    Move(picker, 244, 109)
+                    topY = 143
+                else
+                    Move(label, 12, topY - 1)
+                    Move(picker, 22 + math.ceil(label:GetStringWidth()), topY - 7)
+                    topY = topY + 25
+                end
             end
             Move(self.topDivider, 12, topY)
             Move(self.extraHeading, 12, topY + 10)
@@ -2976,7 +3280,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.53"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.54"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
