@@ -1021,6 +1021,45 @@ local function CreateTravelGuide(page, controls, modes)
         GameTooltip:AddLine("|TInterface\\" .. art .. ":15:15|t " .. text, 1, 1, 1, true)
     end
 
+    -- Use the tab's order, icons and bonus values. Keep the single-item case
+    -- easy to read and wrap long combinations instead of widening the tooltip.
+    local function BonusLine(label, preview, mode, upgrade)
+        local keys = {}
+        for _, key in ipairs(controls.totals[mode].keys) do
+            if Trink:TravelBonusPart(preview, mode, key) > 0 then keys[#keys + 1] = key end
+        end
+        local total = Trink:TravelBonusTotal(preview, mode)
+        local line = label
+        for i, key in ipairs(keys) do
+            local display = controls.items[key]
+            local icon = key ~= upgrade and display.item and display.item.icon or TravelIcon(display.fallback)
+            local part = Trink:TravelBonusPart(preview, mode, key)
+            local value = #keys == 1 and display.label or ("|cff78ed75+" .. part .. "%|r")
+            line = line .. "   |T" .. icon .. ":16:16|t " .. value
+            if i % 4 == 0 and i < #keys then
+                GameTooltip:AddLine(line, 1, 1, 1)
+                line = ""
+            end
+        end
+        GameTooltip:AddDoubleLine(line, "+" .. total .. "%", 1, 1, 1, .47, .93, .46)
+    end
+
+    local function Breakdown(mode, before, after, details)
+        local title = controls.totals[mode].caption:GetText()
+        if details.zone then title = title .. " in " .. details.zone end
+        GameTooltip:AddLine(" ", 1, 1, 1)
+        GameTooltip:AddDoubleLine(title, "Total", 1, .82, 0, 1, .82, 0)
+        BonusLine("Now", before, mode)
+        local total = Trink:TravelBonusTotal(after, mode)
+        if total > Trink:TravelBonusTotal(before, mode) then
+            BonusLine("Preview", after, mode)
+        end
+        if details.reapplied and Trink:TravelBonusTotal(details.reapplied, mode) > total then
+            BonusLine(details.upgrade == "boots" and "With new Spurs" or "Re-enchanted",
+                details.reapplied, mode, details.upgrade)
+        end
+    end
+
     local function Details(row)
         local gear, key = controls.gear, row.key
         local display, item = controls.items[key], gear[key]
@@ -1044,10 +1083,23 @@ local function CreateTravelGuide(page, controls, modes)
         else
             Source(Trink.TRAVEL_SOURCES[key])
         end
-        local hint = item and item.unusable or Trink:TravelGuideHint(key, controls.selected, gear, window.draft)
-        if hint and hint ~= "" then
+        local mode = controls.selected
+        local before, after, details = Trink:TravelGuidePreview(key, mode, gear, window.draft)
+        local winner = after[mode]
+        if not details.hint and mode ~= "mounted" and winner and winner ~= key
+            and (mode == "swim" or key == "minor" or key == "speed" or key == "clasp" or key == "runeblade") then
+            details.hint = "Doesn't stack with " .. controls.items[winner].label .. "."
+        end
+        if details.hint then
             GameTooltip:AddLine(" ", 1, 1, 1)
-            GameTooltip:AddLine(hint, 1, 1, 1, true)
+            GameTooltip:AddLine(details.hint, 1, 1, 1, true)
+        end
+        if not details.enabled then GameTooltip:AddLine("Preview assumes auto-equip is on.", 1, 1, 1, true) end
+        if key ~= "rose" then Breakdown(mode, before, after, details) end
+        if mode == "mounted" and not (data and data.zones) and after.desert
+            and (key == "rose" or after.desert.total ~= after.mounted.total
+            or (before.desert and before.desert.total ~= before.mounted.total)) then
+            Breakdown("desert", before, after, details)
         end
         GameTooltip:Show()
     end
@@ -1287,7 +1339,25 @@ local function CreateTravelPage(page)
         window.draft.travelDelay = Trink:MovementDelay(value)
         window:Sync()
     end)
-    Hint(slider, "Gear delay", "How long to run or swim before changing gear. Set trinket delays in My trinkets.")
+    Hint(slider, "Gear delay", "Running and swimming share this delay. Set trinket delays in My trinkets.")
+
+    local function UpdateDelayCaption()
+        local activity = modes[controls.selected].label
+        slider.caption:SetText(activity .. " gear equip delay (" .. window.draft.travelDelay .. "s)")
+    end
+
+    local function UsableForDelay(item)
+        if item.unbound or item.pending or item.unusable then return false end
+        if not item.pieces then return true end
+        local ready = 0
+        for _, piece in pairs(item.pieces) do
+            if not piece.unbound and not piece.pending and not piece.unusable then
+                ready = ready + 1
+                if ready == 2 then return true end
+            end
+        end
+        return false
+    end
 
     local heading = CreateFrame("Frame", nil, page)
     heading:SetSize(468, 23)
@@ -1381,10 +1451,8 @@ local function CreateTravelPage(page)
         local preview = Trink:TravelBonusPreview(controls.gear, window.draft)
         controls.inactive = preview.inactive
         for _, row in ipairs(rows) do
-            local result = preview[row.mode]
-            local riding = row.setting == "travelMount" and (result or preview.mounted)
-            row.best = not riding and result or nil
-            local total = riding and riding.total or row.mode == "run" and preview.runTotal or bonuses[row.best] or 0
+            row.best = row.setting ~= "travelMount" and preview[row.mode] or nil
+            local total = Trink:TravelBonusTotal(preview, row.mode)
             local count = 0
             for _, key in ipairs(row.keys) do
                 local part, item = row.parts[key], controls.gear[key]
@@ -1393,12 +1461,10 @@ local function CreateTravelPage(page)
                 if item then
                     part:ClearAllPoints()
                     part:SetPoint("TOPLEFT", row, "TOPLEFT", 124 + (count % 5) * 57, -1 - math.floor(count / 5) * 24)
-                    local ring = row.mode == "run" and preview.rings[key]
-                    local extra = row.mode == "run" and preview.extra[key]
-                    part.paired = ring and ring > bonuses[key]
-                    part.value:SetText("+" .. (ring or bonuses[key]) .. "%")
-                    part.counted = row.best == key or (ring or extra or 0) > 0
-                        or (riding and (riding[key] or 0) > 0) or false
+                    local value = Trink:TravelBonusPart(preview, row.mode, key)
+                    part.paired = value > bonuses[key]
+                    part.counted = value > 0
+                    part.value:SetText("+" .. (part.counted and value or bonuses[key]) .. "%")
                     part.icon:SetTexture(controls.items[key].icon:GetTexture())
                     part.icon:SetDesaturated(not part.counted)
                     part.icon:SetAlpha(part.counted and 1 or .55)
@@ -1417,7 +1483,7 @@ local function CreateTravelPage(page)
     function window:SyncTravel()
         for key, check in pairs(controls.checks) do check:SetState(self.draft[key]) end
         slider:SetValue(self.draft.travelDelay)
-        slider.caption:SetText("Run and swim gear delay (" .. self.draft.travelDelay .. "s)")
+        if delay:IsShown() then UpdateDelayCaption() end
         self:RefreshTravelTotals()
     end
 
@@ -1430,7 +1496,7 @@ local function CreateTravelPage(page)
             tab.label:SetTextColor(1, selected and .82 or 1, selected and 0 or 1)
             controls.checks[modes[mode].setting]:GetParent():SetShown(selected)
         end
-        local y, count = 62, 0
+        local y, count, showDelay = 62, 0, false
         local function Place(frame, gap)
             frame:ClearAllPoints()
             frame:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -y)
@@ -1440,6 +1506,9 @@ local function CreateTravelPage(page)
         for _, key in ipairs(info.keys) do
             local display = controls.items[key]
             if display.item then
+                if not showDelay and controls.selected ~= "mounted" and key ~= "clasp" then
+                    showDelay = UsableForDelay(display.item)
+                end
                 count = count + 1
                 Tint(display.box, count)
                 display.box:ClearAllPoints()
@@ -1455,8 +1524,9 @@ local function CreateTravelPage(page)
         end
         controls.empty:SetShown(count == 0)
         Place(count == 0 and controls.empty or list, 0)
-        delay:SetShown(controls.selected ~= "mounted")
-        if controls.selected ~= "mounted" then
+        delay:SetShown(showDelay)
+        if showDelay then
+            UpdateDelayCaption()
             y = y + 10
             Place(delay, 0)
         end

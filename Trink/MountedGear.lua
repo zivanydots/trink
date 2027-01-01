@@ -331,9 +331,7 @@ end
 -- Only slots with identifiable originals can be borrowed. Keep equal-speed
 -- rings in place and reserve an original's own finger when areas change.
 local function RunningRings(options, slots, enabled, state, inactive)
-    local zone = GetZoneText and Public(GetZoneText())
-    local subzone = GetSubZoneText and Public(GetSubZoneText())
-    local instance = GetInstanceInfo and Public(GetInstanceInfo())
+    local zone, subzone, instance = Trink.TravelArea(options)
     -- Reuse the live plan across aura updates. Gear changes clear footCache,
     -- and a new activity replaces the table of manual slot overrides.
     local cached = state and footCache and slots == footCache.slots and footCache

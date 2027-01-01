@@ -2,7 +2,7 @@
 
 This checklist groups **30 passive options** into **22 individual items**, **one Arathi Basin boot family**, **3 enchants**, **1 boot attachment** and **3 sets**. Counting the 56 boot variants separately gives **78 individual item IDs** before enhancements and sets. Each item counts once even if it helps with both running and swimming.
 
-Trink v0.2.61 supports all **30 options**. In **Settings → Travel Gear**, choose Running, Swimming or Riding, then hover over **Gear guide**. Hover over any item to see how to get it and where its bonus applies. Trink checks the gear you can wear and uses eligible bonuses in the right area. The Clasp, Carrot and Rose still follow their own trinket rules.
+Trink v0.2.62 supports all **30 options**. In **Settings → Travel Gear**, choose Running, Swimming or Riding, then hover over **Gear guide**. Hover over an item to see its source and compare speed bonuses in an area where it works. For example, with Hyjal Postal Clasp and Minor Speed on your current boots, the guide shows **+5% now** and **+8% with Arathi Basin boots**. The enchant stays on the original boots. Trink checks the gear you can wear and uses eligible bonuses in the right area. The Clasp, Carrot and Rose still follow their own trinket rules.
 
 ## Running and swimming
 

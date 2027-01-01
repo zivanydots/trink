@@ -81,13 +81,13 @@ Equipping a pole adds a temporary button. Left-click it to restore your weapons 
 
 Open **Settings → Travel Gear** and turn on **Auto-equip gear** for **Running**, **Swimming** or **Riding**. Each works even without a speed trinket. Click **Save** to apply changes and stay on the same tab. **Cancel** discards edits since your last save.
 
-Trink finds gear you wear or carry. Hover over **Gear guide** or click to pin it, then hover over an item to see where to get it and when it helps. Green bonuses count toward your total. Hover over a grey bonus to see why Trink skipped it. The [speed gear checklist](https://github.com/zivanydots/trink/blob/main/docs/travel-speed-gear.md) covers all 30 options.
+Trink finds gear you wear or carry. Hover over **Gear guide** or click to pin it. Hover over an item to see its source and compare your current speed bonus with what you could get. If adding an enchant or Spurs to the new gear would make you faster, the guide shows that total separately. Green bonuses count toward your total. Hover over a grey bonus to see why Trink skipped it. The [speed gear checklist](https://github.com/zivanydots/trink/blob/main/docs/travel-speed-gear.md) covers all 30 options.
 
 - **Running** can pair speed boots with Nightskulker Ring in Duskwood. Trink also checks weapons and two-piece sets, then restores the items it replaced when you leave the area or stop running.
 - **Swimming** picks the fastest available bonus. If Trink equips Cloak of Hermitic Bliss, it swaps back on shore as soon as combat allows.
 - **Riding** compares boots, gloves and local bonuses. Carrot on a Stick, Mithril Spurs and Riding Skill give +9% together. The Desert Rose brings that to +16% in deserts. The riding tooltip also counts an active Gift of Galloping.
 
-Running and Swimming start off. Their shared **Run and swim gear delay** starts at 2 seconds. Set trinket delays separately in **My trinkets**. Trink removes running and swimming gear after a second at rest or when you target a living hostile or neutral unit. For riding, Carrot and The Desert Rose each have an **Unequip when targeting enemy** option, on by default.
+Running and Swimming start off. When you have usable gear for an activity, its **gear equip delay** appears below the list. Both tabs share the same delay, initially 2 seconds. Set trinket delays separately in **My trinkets**. Trink removes running and swimming gear after a second at rest or when you target a living hostile or neutral unit. For riding, Carrot and The Desert Rose each have an **Unequip when targeting enemy** option, on by default.
 
 ## Item badges and optional Buff Rag support
 
@@ -99,7 +99,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install Trink through CurseForge, or download the [v0.2.61 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.61/Trink-0.2.61-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or download the [v0.2.62 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.62/Trink-0.2.62-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
@@ -118,7 +118,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility
 
-Trink v0.2.61 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.62 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) explains matching, recovery, and settings.
 

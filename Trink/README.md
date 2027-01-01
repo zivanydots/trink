@@ -1,4 +1,4 @@
-# Trink v0.2.61
+# Trink v0.2.62
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -192,6 +192,8 @@ Turn on **Auto-equip gear** for the activities you want, then click **Save**. Se
 
 **Speed bonuses** previews Running, Swimming, Mounted and Mounted (deserts). Green bonuses count toward the total. Hover over a grey bonus to see why it was skipped. Change a switch to preview the effect before saving. The preview includes worn trinkets, defaults and enabled rules for trinkets you carry. Location, priority and other conditions still determine what equips.
 
+Hover over a **Gear guide** item to compare the bonuses you can get now with the bonuses you could get with that item. Each row shows only the items that contribute. Enchants and Spurs stay on the original gear. When applying the same upgrade to a new pair would help, the guide shows that result separately.
+
 Carrot on a Stick (3%), Mithril Spurs (4%) and Riding Skill (2%) give 9% together. The Desert Rose adds 7% in a desert for 16% total. An active [Gift of Galloping](https://www.wowhead.com/forever/spell=1289654/gift-of-galloping) adds another 10%. The riding tooltip lists it separately and uses WoW’s measured total.
 
 Trink can use enchanted boots that never bind. If you see **Equip once to bind**, put the item on yourself before Trink can use it. Closing the main window also closes Settings and cancels unsaved previews.
@@ -212,7 +214,7 @@ Trink changes back when a bonus stops applying. It borrows occupied slots with i
 | Swamp Roamer's Band | +3% each | Dustwallow Marsh, Swamp of Sorrows |
 | Predaceous Band | +2% each | Forest & Grassland |
 
-Running and Swimming start off. Both tabs share **Gear delay** (1–10 seconds, initially 2 seconds). Set Hyjal Postal Clasp's delay separately in **My trinkets → Movement**. Trink skips its automatic Movement rule when faster gear covers the same activity. For example, the Clasp beats Minor Speed, while Speed boots let you keep both combat trinkets equipped.
+Running and Swimming start off. **Running gear equip delay** and **Swimming gear equip delay** appear below the gear list when you have usable gear for that activity. They share one delay of 1–10 seconds, initially 2 seconds. Set Hyjal Postal Clasp's delay separately in **My trinkets → Movement**. The Clasp beats Minor Speed, while Arathi Basin boots let you keep both combat trinkets equipped.
 
 Target a living hostile or neutral unit to bring your usual gear back before combat. Existing riding trinket target preferences still apply. Running and swimming gear also comes off after 1 second at rest. Trink respects manual changes and waits for combat, casting, looting and flight paths to finish before swapping. Keep your usual gear in your bags so Trink can restore it.
 

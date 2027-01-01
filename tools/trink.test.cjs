@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.61\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.61');
+if (!/^## Version: 0\.2\.62\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.62');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -2381,7 +2381,8 @@ do
     if travel.selected ~= mode then tab.scripts.OnClick(tab) end
     assert(scans == before and travel.selected == mode, "reuse the gear snapshot when switching tabs")
     assert(checks.travelRun.parent.shown == (mode == "run") and checks.travelSwim.parent.shown == (mode == "swim")
-      and checks.travelMount.parent.shown == (mode == "mounted") and slider.parent.shown == (mode ~= "mounted"))
+      and checks.travelMount.parent.shown == (mode == "mounted"))
+    if mode == "mounted" then assert(not slider.parent.shown, "riding has no gear delay") end
     assert(travel.bonusHeading.label.text == "Speed bonuses" and totals[mode].anchorY < travel.bonusHeading.anchorY)
     for name, row in pairs(totals) do
       assert(row.shown == (name == mode or name == "desert" and mode == "mounted"), mode .. " summary " .. name)
@@ -2415,10 +2416,14 @@ do
     else
       assert(GameTooltip.lines:find(Trink.TRAVEL_SOURCES[row.key], 1, true), GameTooltip.lines)
     end
+    local breakdown, help = GameTooltip.doubleLines, GameTooltip.lines
+    assert(breakdown[1][2] == "Total" and breakdown[2][1]:find("Now", 1, true)
+      and not help:find("Only the fastest base", 1, true) and not help:find("Up to +", 1, true))
     panel.mouseOver = false
     row.scripts.OnLeave(row)
     advance(.5)
     assert(not GameTooltip:IsShown() and not panel.shown and scans == before)
+    return breakdown, help
   end
   activity("run")
   assert(scans == 1 and items.speed.icon.texture == 123 and items.speed.bonus.text == "+8%"
@@ -2427,12 +2432,33 @@ do
     and items.speed.box.shown and items.minor.box.shown and not items.spry.box.shown
     and not items.belt.box.shown and not items.nightskulker.box.shown and not items.rose.box.shown)
   assert(items.speed.box.tint.color[4] ~= items.minor.box.tint.color[4]
-    and slider.parent.anchorY < items.clasp.box.anchorY and slider.parent.anchorY < items.speed.box.anchorY
+    and slider.parent.shown and slider.parent.anchorY < travel.list.anchorY - travel.list.height
     and travel.bonusHeading.anchorY < slider.parent.anchorY, "alternate rows and keep the gear delay separate")
   assert(items.speed.name.textColor[1] == 1 and items.speed.name.textColor[2] == 1
     and travel.bonusHeading.hint == nil and not travel.list.ScrollBar.shown)
   guide(travel.guide, "Nightskulker Ring")
   guide(travel.guide, "Boots - Speed")
+  do
+    local original, savedZone = gear, zone
+    zone = "Elwynn Forest"
+    gear = { clasp = { equipped = true }, minor = { name = "Spellbinder Boots", icon = 555, enchant = 911 },
+      showLeather = true }
+    settings:RefreshTravelGear(gear)
+    local rows, help = guide(travel.guide, "Arathi Basin boots")
+    assert(#rows == 3 and rows[1][1] == "Running" and rows[2][2] == "+5%" and rows[3][2] == "+8%")
+    assert(rows[2][1]:find("Hyjal Postal Clasp", 1, true) and rows[3][1]:find("Arathi Basin boots", 1, true)
+      and not rows[3][1]:find("555", 1, true) and help:find("Minor Speed stays on Spellbinder Boots", 1, true)
+      and help:find("doesn't stack", 1, true), "never transfer Minor Speed to the proposed Arathi boots")
+    gear = { speed = { name = "Enchanted Boots", icon = 556, enchant = 8737 }, showLeather = true }
+    settings:RefreshTravelGear(gear)
+    rows, help = guide(travel.guide, "Grovewalker Treads")
+    assert(#rows == 3 and rows[2][2] == "+8%" and rows[3][2] == "+13%"
+      and rows[3][1]:find("Re-enchanted", 1, true) and rows[3][1]:find("+5%", 1, true)
+      and rows[3][1]:find("+8%", 1, true) and not rows[3][1]:find("|T556:", 1, true)
+      and help:find("Apply Speed", 1, true), "show the compatible enchant as a separate step")
+    gear, zone = original, savedZone
+    settings:RefreshTravelGear(gear)
+  end
   travel.guide.scripts.OnClick(travel.guide)
   travel.guide.scripts.OnLeave(travel.guide)
   advance(1)
@@ -2461,7 +2487,11 @@ do
     and items.ridingSkill.name.text == "Riding gloves" and items.ridingSkill.bonus.text == "+2%"
     and not items.boots.box.shown and not items.outrider.box.shown and not items.clasp.box.shown
     and not items.cloak.box.shown and totals.desert.anchorY < totals.mounted.anchorY)
-  guide(travel.guide, "Mithril Spurs")
+  do
+    local rows = guide(travel.guide, "Mithril Spurs")
+    assert(rows[1][1] == "Mounted" and rows[2][2] == "+5%" and rows[3][2] == "+9%"
+      and rows[4][1] == "Mounted (deserts)" and rows[5][2] == "+12%" and rows[6][2] == "+16%")
+  end
   assert(totals.run.caption.text == "Running" and totals.swim.caption.text == "Swimming"
     and totals.mounted.caption.text == "Mounted" and totals.desert.caption.text == "Mounted (deserts)")
   local function bonus(mode, key, counted, hint)
@@ -2491,9 +2521,33 @@ do
     and checks.travelMount.checked == mount and checks.travelCloak == nil)
   assert(slider.minValue == 1 and slider.maxValue == 10 and slider.value == 2)
   slider.scripts.OnEnter(slider)
-  assert(slider.caption.text == "Run and swim gear delay (2s)" and slider.help.text == "Excludes trinkets."
+  assert(slider.caption.text == "Running gear equip delay (2s)" and slider.help.text == "Excludes trinkets."
+    and GameTooltip.lines:find("Running and swimming share this delay.", 1, true)
     and GameTooltip.lines:find("Set trinket delays in My trinkets.", 1, true))
   slider.scripts.OnLeave(slider)
+  do
+    local sample = { clasp = gear.clasp, minor = gear.minor, speed = { pending = true },
+      runeblade = { unusable = "Requires weapon training." },
+      postmaster = { count = 1, pieces = { [13388] = { id = 13388 } } } }
+    settings:RefreshTravelGear(sample)
+    assert(not slider.parent.shown and travel.bonusHeading.anchorY == travel.list.anchorY - travel.list.height - 15,
+      "skip the delay and its space for only a trinket, unbound, pending, unusable or incomplete gear")
+    activity("swim")
+    assert(not slider.parent.shown and items.clasp.box.shown, "a Clasp alone has its own trinket delay")
+    sample.belt = { equipped = true }
+    settings:RefreshTravelGear(sample)
+    assert(slider.parent.shown and slider.caption.text == "Swimming gear equip delay (2s)"
+      and slider.parent.anchorY < travel.list.anchorY - travel.list.height)
+    activity("run")
+    assert(not slider.parent.shown, "swim gear alone cannot enable the running delay")
+    sample.postmaster.count, sample.postmaster.pieces[13389] = 2, { id = 13389, unbound = true }
+    settings:RefreshTravelGear(sample)
+    assert(not slider.parent.shown, "a set needs two usable pieces")
+    sample.postmaster.pieces[13389].unbound = nil
+    settings:RefreshTravelGear(sample)
+    assert(slider.parent.shown and slider.caption.text == "Running gear equip delay (2s)")
+    settings:RefreshTravelGear(gear)
+  end
   local function toggle(key)
     local check = checks[key]
     assert(check:IsEnabled())
@@ -2509,7 +2563,10 @@ do
   bonus("swim", "belt", false, "Doesn't stack with Cloak of Hermitic Bliss (+33%)")
   bonus("swim", "cloak", true, "fastest")
   slider:SetValue(8)
+  assert(slider.parent.shown and slider.caption.text == "Swimming gear equip delay (8s)")
   activity("run")
+  assert(slider.parent.shown and slider.caption.text == "Running gear equip delay (8s)",
+    "both activities share the timer but use their own caption")
   bonus("run", "clasp", false, "Doesn't stack with Boots - Speed (+8%)")
   bonus("run", "speed", true, "fastest")
   assert(scans == 1 and controls.save.enabled and not settings.draft.travelCloak
@@ -2639,7 +2696,8 @@ do
   bonus("run", "minor", false, "Turn on Running")
   gear.minor, gear.predaceous, gear.nightskulker = nil, nil, nil
   settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
-  assert(scans == 10 and travel.empty.shown and totals.run.empty.shown and not items.nightskulker.box.shown)
+  assert(scans == 10 and travel.empty.shown and totals.run.empty.shown and not items.nightskulker.box.shown
+    and not slider.parent.shown and travel.bonusHeading.anchorY == travel.empty.anchorY - travel.empty.height - 15)
   guide(travel.empty, "Nightskulker Ring")
   activity("swim")
   assert(not travel.empty.shown and items.cloak.box.shown and not items.spry.box.shown)
@@ -3462,7 +3520,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.61" then title = widget end
+  if widget.text == "Trink v0.2.62" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end

@@ -91,10 +91,14 @@ local function InArea(entry, zone, subzone, instance)
     return false
 end
 
+function Trink.TravelArea(gear)
+    if gear.previewZone then return gear.previewZone end
+    return GetZoneText and Public(GetZoneText()), GetSubZoneText and Public(GetSubZoneText()),
+        GetInstanceInfo and Public(GetInstanceInfo())
+end
+
 local function Available(gear, enabled, state, mode, inactive)
-    local zone = GetZoneText and Public(GetZoneText())
-    local sub = GetSubZoneText and Public(GetSubZoneText())
-    local instance = GetInstanceInfo and Public(GetInstanceInfo())
+    local zone, sub, instance = Trink.TravelArea(gear)
     local valid = {}
     for _, entry in ipairs(extra) do
         local key = entry.key
@@ -172,8 +176,8 @@ function Trink:PlanRunning(gear, enabled, clasp, state, inactive)
     local function AddBoot(item, key)
         if not ready(item, 8) then return end
         local base, extraKey
-        if key == "speed" or item.enchant == 8737 then base = "speed"
-        elseif key == "spry" or key == "arathi" then base = key
+        if key == "spry" or key == "arathi" then base = key
+        elseif key == "speed" or item.enchant == 8737 then base = "speed"
         elseif key == "minor" or item.enchant == 911 then base = "minor" end
         if (key == "grovewalker" or key == "froststride") and valid[key] then extraKey = key end
         if base or extraKey then boots[#boots + 1] = { item = item, base = base, extra = extraKey } end
@@ -182,7 +186,7 @@ function Trink:PlanRunning(gear, enabled, clasp, state, inactive)
         for _, item in ipairs(gear.runBoots) do AddBoot(item, item.travelKey) end
     else
         for _, key in ipairs({ "speed", "spry", "arathi", "minor", "grovewalker", "froststride" }) do
-            AddBoot(gear[key], key)
+            AddBoot(gear[key], gear[key] and gear[key].travelKey or key)
         end
     end
     for _, key in ipairs({ "runeblade", "westfall", "greataxe", "gnarled" }) do
@@ -313,48 +317,146 @@ function Trink:PlanRiding(gear, enabled, carrot, rose, state, inactive)
     return best
 end
 
--- Preview a missing item against the same snapshot as the settings window.
--- No change to the real inventory, gear plan or the user's settings.
-function Trink:TravelGuideHint(key, mode, gear, draft)
-    local item, entry = gear[key], definitions[key]
-    if item and item.unbound then return "Equip this item once to bind it." end
-    if item and item.pending then return "Waiting for item information." end
-    local exception
-    if mode == "swim" then
-        exception = "Only the fastest swim bonus applies."
-    elseif key == "footwraps" then
-        exception = "The built-in bonus doesn't stack with other riding bonuses."
-    elseif mode == "run" and (key == "minor" or key == "speed" or key == "arathi" or key == "spry"
-        or key == "runeblade" or key == "postmaster" or key == "clasp") then
-        exception = "Only the fastest base running bonus counts."
+-- Share the same contributions between the tab and the guide. A pair of
+-- eligible rings has a single icon with their combined bonus.
+function Trink:TravelBonusTotal(preview, mode)
+    if mode == "run" then return preview.runTotal end
+    if mode == "swim" then return self.TRAVEL_BONUSES[preview.swim] or 0 end
+    return (preview[mode] or preview.mounted).total
+end
+
+function Trink:TravelBonusPart(preview, mode, key)
+    if mode == "run" then
+        if preview.run == key then return self.TRAVEL_BONUSES[key] end
+        return preview.rings[key] or preview.extra[key] or 0
     end
-    if item and (not entry or not entry.pieces or item.count >= 2) then return exception end
-    local possible = Copy(gear)
-    possible[key] = { equipped = key == "clasp" or key == "carrot" or key == "rose" }
+    if mode == "swim" then return preview.swim == key and self.TRAVEL_BONUSES[key] or 0 end
+    return (preview[mode] or preview.mounted)[key] or 0
+end
+
+local upgrades = {
+    speed = { name = "Speed", enchant = 8737 },
+    minor = { name = "Minor Speed", enchant = 911 },
+    boots = { name = "Mithril Spurs", enchant = 464 },
+    ridingSkill = { name = "Riding Skill", enchant = 930 },
+}
+local upgradesFor = {
+    arathi = "speed", spry = "speed", grovewalker = "speed", froststride = "speed",
+    footwraps = "boots", wintersaber = "ridingSkill", outrider = "ridingSkill",
+}
+
+local function GuideZone(key, entry)
+    if not entry then
+        for _, ring in ipairs(Trink.TRAVEL_RINGS) do
+            if ring.key == key then entry = ring; break end
+        end
+    end
+    if not entry or InArea(entry, Trink.TravelArea({})) then return end
+    if entry.zones then return entry.zones[1] end
+    if entry.biome == "forest" then return "Elwynn Forest" end
+    if entry.biome == "snowy" then return "Dun Morogh" end
+end
+
+local function AddGuideBoot(gear, boot)
+    if not gear.runBoots then return end
+    gear.runBoots = Copy(gear.runBoots)
+    table.insert(gear.runBoots, boot)
+end
+
+-- When the enchant itself is hovered, preview applying it to a compatible
+-- pair the player owns. Never grant the bonus of a second pair of boots.
+local function PreviewEnchantment(key, possible, before)
+    local candidates
+    if key == "speed" or key == "minor" then candidates = { "grovewalker", "froststride" }
+    elseif key == "ridingSkill" then candidates = { "wintersaber", "outrider" }
+    elseif key == "boots" then candidates = { "footwraps" } end
+    for _, host in ipairs(candidates) do
+        local item = possible[host]
+        if item and not (item.pending or item.unbound or item.unusable) and before.inactive[host] ~= "location" then
+            local pair = Copy(item)
+            pair.travelKey, pair.enchant = host, upgrades[key].enchant
+            possible[key] = pair
+            return host
+        end
+    end
+end
+
+-- The new pair starts bare. Only an explicit second preview attaches an
+-- existing kind of enhancement to it, never the old physical item.
+local function PreviewUpgrade(key, mode, possible, settings, after, details)
+    local upgrade = upgradesFor[key]
+    if not upgrade or mode == "swim" then return end
+    local source = possible[upgrade]
+    if upgrade == "speed" and (not source or source.unbound or source.pending) then
+        upgrade, source = "minor", possible.minor
+    end
+    if not source or source.unbound or source.pending or source.unusable then return end
+    local info = upgrades[upgrade]
+    if possible[key].enchant == info.enchant or possible[key] == source then return end
+    local current = source.name or (upgrade == "ridingSkill" and "your current gloves" or "your current boots")
+    details.hint = info.name .. (upgrade == "boots" and " stay on " or " stays on ") .. current .. "."
+    if key == "arathi" or key == "spry" then
+        local boots = key == "arathi" and "Arathi Basin boots" or "Spry Boots"
+        details.hint = details.hint .. " It doesn't stack with the +8% on " .. boots .. "."
+        return
+    end
+    local upgraded = Copy(possible)
+    local pair = Copy(possible[key])
+    pair.enchant = info.enchant
+    upgraded[key], upgraded[upgrade] = pair, pair
+    if mode == "run" then AddGuideBoot(upgraded, pair) end
+    local preview = Trink:TravelBonusPreview(upgraded, settings)
+    if Trink:TravelBonusTotal(preview, mode) > Trink:TravelBonusTotal(after, mode)
+        or (mode == "mounted" and Trink:TravelBonusTotal(preview, "desert") > Trink:TravelBonusTotal(after, "desert")) then
+        details.reapplied, details.upgrade = preview, upgrade
+        details.hint = details.hint .. " Apply " .. info.name .. " to this pair for the extra speed."
+    end
+end
+
+-- Run the comparison only while hovering a guide entry. Neither the bag
+-- snapshot nor the movement planner is changed by these hypothetical items.
+function Trink:TravelGuidePreview(key, mode, gear, draft)
+    local item, entry = gear[key], definitions[key]
+    local settings = Copy(draft)
+    local toggle = mode == "run" and "travelRun" or mode == "swim" and "travelSwim" or "travelMount"
+    local details = { zone = GuideZone(key, entry), enabled = settings[toggle] }
+    settings[toggle] = true
+    local original = Copy(gear)
+    original.previewZone = details.zone
+    local before = self:TravelBonusPreview(original, settings)
+    if item and (not entry or not entry.pieces or item.count >= 2) then
+        if item.unusable then details.hint = item.unusable
+        elseif item.unbound then details.hint = "Equip this item once to bind it."
+        elseif item.pending then details.hint = "Waiting for item information."
+        elseif upgrades[key] and item.name then
+            details.hint = upgrades[key].name .. (key == "boots" and " are on " or " is on ") .. item.name .. "."
+        else
+            PreviewUpgrade(key, mode, original, settings, before, details)
+        end
+        return before, before, details
+    end
+
+    local possible = Copy(original)
+    possible[key] = { equipped = key == "clasp" or key == "carrot" or key == "rose",
+        travelKey = key, id = entry and entry.id, slot = entry and entry.slot }
+    local host = upgrades[key] and PreviewEnchantment(key, possible, before)
     if entry and entry.pieces then
         local set = { pieces = {}, count = #entry.pieces }
         for i, id in ipairs(entry.pieces) do
             set.pieces[id] = item and item.pieces[id] or { id = id, slot = entry.slots[i] }
         end
         possible[key] = set
-    elseif mode == "run" and gear.runBoots and (key == "speed" or key == "minor" or key == "spry" or (entry and entry.slot == 8)) then
-        possible.runBoots = Copy(gear.runBoots)
-        possible[key].travelKey = key
-        table.insert(possible.runBoots, possible[key])
+    elseif mode == "run" and (key == "speed" or key == "minor" or key == "spry" or (entry and entry.slot == 8)) then
+        AddGuideBoot(possible, possible[key])
     end
-    local settings = Copy(draft)
-    local toggle = mode == "run" and "travelRun" or mode == "swim" and "travelSwim" or "travelMount"
-    settings[toggle] = true
-    local before = self:TravelBonusPreview(gear, settings)
     local after = self:TravelBonusPreview(possible, settings)
-    if after.inactive[key] == "location" then return exception end
-    local function Total(preview)
-        if mode == "run" then return preview.runTotal end
-        if mode == "swim" then return self.TRAVEL_BONUSES[preview.swim] or 0 end
-        if key == "rose" and preview.desert then return preview.desert.total end
-        return preview.mounted.total
+    PreviewUpgrade(key, mode, possible, settings, after, details)
+    if host and self:TravelBonusPart(after, mode, key) > 0 and self:TravelBonusTotal(after, mode) > self:TravelBonusTotal(before, mode) then
+        details.hint = "Apply " .. upgrades[key].name .. " to " .. (gear[host].name or definitions[host].name) .. "."
+    elseif key == "footwraps" and not details.hint then
+        details.hint = "The built-in bonus doesn't stack with other riding bonuses."
+    elseif (key == "arathi" or key == "spry") and mode == "run" and not details.hint then
+        details.hint = "These boots don't stack with speed enchants or the Clasp."
     end
-    local gain = Total(after) - Total(before)
-    local result = gain > 0 and ("Up to +" .. gain .. "% with your gear.") or "Your gear is already as fast here."
-    return exception and (exception .. " " .. result) or result
+    return before, after, details
 end

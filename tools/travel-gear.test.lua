@@ -666,6 +666,79 @@ move(0)
 tick(3)
 checkRings(leftRing, rightRing, "restore the original after using one Nightskulker Ring")
 
+-- Guide projections and tab totals must agree on exactly which bonuses count.
+do
+    local function check(preview, mode, total, parts)
+        assert(Trink:TravelBonusTotal(preview, mode) == total, "wrong guide total for " .. mode)
+        for key in pairs(Trink.TRAVEL_BONUSES) do
+            assert(Trink:TravelBonusPart(preview, mode, key) == (parts[key] or 0), "unexpected " .. mode .. " bonus for " .. key)
+        end
+    end
+
+    setup({ minor, clasp }, withClasp())
+    local snapshot, draft = Trink:TravelGearStatus(), { travelRun = true, travelSwim = false }
+    local before, after, details = Trink:TravelGuidePreview("arathi", "run", snapshot, draft)
+    check(before, "run", 5, { clasp = 5 })
+    check(after, "run", 8, { arathi = 8 })
+    assert(details.hint:find("Minor Speed", 1, true) and details.hint:find("Item 5001", 1, true)
+        and not details.reapplied, "Minor Speed stays on its original pair and cannot improve the Arathi bonus")
+    before, after, details = Trink:TravelGuidePreview("nightskulker", "run", snapshot, draft)
+    check(before, "run", 5, { clasp = 5 })
+    check(after, "run", 7, { clasp = 5, nightskulker = 2 })
+    assert(details.zone == "Duskwood" and zone == "Elwynn Forest" and not snapshot.previewZone,
+        "previewing Duskwood must leave the active area intact")
+    before, after = Trink:TravelGuidePreview("belt", "swim", snapshot, draft)
+    check(before, "swim", 5, { clasp = 5 })
+    check(after, "swim", 15, { belt = 15 })
+    assert(not snapshot.arathi and not snapshot.belt and #snapshot.runBoots == 1
+        and snapshot.runBoots[1] == snapshot.minor and snapshot.minor.enchant == 911
+        and draft.travelSwim == false and #swaps == 0 and trinketSwaps == 0, "guide must leave real gear and settings alone")
+
+    setup({ item(278211), predaceous, forestCopy }, { travelRun = true })
+    class = "WARRIOR"
+    before, after = Trink:TravelGuidePreview("arathi", "run", Trink:TravelGearStatus(), draft)
+    check(before, "run", 9, { grovewalker = 5, predaceous = 4 })
+    check(after, "run", 12, { arathi = 8, predaceous = 4 })
+
+    setup({ fast }, { travelRun = true })
+    class = "WARRIOR"
+    snapshot = Trink:TravelGearStatus()
+    before, after, details = Trink:TravelGuidePreview("grovewalker", "run", snapshot, draft)
+    check(before, "run", 8, { speed = 8 })
+    check(after, "run", 8, { speed = 8 })
+    check(details.reapplied, "run", 13, { speed = 8, grovewalker = 5 })
+    assert(not snapshot.grovewalker and #snapshot.runBoots == 1 and snapshot.speed.enchant == 8737,
+        "only re-enchanting Grovewalker Treads combines both bonuses")
+
+    setup({ item(278211) }, { travelRun = true })
+    class = "WARRIOR"
+    snapshot = Trink:TravelGearStatus()
+    before, after, details = Trink:TravelGuidePreview("speed", "run", snapshot, draft)
+    check(before, "run", 5, { grovewalker = 5 })
+    check(after, "run", 13, { grovewalker = 5, speed = 8 })
+    assert(details.hint:find("Item 278211", 1, true) and snapshot.grovewalker.enchant == 0 and not snapshot.speed)
+    setup({ item(20159, 911) }, { travelRun = true })
+    snapshot = Trink:TravelGearStatus()
+    check(Trink:TravelBonusPreview(snapshot, draft), "run", 8, { arathi = 8 })
+    before, after, details = Trink:TravelGuidePreview("speed", "run", snapshot, draft)
+    check(after, "run", 8, { arathi = 8 })
+    assert(not details.reapplied and snapshot.arathi.enchant == 911)
+
+    setup({ item(284266) }, { travelMount = true }, carrot)
+    enter("Winterspring")
+    snapshot = Trink:TravelGearStatus()
+    before, after = Trink:TravelGuidePreview("ridingSkill", "mounted", snapshot, Trink.db)
+    check(before, "mounted", 9, { carrot = 3, wintersaber = 6 })
+    check(after, "mounted", 11, { carrot = 3, wintersaber = 6, ridingSkill = 2 })
+    assert(snapshot.wintersaber.enchant == 0)
+
+    setup({ spurredBoots, ridingGloves }, { travelMount = true }, carrot)
+    before, after = Trink:TravelGuidePreview("rose", "mounted", Trink:TravelGearStatus(), Trink.db)
+    check(before, "mounted", 9, { carrot = 3, boots = 4, ridingSkill = 2 })
+    check(after, "mounted", 9, { carrot = 3, boots = 4, ridingSkill = 2 })
+    check(after, "desert", 16, { carrot = 3, rose = 7, boots = 4, ridingSkill = 2 })
+end
+
 -- The less common options share normal activity triggers and restoration.
 do
     local head, neck, chest, legs = item(6007), item(6008), item(6009), item(6010)
@@ -703,7 +776,8 @@ do
     local preview = Trink:TravelBonusPreview(snapshot, Trink.db)
     assert(preview.runTotal == 13 and preview.run == "speed" and preview.extra.grovewalker == 5,
         "choose a single physical boot with a forest bonus and a compatible enchant")
-    assert(Trink:TravelGuideHint("ursoc", "run", snapshot, Trink.db):find("+2%%", 1, false)
+    local _, projected = Trink:TravelGuidePreview("ursoc", "run", snapshot, Trink.db)
+    assert(Trink:TravelBonusTotal(projected, "run") == 15 and Trink:TravelBonusPart(projected, "run", "ursoc") == 2
         and not snapshot.ursoc and #swaps == 0, "project a missing item without changing inventory")
     move(7)
     tick(5)
