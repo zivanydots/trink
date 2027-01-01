@@ -16,7 +16,7 @@ for key in pairs(Trink.TARGET_LABELS) do VALID_ENVIRONMENTS[key] = true end
 local SLOTS = { 13, 14 }
 local SECOND_SLOT_FIRST = { 14, 13 }
 local MAX_RULES = 30
-local REPORT_SLOTS = { 13, 14, 8, 10 }
+local REPORT_SLOTS = { 13, 14, 8, 10, 6, 15, 11, 12, 1, 2, 5, 7, 16, 17 }
 local WATER_EXIT_GRACE = 1.2
 local EXTRA_CATEGORIES = { raid = "raid", dungeon = "party",
     battleground = "pvp", zone = "none" }
@@ -208,7 +208,7 @@ function Trink:FlushSwapReport(serial)
     if serial ~= self.swapReportSerial or not self.swapReport then return end
     if self.db and self.db.showSwapReports == false then self.swapReport = nil; return end
     if self.EvaluateRidingGear then self:EvaluateRidingGear() end
-    if self.pending or self.ridingGearPending or self.scheduled then
+    if self.pending or self.ridingGearPending or self.weaponPending or self.scheduled then
         C_Timer.After(.2, function() self:FlushSwapReport(serial) end)
         return
     end
@@ -314,6 +314,7 @@ local function CarriedBagSpace()
     for bag = 0, NUM_BAG_SLOTS or 4 do bags[#bags + 1] = bag end
     return FreeGeneralSlot(bags)
 end
+Trink.HasTravelBagSpace = CarriedBagSpace
 
 function Trink:CharacterBankOpen()
     if not self:BankOpen() then return false, "Open your bank first." end
@@ -1051,6 +1052,7 @@ local function ReadArea(self)
     environment.water = self:HoldWaterExit(environment.rawWater)
     environment.mounted = mounted == true
     environment.movement, environment.mountedBlocked = self:ReadMovement(environment.mounted)
+    if self.TravelGearChoice then environment.travelGear = self:TravelGearChoice(environment) end
     return environment, zone, subzone, instance, instanceID, instanceType
 end
 
@@ -1136,6 +1138,7 @@ local function MatchingPriority(entry, environment, instance, instanceID)
         -- The hover preview supplies true. A live plan must match this item,
         -- even when a specific place was added to the rule.
         if matches ~= true and not (matches and matches[entry.id]) then return nil end
+        if entry.id == 260308 and environment.travelGear and environment.travelGear.bonus >= 5 then return nil end
         matches = not limited or matches == true
     elseif entry.environment == "cleanse" then
         -- A listed place limits where this rule may run. The debuff check
@@ -1986,7 +1989,12 @@ function Trink:Evaluate()
             if not next(self.priorityChanges) then self.priorityChanges = nil end
         end
     end
-    if self.movementState then self.movementState.pauseGear = pauseGear end
+    if self.movementState then
+        self.movementState.pauseGear = pauseGear
+        self.movementState.gearChoice = environment.travelGear
+        if self.movementState.targetBlocked and (not environment.mounted or pauseGear or self.movementState.standaloneMounted)
+            and self.RestoreTravelWeapon and self:RestoreTravelWeapon() then return end
+    end
     local desired = {}
     for _, slot in ipairs(SLOTS) do
         if not blocked[slot] then
@@ -2007,6 +2015,18 @@ function Trink:Evaluate()
         else
             desired[13] = nil
         end
+    end
+    -- Only skip Minor Speed when the Clasp will actually occupy a slot.
+    -- Keep custom rules, fixed defaults and manual trinket choices intact.
+    if environment.travelGear and environment.travelGear.bonus < 5 then
+        for _, slot in ipairs(SLOTS) do
+            if (desired[slot] or Equipped(slot)) == 260308 then self.movementState.gearChoice = nil end
+        end
+    end
+    -- Restore the cloak before starting a new trinket swap on shore.
+    if not environment.rawWater and self.RestoreTravelCloak and self:RestoreTravelCloak() then
+        self.recheckAfterGear = true
+        return
     end
 
     -- Start the relevant equip before restoring the other slot. A pull
@@ -2047,7 +2067,9 @@ function Trink:Evaluate()
             end
         end
     end
-    if self.movementState and self.movementState.watchMounted and self.EvaluateRidingGear then
+    if self.EvaluateRidingGear and (self.db.travelMount or self.db.travelRun or self.db.travelSwim
+        or (self.movementState and self.movementState.watchMounted)
+        or (TrinkDB.ridingGearState and next(TrinkDB.ridingGearState.managed or {}))) then
         self:EvaluateRidingGear(true)
     end
 end
@@ -2087,7 +2109,7 @@ local function DescribeArea(env, zone, subzone)
     end
     if env.water then matches[#matches + 1] = "Water" end
     if env.mounted then matches[#matches + 1] = "Mounted" end
-    if env.movement then matches[#matches + 1] = "Movement" end
+    if env.movement or env.travelGear then matches[#matches + 1] = "Movement" end
     return area, #matches > 0 and table.concat(matches, ", ") or "none"
 end
 
@@ -2259,6 +2281,18 @@ frame:SetScript("OnEvent", function(_, event, ...)
             end
         end
         TrinkDB.defaultRules = defaultRules
+        if TrinkDB.travelMount == nil then
+            local riding = false
+            for _, slot in ipairs(SLOTS) do
+                local id = Equipped(slot)
+                if Trink:IsRidingTrinket(TrinkDB.defaults[slot])
+                    or (not (issecretvalue and issecretvalue(id)) and Trink:IsRidingTrinket(id)) then riding = true end
+            end
+            for _, entry in ipairs(TrinkDB.items) do
+                if entry.enabled and Trink:IsRidingTrinket(entry.id) then riding = true end
+            end
+            TrinkDB.travelMount = riding
+        end
         TrinkDB.luffaCleanseMigrated = true
         TrinkDB.targetDefaultsApplied = true
         TrinkDB.recommendationRevision = math.max(previousRecommendations, 2)

@@ -319,7 +319,8 @@ local function ShowRidingGearTooltip(owner)
         line("Interface\\Icons\\spell_holy_greaterheal", label, status(details.ridingSkill))
     end
     line("Interface\\Icons\\ability_rogue_sprint", "Mithril Spurs", status(details[8]))
-    GameTooltip:AddLine("Riding gear equips with this trinket while mounted.", 1, 1, 1, true)
+    GameTooltip:AddLine(Trink.db.travelMount == false and "Enable Riding in Settings > Travel Gear."
+        or "Trink equips riding gear when you mount.", 1, 1, 1, true)
     if gloves then
         GameTooltip:AddLine("Trink picks the faster combination and keeps your gloves on a tie.", 1, 1, 1, true)
         GameTooltip:AddLine("The 5% bonus doesn't stack with other riding bonuses.", 1, 1, 1, true)
@@ -1029,6 +1030,7 @@ local function OptionsTab(parent, label, onClick)
     tab:SetScript("OnClick", onClick)
     return tab
 end
+Trink.CreateOptionsTab = OptionsTab
 
 local function SectionDivider(parent, x, y)
     local line = parent:CreateTexture(nil, "OVERLAY")
@@ -3792,6 +3794,9 @@ function Trink:RefreshPanel()
     for index = #visible + 1, #rows do rows[index]:Hide() end
     LayoutLowerSection(#visible, hint, showFeatures)
     self:UpdateSaveButton()
+    if self.barSettingsWindow and self.barSettingsWindow.watchingTravel then
+        self.barSettingsWindow:RefreshTravelTotals()
+    end
     if self.RefreshItemBadges then self:RefreshItemBadges() end
 end
 
@@ -3814,7 +3819,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.60"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.61"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -3871,6 +3876,9 @@ function Trink:CreatePanel()
     end)
     panel:SetScript("OnHide", function(self)
         GameTooltip:Hide()
+        if Trink.barSettingsWindow and not Trink.resumePanelAfterCombat and not InCombatLockdown() then
+            Trink.barSettingsWindow:Hide()
+        end
         if Trink.removePrompt then Trink.removePrompt:Hide() end
         if ruleEditor then ruleEditor:Hide() end
         self:StopMovingOrSizing()

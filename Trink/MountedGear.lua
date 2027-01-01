@@ -7,6 +7,38 @@ local GEAR = {
     [10] = { enchant = 930, location = "INVTYPE_HAND" },
 }
 local GEAR_SLOTS = { 8, 10 }
+local TRAVEL_SLOTS = { 15, 6, 8, 10, 2, 1, 5, 7, 12, 11 }
+local RING_SLOTS = { 12, 11 }
+local TRAVEL_LOCATIONS = { [15] = "INVTYPE_CLOAK", [6] = "INVTYPE_WAIST", [8] = "INVTYPE_FEET" }
+local EXTRA_LOCATIONS = { [1] = "INVTYPE_HEAD", [2] = "INVTYPE_NECK", [5] = "INVTYPE_CHEST",
+    [7] = "INVTYPE_LEGS", [10] = "INVTYPE_HAND", [11] = "INVTYPE_FINGER", [12] = "INVTYPE_FINGER" }
+local SPRY, BELT, CLOAK = 18411, 7052, 273084
+local BONUS = {
+    clasp = 5, minor = 4, speed = 8, spry = 8, belt = 15, cloak = 33,
+    carrot = 3, rose = 7, boots = 4, ridingSkill = 2, outrider = 5, gift = 10,
+}
+Trink.TRAVEL_BONUSES = BONUS
+for _, entry in ipairs(Trink.TRAVEL_EXTRA) do BONUS[entry.key] = entry.bonus end
+local RINGS = {
+    { key = "clutch", id = 6693, name = "Agamaggan's Clutch", speed = 3,
+        zones = { "The Barrens", "Thousand Needles", "Razorfen Kraul", "Razorfen Downs" } },
+    { key = "roamer", id = 285089, name = "Swamp Roamer's Band", speed = 3, pair = true,
+        zones = { "Dustwallow Marsh", "Swamp of Sorrows" } },
+    { key = "nightskulker", id = 273820, name = "Nightskulker Ring", speed = 2,
+        zones = { "Duskwood" } },
+    { key = "seal", id = 6321, name = "Silverlaine's Family Seal", speed = 2,
+        zones = { "Tirisfal Glades", "Silverpine Forest", "Shadowfang Keep" } },
+    { key = "predaceous", id = 287043, name = "Predaceous Band", speed = 2, biome = "forest", pair = true },
+}
+Trink.TRAVEL_RINGS = RINGS
+local ringByID = {}
+for _, ring in ipairs(RINGS) do
+    ringByID[ring.id] = ring
+    BONUS[ring.key] = ring.speed
+    ring.area = ring.zones and table.concat(ring.zones, ", ") or "Forest & Grassland"
+end
+local RUN_ENCHANT = { [911] = BONUS.minor, [8737] = BONUS.speed }
+local footCache, settledRide
 local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local VERIFY_DELAY = .8
 local RETRY_DELAY = 4
@@ -14,6 +46,11 @@ local RETRY_DELAY = 4
 local function Public(value)
     if issecretvalue and issecretvalue(value) then return nil end
     return value
+end
+
+-- Gift of Galloping is a timed buff. Owning the consumable isn't enough.
+function Trink:HasGalloping()
+    return self:HasTravelAura(1289654)
 end
 
 local function LinkParts(link)
@@ -58,23 +95,36 @@ local function State()
 end
 
 -- A bag can contain both a bound pair and an identical tradeable pair.
-local function OutriderBound(bag, slot, info)
+local function Bound(bag, slot, info)
     local bound = info and Public(info.isBound)
     if bound ~= nil then return bound end
-    if C_Item.IsBound and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+    if C_Item and C_Item.IsBound and ItemLocation and ItemLocation.CreateFromBagAndSlot then
         return Public(C_Item.IsBound(ItemLocation:CreateFromBagAndSlot(bag, slot)))
     end
 end
 
+Trink.TravelItemBound = Bound
+
 -- IsEquippableItem can describe the item type even on cloth-only characters.
-local function CanWearOutriders()
-    if UnitLevel and (Public(UnitLevel("player")) or 0) < 39 then return false end
+local function CanWearLeather()
     if UnitClass then
         local _, class = UnitClass("player")
         class = Public(class)
         if not class or class == "WARLOCK" or class == "MAGE" or class == "PRIEST" then return false end
     end
     return true
+end
+
+local function CanWearOutriders()
+    return CanWearLeather() and (not UnitLevel or (Public(UnitLevel("player")) or 0) >= 39)
+end
+
+-- An enchanted pair of ordinary vendor shoes may never soulbind. Only
+-- accept a tradeable item if WoW explicitly reports no binding mechanic.
+local function ItemRestrictions(link)
+    if not C_Item.GetItemInfo then return end
+    local _, _, _, _, level, _, _, _, _, _, _, _, _, bind = C_Item.GetItemInfo(link)
+    return Public(bind), Public(level)
 end
 
 local function Candidate(slot, link, bag, bagSlot)
@@ -87,11 +137,15 @@ local function Candidate(slot, link, bag, bagSlot)
     if Public(location) ~= gear.location then return nil end
     if bag ~= nil and C_Item.IsEquippableItem
         and Public(C_Item.IsEquippableItem(link)) == false then return nil end
-    if outrider and bag ~= nil then
-        if not CanWearOutriders() then return nil end
+    local requireBound
+    if bag ~= nil then
+        if outrider and not CanWearOutriders() then return nil end
+        local bind, required = ItemRestrictions(link)
+        if required and UnitLevel and (Public(UnitLevel("player")) or 0) < required then return nil end
         local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, bagSlot))
-        local bound = OutriderBound(bag, bagSlot, info)
-        if bound ~= true then return nil, bound == false end
+        local bound = Bound(bag, bagSlot, info)
+        requireBound = outrider or (bind ~= 0 and (bind ~= nil or bound ~= nil or Trink.TRAVEL_ITEMS[id] ~= nil))
+        if requireBound and bound ~= true then return nil, outrider and bound == false end
     end
     local name = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
         or link:match("%[([^%]]+)%]") or ("Item #" .. id)
@@ -99,16 +153,340 @@ local function Candidate(slot, link, bag, bagSlot)
         slot = slot, link = link, key = key, id = id, name = name,
         icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id)) or nil,
         equipped = bag == nil, bag = bag, bagSlot = bagSlot,
-        outrider = outrider, enchanted = enchant == gear.enchant,
+        outrider = outrider, enchanted = enchant == gear.enchant, enchant = enchant, requireBound = requireBound,
     }
+end
+
+-- The Speed and Minor Speed enchants affect running. Only the
+-- inherent bonus on Spry Boots also works in water. None add to the Clasp.
+local function FootCandidate(link, bag, bagSlot, waiting, equippedSlot)
+    local key, id, enchant = LinkParts(link)
+    local ring = ringByID[id]
+    local extra = Trink.TRAVEL_ITEMS[id]
+    local finger = ring or (extra and extra.slot == 12)
+    local slot = finger and (equippedSlot or 12) or extra and extra.slot or id == BELT and 6 or id == CLOAK and 15
+        or (id == SPRY or RUN_ENCHANT[enchant]) and 8
+    if not slot or not (C_Item and C_Item.GetItemInfoInstant) then return end
+    local _, _, _, location, _, _, armor = C_Item.GetItemInfoInstant(id)
+    location = Public(location)
+    if not location and waiting then
+        waiting[id] = true
+        if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    end
+    local expected = TRAVEL_LOCATIONS[slot] or EXTRA_LOCATIONS[slot]
+    if slot == 16 then expected = id == 284101 and "INVTYPE_WEAPONMAINHAND" or "INVTYPE_2HWEAPON" end
+    if not location or (location ~= expected and not (slot == 5 and location == "INVTYPE_ROBE")
+        and not (id == 284101 and location == "INVTYPE_WEAPON")) then return end
+    local unbound, pending, requireBound
+    if bag ~= nil then
+        if C_Item.IsEquippableItem and Public(C_Item.IsEquippableItem(link)) == false then return end
+        local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, bagSlot))
+        local bind, required = ItemRestrictions(link)
+        requireBound = bind ~= 0
+        if requireBound then
+            local bound = Bound(bag, bagSlot, info)
+            if bound ~= true then
+                pending = bound == nil or (bind == nil and C_Item.GetItemInfo ~= nil)
+                unbound = not pending
+            end
+        end
+        required = required or (extra and extra.level) or (id == BELT and 30 or id == CLOAK and 17)
+        local level = UnitLevel and Public(UnitLevel("player"))
+        if required and (not level or level < required) then return end
+        armor = id == SPRY and 2 or extra and extra.armor or Public(armor)
+        if slot == 8 and armor and armor > 1 then
+            if not UnitClass then return end
+            local _, class = UnitClass("player")
+            class = Public(class)
+            if not class or class == "PRIEST" or class == "WARLOCK" or class == "MAGE" then return end
+            if armor >= 3 and (class == "ROGUE" or class == "DRUID") then return end
+            if armor == 4 and (class ~= "WARRIOR" and class ~= "PALADIN" or (level or 0) < 40) then return end
+            if armor == 3 and (class == "HUNTER" or class == "SHAMAN") and (level or 0) < 40 then return end
+        end
+    end
+    local unusable
+    if slot == 16 and bag ~= nil and Trink.TravelWeaponTrained and not Trink:TravelWeaponTrained(id) then
+        unusable = "You need training with this weapon."
+    end
+    return {
+        slot = slot, id = id, key = key, link = link, bag = bag, bagSlot = bagSlot, unusable = unusable,
+        equipped = bag == nil, requireBound = requireBound, unbound = unbound, pending = pending,
+        enchant = enchant, ring = ring, travelKey = extra and extra.key or id == SPRY and "spry" or nil,
+        name = C_Item.GetItemNameByID and Public(C_Item.GetItemNameByID(id))
+            or link:match("%[([^%]]+)%]") or ("Item #" .. id),
+        icon = C_Item.GetItemIconByID and Public(C_Item.GetItemIconByID(id)),
+        bonus = ring and ring.speed or id == CLOAK and BONUS.cloak or id == BELT and BONUS.belt
+            or id == SPRY and BONUS.spry or RUN_ENCHANT[enchant] or 0,
+    }
+end
+
+-- Cache only until the next bag or equipment change. The movement sampler
+-- and the bag overlays share this result and never scan on a speed tick.
+function Trink:FootGearStatus()
+    if footCache then return footCache end
+    local found = { options = {}, waiting = {}, rings = {}, slots = {}, runBoots = {}, extra = {} }
+    found.ringSlots = found.slots
+    found.options.ringSlots, found.options.slots = found.ringSlots, found.slots
+    found.options.runBoots = found.runBoots
+    local function consider(item)
+        if not item then return end
+        local function record(key)
+            local current = found.options[key]
+            if not current or ((current.unbound or current.pending) and not (item.unbound or item.pending)) then
+                found.options[key] = item
+            end
+        end
+        if item.pending then found.waiting[item.id] = true end
+        if item.unusable and item.slot == 16 then found.untrained = true end
+        local extra = Trink.TRAVEL_ITEMS[item.id]
+        if extra then
+            if extra.set then
+                local set = found.options[extra.key]
+                if not set then
+                    set = { pieces = {}, count = 0, icon = item.icon }
+                    found.options[extra.key] = set
+                end
+                local previous = set.pieces[item.id]
+                if not previous then set.count = set.count + 1 end
+                if not previous or previous.unbound or previous.pending then set.pieces[item.id] = item end
+            else record(extra.key) end
+            if not item.unbound and not item.pending and not item.unusable then
+                found.extra[#found.extra + 1] = item
+                found[extra.mode .. "Extras"] = true
+            end
+        end
+        if item.ring then
+            record(item.ring.key)
+            if not item.unbound and not item.pending then
+                local first = found.options[item.ring.key]
+                if item.ring.pair and first ~= item and not first.second then first.second = item end
+                found.rings[#found.rings + 1] = item
+            end
+            return
+        end
+        if item.id == BELT then record("belt")
+        elseif item.id == CLOAK then record("cloak")
+        elseif item.id == SPRY then record("spry") end
+        if item.enchant == 911 then record("minor")
+        elseif item.enchant == 8737 then record("speed") end
+        if item.unbound or item.pending then return end
+        if item.slot == 8 then
+            found.runBoots[#found.runBoots + 1] = item
+            if item.bonus > 0 and (not found.run or item.bonus > found.run.bonus) then found.run = item end
+        end
+        if item.id == CLOAK then
+            found.cloak = found.cloak or item
+        elseif (item.id == BELT or item.id == SPRY) and (not found.swim or item.bonus > found.swim.bonus) then
+            found.swim = item
+        end
+    end
+    local function Equipped(slot)
+        local link = CurrentLink(slot)
+        found.slots[slot] = LinkParts(link)
+        consider(FootCandidate(link, nil, nil, found.waiting, slot))
+    end
+    for _, slot in ipairs(TRAVEL_SLOTS) do Equipped(slot) end
+    Equipped(16)
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for slot = 1, BagSlots(bag) do consider(FootCandidate(BagLink(bag, slot), bag, slot, found.waiting)) end
+    end
+    footCache = found
+    return found
+end
+
+function Trink:TravelGearStatus()
+    -- Opening the tab also picks up links that weren't available at login.
+    footCache = nil
+    local foot = self:FootGearStatus()
+    local _, _, _, riding = self:RidingGearStatus()
+    local options = foot.options
+    local skill = riding.ridingSkill
+    if riding.outrider and riding.outrider.enchanted and (riding.outrider.equipped or not skill) then
+        skill = riding.outrider
+    end
+    local first, second = Public(GetInventoryItemID("player", 13)), Public(GetInventoryItemID("player", 14))
+    local function Carried(id)
+        if first == id or second == id then return { equipped = true } end
+        local count = C_Item.GetItemCount and Public(C_Item.GetItemCount(id, false))
+        if type(count) == "number" then
+            if count > 0 then return { equipped = false } end
+        elseif self.ItemAvailable and self:ItemAvailable(id) then
+            return { equipped = false }
+        end
+    end
+    local gear = {
+        ringSlots = foot.ringSlots, runBoots = foot.runBoots, run = foot.run, swim = foot.swim, boots = riding[8], gloves = riding[10],
+        minor = options.minor, speed = options.speed, spry = options.spry,
+        belt = options.belt, cloak = options.cloak, ridingSkill = skill,
+        outrider = riding.outrider or (riding.unboundOutrider and { unbound = true } or nil),
+        showLeather = CanWearLeather(), showOutrider = riding.showOutrider, waiting = foot.waiting,
+        clasp = Carried(260308), carrot = Carried(11122), rose = Carried(274648),
+        gift = self:HasGalloping() and {} or nil,
+    }
+    for _, ring in ipairs(RINGS) do gear[ring.key] = options[ring.key] end
+    for _, entry in ipairs(Trink.TRAVEL_EXTRA) do gear[entry.key] = options[entry.key] end
+    return gear
+end
+
+-- Only slots with identifiable originals can be borrowed. Keep equal-speed
+-- rings in place and reserve an original's own finger when areas change.
+local function RunningRings(options, slots, enabled, state, inactive)
+    local zone = GetZoneText and Public(GetZoneText())
+    local subzone = GetSubZoneText and Public(GetSubZoneText())
+    local instance = GetInstanceInfo and Public(GetInstanceInfo())
+    -- Reuse the live plan across aura updates. Gear changes clear footCache,
+    -- and a new activity replaces the table of manual slot overrides.
+    local cached = state and footCache and slots == footCache.slots and footCache
+    if cached and cached.ringPlan and cached.zone == zone and cached.subzone == subzone
+        and cached.instance == instance and cached.overrides == state.suspended then
+        return cached.ringPlan
+    end
+    local plan, free, eligible = {}, {}, {}
+    for _, slot in ipairs(RING_SLOTS) do
+        local managed = state and state.managed[slot]
+        if (not slots or slots[slot]) and not (state and state.suspended[slot] == "run")
+            and (not managed or managed.targetKey == slots[slot]) then
+            free[#free + 1] = slot
+        end
+    end
+    local function Include(ring, item)
+        if not item or item.pending or item.unbound or not (enabled or item.equipped) then return end
+        if item.equipped and slots and not slots[item.slot] then return end
+        if item.equipped and state and state.suspended[item.slot] == "run" then return end
+        local score = ring.speed * 2 + (item.equipped and 1 or 0)
+        local index = #eligible + 1
+        while index > 1 and eligible[index - 1].score < score do index = index - 1 end
+        table.insert(eligible, index, { item = item, key = ring.key, score = score })
+    end
+    for _, ring in ipairs(RINGS) do
+        local item = options[ring.key]
+        if item then
+            local matches = ring.biome and Trink:Environment(zone, subzone, instance)[ring.biome]
+            if ring.zones then
+                for _, name in ipairs(ring.zones) do
+                    if zone == name or instance == name then matches = true; break end
+                end
+            end
+            if matches then
+                Include(ring, item)
+                Include(ring, item.second)
+            elseif inactive then
+                inactive[ring.key] = "location"
+            end
+        end
+    end
+    while #eligible > #free do table.remove(eligible) end
+    for _, slot in ipairs(free) do
+        for index, entry in ipairs(eligible) do
+            if entry.item.equipped and entry.item.slot == slot then
+                plan[slot] = table.remove(eligible, index)
+                break
+            end
+        end
+    end
+    for _, slot in ipairs(free) do
+        local managed = state and state.managed[slot]
+        if not plan[slot] and managed then
+            for index, entry in ipairs(eligible) do
+                if entry.item.key == managed.baselineKey then
+                    plan[slot] = table.remove(eligible, index)
+                    break
+                end
+            end
+        end
+    end
+    for _, slot in ipairs(free) do
+        if not plan[slot] and #eligible > 0 then plan[slot] = table.remove(eligible, 1) end
+    end
+    if cached then
+        cached.ringPlan, cached.overrides = plan, state.suspended
+        cached.zone, cached.subzone, cached.instance = zone, subzone, instance
+    end
+    return plan
+end
+Trink.PlanTravelRings = RunningRings
+
+-- Reuse plans between equipment events. Targeting, zoning and toggling an
+-- activity may change the plan even when nothing in the bags has moved.
+local function LivePlan(found, state, mode, clasp, carrot, rose)
+    local zone = GetZoneText and Public(GetZoneText())
+    local sub = GetSubZoneText and Public(GetSubZoneText())
+    local instance = GetInstanceInfo and Public(GetInstanceInfo())
+    local last = found.plan
+    if last and last.mode == mode and last.clasp == clasp and last.carrot == carrot and last.rose == rose
+        and last.zone == zone and last.sub == sub and last.instance == instance
+        and last.overrides == state.suspended then return last end
+    local gear = found.options
+    if mode == "run" then
+        last = Trink:PlanRunning(gear, true, clasp, state)
+    else
+        if not found.riding then
+            local _, _, _, details = Trink:RidingGearStatus()
+            gear.boots, gear.outrider, gear.ridingSkill = details[8], details.outrider, details.ridingSkill
+            found.riding = true
+        end
+        last = Trink:PlanRiding(gear, true, carrot, rose, state)
+    end
+    last.mode, last.clasp, last.carrot, last.rose = mode, clasp, carrot, rose
+    last.zone, last.sub, last.instance, last.overrides = zone, sub, instance, state.suspended
+    found.plan = last
+    return last
+end
+
+function Trink:TravelGearChoice(environment)
+    local mode = self.movementState and self.movementState.gearActivity
+    local clasp = not not (environment.movement and environment.movement[260308])
+    if not mode and clasp then
+        -- If the Clasp has a shorter delay, avoid a temporary trinket swap
+        -- while waiting for faster gear. ActiveKey still enforces the delay.
+        if environment.rawWater and self.db.travelSwim then mode = "swim"
+        elseif not environment.rawWater and self.db.travelRun then mode = "run" end
+    end
+    if not mode then
+        -- A player may already wear faster boots as part of their normal gear.
+        -- Don't count gear that is about to be restored as a permanent bonus.
+        if not clasp then return end
+        local state = State()
+        if not environment.rawWater and state and not next(state.managed) then
+            local found = self:FootGearStatus()
+            if found.runExtras then return self:PlanRunning(found.options, false, true, state) end
+        end
+        for slot in pairs(TRAVEL_LOCATIONS) do
+            if not state.managed[slot] then
+                local item = FootCandidate(CurrentLink(slot))
+                if item and item.bonus > BONUS.clasp and (item.id == SPRY
+                    or (slot == 8 and not environment.rawWater)
+                    or (slot ~= 8 and environment.rawWater)) then return item end
+            end
+        end
+        return
+    end
+    local found, state = self:FootGearStatus(), State()
+    if mode == "run" and found.runExtras and state then
+        return LivePlan(found, state, mode, clasp)
+    end
+    local function usable(item)
+        if not item or not state or (not item.equipped and state.suspended[item.slot] == mode) then return end
+        -- Require an identifiable original so the exact item can be restored.
+        if not LinkParts(CurrentLink(item.slot)) then return end
+        if item.equipped then
+            if LinkParts(CurrentLink(item.slot)) ~= item.key then return end
+        elseif LinkParts(BagLink(item.bag, item.bagSlot)) ~= item.key then return end
+        return item
+    end
+    if mode == "swim" and environment.rawWater then
+        local cloak = usable(found.cloak)
+        if cloak then return cloak end
+    end
+    return usable(found[mode])
 end
 
 -- Keep the swap decision and the speed tooltip on the same bonus rules.
 function Trink:RidingBonuses(first, second, spurs, zone, subzone, instance)
-    local carrot = (first == 11122 or second == 11122) and 3 or 0
+    local carrot = (first == 11122 or second == 11122) and BONUS.carrot or 0
     local desert = (first == 274648 or second == 274648) and self.Environment
         and self:Environment(zone, subzone, instance).desert
-    local rose, boots = desert and 7 or 0, spurs and 4 or 0
+    local rose, boots = desert and BONUS.rose or 0, spurs and BONUS.boots or 0
     return carrot + rose + boots, rose, carrot, boots
 end
 
@@ -130,7 +508,51 @@ end
 
 local function GloveSpeed(base, outrider, enchanted)
     -- A Riding Skill enchant can only contribute to the conventional bonus.
-    return math.max(outrider and 5 or 0, base + (enchanted and 2 or 0))
+    return math.max(outrider and BONUS.outrider or 0, base + (enchanted and BONUS.ridingSkill or 0))
+end
+
+-- Compare what the player carries, independent of live trinket rule priority.
+-- Changing a switch only recalculates this preview from the open tab's snapshot.
+function Trink:TravelBonusPreview(gear, settings)
+    local inactive = {}
+    local function Included(key, id)
+        if not gear[key] then return false end
+        local db = self.db
+        if gear[key].equipped or db.defaults[13] == id or db.defaults[14] == id then return true end
+        for _, entry in ipairs(db.items) do
+            if entry.id == id then
+                if not entry.enabled then inactive[key] = "disabled"
+                elseif entry.environment == "off" then inactive[key] = "manual"
+                else return true end
+                return false
+            end
+        end
+        inactive[key] = "unconfigured"
+        return false
+    end
+    local clasp = Included("clasp", 260308)
+    local carrot = Included("carrot", 11122) and BONUS.carrot or 0
+    local roseBonus = Included("rose", 274648) and BONUS.rose or 0
+    local function Ready(item, enabled)
+        return item and not item.unbound and not item.pending and (item.equipped or enabled)
+    end
+    local function Fastest(enabled, ...)
+        local best = clasp and "clasp"
+        for i = 1, select("#", ...) do
+            local key = select(i, ...)
+            if Ready(gear[key], enabled)
+                and (not best or BONUS[key] > BONUS[best]
+                    or (BONUS[key] == BONUS[best] and gear[key].equipped)) then best = key end
+        end
+        return best
+    end
+    local run = self:PlanRunning(gear, settings.travelRun, clasp, nil, inactive)
+    return {
+        inactive = inactive, rings = run.rings, extra = run.extra, run = run.best, runTotal = run.total,
+        swim = Fastest(settings.travelSwim, "cloak", "belt", "spry"),
+        mounted = self:PlanRiding(gear, settings.travelMount, carrot, 0, nil, inactive),
+        desert = gear.rose and self:PlanRiding(gear, settings.travelMount, carrot, roseBonus, nil, inactive),
+    }
 end
 
 function Trink:RidingGearCandidates(slot, base)
@@ -179,19 +601,33 @@ function Trink:RidingGearStatus()
     return count == 2 and "all" or count == 1 and "some" or "none", count, 2, details
 end
 
-local function FindBagKey(key)
+local function OriginalGUID(slot)
+    if C_Item.GetItemGUID and ItemLocation and ItemLocation.CreateFromEquipmentSlot then
+        return Public(C_Item.GetItemGUID(ItemLocation:CreateFromEquipmentSlot(slot)))
+    end
+end
+
+local function FindBagKey(key, guid)
     if not key then return nil end
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for bagSlot = 1, BagSlots(bag) do
             local link = BagLink(bag, bagSlot)
             local itemKey, id = LinkParts(link)
             if itemKey == key then
-                if id ~= Trink.OUTRIDER_GLOVES then
-                    return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+                if guid and C_Item.GetItemGUID and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+                    if guid == Public(C_Item.GetItemGUID(ItemLocation:CreateFromBagAndSlot(bag, bagSlot))) then
+                        return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+                    end
+                elseif id ~= Trink.OUTRIDER_GLOVES then
+                    local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, bagSlot))
+                    if Bound(bag, bagSlot, info) ~= false or ItemRestrictions(link) == 0 then
+                        return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+                    end
+                else
+                    -- An identical unbound pair can appear before the original.
+                    local gloves = Candidate(10, link, bag, bagSlot)
+                    if gloves then return gloves end
                 end
-                -- An identical unbound pair can appear before the original.
-                local gloves = Candidate(10, link, bag, bagSlot)
-                if gloves then return gloves end
             end
         end
     end
@@ -209,14 +645,20 @@ local function ActiveKey()
     local mounted = IsMounted()
     if issecretvalue and issecretvalue(mounted) then return nil, true end
     if Trink.db.enabled == false then return nil end
-    if mounted ~= true then return nil end
+    local motion = Trink.movementState
+    if mounted ~= true then return motion and motion.gearActivity end
+    if Trink.db.travelMount == false then return nil end
     -- Riding gear is shared. Another speed trinket can still be equipped
     -- while a Mounted rule has paused for a potential pull.
-    if Trink.movementState and Trink.movementState.pauseGear then return nil end
+    if motion and motion.pauseGear then return nil end
     local first = GetInventoryItemID("player", 13)
     local second = GetInventoryItemID("player", 14)
     if issecretvalue and (issecretvalue(first) or issecretvalue(second)) then return nil, true end
-    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then return nil end
+    if not (SPEED_TRINKETS[first] or SPEED_TRINKETS[second]) then
+        if not Trink.db.travelMount or (motion and motion.targetBlocked) then return nil end
+        return "mounted"
+    end
+    if motion and motion.standaloneMounted and motion.targetBlocked then return nil end
     return tostring(first or "") .. ":" .. tostring(second or "")
 end
 
@@ -252,6 +694,7 @@ local function RecoverPending(state)
                 targetKey = pending.targetKey,
                 baselineLink = pending.baselineLink,
                 baselineKey = pending.baselineKey,
+                baselineGUID = pending.baselineGUID,
             }
         elseif pending.action == "restore" then
             state.managed[pending.slot] = nil
@@ -265,6 +708,7 @@ function Trink:VerifyRidingGearSwap()
     local pending = self.ridingGearPending
     if not pending then return end
     self.ridingGearPending = nil
+    footCache, settledRide = nil, nil
     local state = State()
     if not state then return end
     if not RecoverPending(state) then
@@ -285,7 +729,7 @@ function Trink:VerifyRidingGearSwap()
         self.recheckAfterGear = nil
         self:Evaluate()
     end
-    self:EvaluateRidingGear(self.movementState and self.movementState.watchMounted)
+    self:EvaluateRidingGear(self.movementState and (self.movementState.watchMounted or self.movementState.gearDelay))
 end
 
 -- Start with a verified bag slot and put any displaced item back in that slot.
@@ -312,27 +756,53 @@ local function TrySwap(slot, candidate, action, baselineLink)
         and C_Container.GetContainerItemInfo(candidate.bag, candidate.bagSlot)
     info = Public(info)
     if type(info) == "table" and Public(info.isLocked) == true then return false end
-    if candidate.outrider and OutriderBound(candidate.bag, candidate.bagSlot, info) ~= true then return false end
+    if (candidate.outrider or candidate.requireBound) and Bound(candidate.bag, candidate.bagSlot, info) ~= true then return false end
     local state = State()
     if not state then return false end
     local pending = {
         action = action, slot = slot, targetKey = candidate.key,
         baselineLink = baselineLink, baselineKey = LinkParts(baselineLink),
     }
+    if action == "equip" then
+        local managed = state.managed[slot]
+        if managed then pending.baselineGUID = managed.baselineGUID
+        else pending.baselineGUID = OriginalGUID(slot) end
+    end
     Trink.ridingGearPending = pending
     state.pending = pending
     if not Trink:EquipFromBag(slot, candidate) then
         Trink.ridingGearPending, state.pending = nil, nil
         return false
     end
+    footCache, settledRide = nil, nil
     C_Timer.After(VERIFY_DELAY, function()
         if Trink.ridingGearPending == pending then Trink:VerifyRidingGearSwap() end
     end)
     return true
 end
 
+function Trink:RestoreTravelCloak()
+    local state = State()
+    local managed = state and state.managed[15]
+    local key, id = LinkParts(CurrentLink(15))
+    if managed and id == CLOAK and key == managed.targetKey then
+        if self.ridingGearRetryAt and GetTime() < self.ridingGearRetryAt then return end
+        local original = FindBagKey(managed.baselineKey, managed.baselineGUID)
+        return original and TrySwap(15, original, "restore")
+    end
+end
+
 local function RidingUpgrade(slot, id, enchant)
-    if slot ~= 10 then return Trink:RidingGearCandidates(slot)[1] end
+    if slot == 8 then
+        if enchant == GEAR[8].enchant then return end
+        local boots = Trink:RidingGearCandidates(slot)[1]
+        if boots and BonusBeforeGloves(true) < BONUS.outrider then
+            -- Without Carrot, plain Outrider's Gloves can beat Spurs alone.
+            local gloves = Trink:RidingGearCandidates(10, BONUS.boots)[1]
+            if gloves and gloves.outrider and not gloves.enchanted then return end
+        end
+        return boots
+    end
 
     -- Compare against the actual boots after any swap or manual override.
     -- Skip scanning bags on every aura update when already at maximum speed.
@@ -354,8 +824,35 @@ function Trink:EvaluateRidingGear(continueSwap)
     if state.activeKey ~= activeKey then
         state.activeKey = activeKey
         state.suspended = {}
+        settledRide = nil
     end
-    for _, slot in ipairs(GEAR_SLOTS) do
+    if not activeKey and not next(state.managed) then return end
+    local foot = activeKey == "run" or activeKey == "swim"
+    local choice = foot and self.movementState.gearChoice
+    -- Bag/equipment events invalidate the result. An aura or an idle
+    -- one-second tick should not repeatedly scan for missing riding gear.
+    local ride = activeKey and not foot and self.db.travelMount
+    local base, rose, carrot
+    if ride then base, rose, carrot = BonusBeforeGloves(false) end
+    local rings, plan
+    if activeKey == "run" and self.db.travelRun then
+        local found = self:FootGearStatus()
+        if found.runExtras then
+            local clasp = Public(GetInventoryItemID("player", 13)) == 260308
+                or Public(GetInventoryItemID("player", 14)) == 260308
+            plan = LivePlan(found, state, "run", clasp)
+        elseif #found.rings > 0 then
+            rings = RunningRings(found.options, found.ringSlots, true, state)
+        end
+    elseif ride then
+        local found = self:FootGearStatus()
+        if found.mountedExtras then
+            plan = LivePlan(found, state, "mounted", false, carrot, rose)
+        elseif settledRide == base then return end
+    end
+    if state.managed[16] and not (plan and plan.slots[16]) and self.RestoreTravelWeapon
+        and self:RestoreTravelWeapon() then return end
+    for _, slot in ipairs(TRAVEL_SLOTS) do
         local currentLink = CurrentLink(slot)
         local currentKey, id, enchant = LinkParts(currentLink)
         local managed = state.managed[slot]
@@ -365,22 +862,36 @@ function Trink:EvaluateRidingGear(continueSwap)
             state.managed[slot] = nil
             managed = nil
             if activeKey then state.suspended[slot] = activeKey end
+            if slot == 11 or slot == 12 then footCache = nil end
         end
-        if activeKey then
-            if state.suspended[slot] ~= activeKey and currentKey and (not managed or slot == 10) then
-                local chosen = RidingUpgrade(slot, id, enchant)
-                if chosen and not chosen.equipped then
-                    -- Re-evaluating gloves mid-ride must preserve the pre-mount pair.
-                    local baseline = managed and managed.baselineLink or currentLink
-                    local action = managed and chosen.key == managed.baselineKey and "restore" or "equip"
-                    if TrySwap(slot, chosen, action, baseline) then return end
-                end
+        local riding = activeKey and not foot and not plan and GEAR[slot]
+        local chosen = plan and plan.slots[slot] or (rings and rings[slot] and rings[slot].item)
+            or (not plan and choice and choice.slot == slot and choice)
+        if riding and currentKey and state.suspended[slot] ~= activeKey then
+            chosen = RidingUpgrade(slot, id, enchant)
+        end
+        if chosen and currentKey and currentKey ~= chosen.key and state.suspended[slot] ~= activeKey then
+            -- A direct change from speed boots to Spurs must keep the original pair.
+            local baseline = managed and managed.baselineLink or currentLink
+            local action = managed and chosen.key == managed.baselineKey and "restore" or "equip"
+            if action == "restore" and managed.baselineGUID then
+                chosen = FindBagKey(managed.baselineKey, managed.baselineGUID)
             end
-        elseif managed then
-            local original = FindBagKey(managed.baselineKey)
-            if original and TrySwap(slot, original, "restore") then return end
+            TrySwap(slot, chosen, action, baseline)
+            return
+        elseif managed and not chosen and (not riding or (slot == 8 and enchant ~= GEAR[8].enchant)) then
+            local original = FindBagKey(managed.baselineKey, managed.baselineGUID)
+            if original then
+                TrySwap(slot, original, "restore")
+                return
+            end
         end
     end
+    if self.UpdateTravelWeapon and plan and plan.slots[16] and self:UpdateTravelWeapon(plan.slots[16], activeKey, state) then
+        footCache, settledRide = nil, nil
+        return
+    end
+    if ride and not plan then settledRide = base end
 end
 
 local frame = CreateFrame("Frame")
@@ -388,17 +899,33 @@ frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= addonName then return end
+        footCache, settledRide = nil, nil
         State()
         frame:UnregisterEvent("ADDON_LOADED")
         for _, name in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE",
-            "PLAYER_UNGHOST", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED",
-            "PLAYER_REGEN_ENABLED", "UNIT_AURA" }) do
+            "PLAYER_UNGHOST", "PLAYER_EQUIPMENT_CHANGED", "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP",
+            "PLAYER_REGEN_ENABLED", "UNIT_AURA", "GET_ITEM_INFO_RECEIVED", "SPELLS_CHANGED" }) do
             frame:RegisterEvent(name)
         end
         C_Timer.NewTicker(1, function() Trink:EvaluateRidingGear() end)
     else
+        if event == "SPELLS_CHANGED" then
+            if not (footCache and footCache.untrained) then return end
+            footCache, settledRide = nil, nil
+        elseif event == "GET_ITEM_INFO_RECEIVED" then
+            local id, success = ...
+            if not (footCache and footCache.waiting[Public(id)] and Public(success)) then return end
+            footCache, settledRide = nil, nil
+            if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
+            return
+        end
+        if event == "PLAYER_EQUIPMENT_CHANGED" or event == "BAG_UPDATE_DELAYED"
+            or event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LEVEL_UP" then
+            footCache, settledRide = nil, nil
+        end
         if event == "PLAYER_EQUIPMENT_CHANGED" then
             local slot = ...
+            if issecretvalue and issecretvalue(slot) then return end
             local pending = Trink.ridingGearPending
             local confirmed = false
             if pending and slot == pending.slot
@@ -407,7 +934,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
                 confirmed = true
             end
             local state = State()
-            if not confirmed and (slot == 8 or slot == 10) and state and not Trink.ridingGearPending
+            if not confirmed and (TRAVEL_LOCATIONS[slot] or EXTRA_LOCATIONS[slot])
+                and state and not Trink.ridingGearPending
                 and state.activeKey and state.activeKey == ActiveKey() then
                 state.suspended[slot] = state.activeKey
             end

@@ -28,7 +28,7 @@
 | Situation | What Trink can do |
 | --- | --- |
 | Exploring | Equip Golden Banana, Cleansed Vilebranch Icon or Cleansed Vilebranch Medallion in **Forest & Grassland**. Click **Where am I?** to check your area and matches. |
-| Running or swimming | Hyjal Postal Clasp equips after 2 seconds of running or swimming. Adjust the delay from 1 to 10 seconds. Trink swaps back after 1 second at rest or when you target a living hostile or neutral unit. Nifty Stopwatch starts in **Manual**. Choose **While running** to automate it on land. |
+| Running or swimming | Hyjal Postal Clasp equips after 2 seconds unless faster gear covers the same activity. Adjust its **Movement delay** from 1 to 10 seconds. Nifty Stopwatch and Inverted Stopwatch start in **Manual**. Choose **While running** to automate either on land. |
 | Targeting a creature | Select a target before combat. Trink can equip Lichbane for Undead, Cursed Murloc Eye for Murlocs, Chained Essence of Eranikus for Trolls, Highborne Research Tablet for Naga or Satyrs, and Scented Runewood Brooch for Furbolgs. WoW sometimes hides the target type. |
 | Open-world PvP | Under **Combat → PvP**, tick **Open-world PvP**. Pick **Any class** or select several **Enemy classes**. For example, equip Mark of Resolution before combat when targeting an enemy Paladin, Rogue or Warrior. Use **Where** to limit the rule to specific zones. |
 | Removing a debuff | Equip Luffa for bleeds anywhere or for poison and disease while swimming. Heart of Noxxion covers poison anywhere. Trink checks that the debuff will last long enough for you to use the trinket. |
@@ -65,7 +65,7 @@ For example, Smotts' Compass stays equipped after a failed search. Trink swaps b
 
 Trinket tooltips show just the hovered item. Mount trinkets also show a breakdown of your speed bonuses.
 
-Toggle **Show movement speed** for Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick or The Desert Rose by opening its rule or right-clicking its default slot. The percentage on the icon follows your speed, fades after you stop and stays hidden on flight paths.
+Toggle **Show movement speed** for Hyjal Postal Clasp, either Stopwatch, Carrot on a Stick or The Desert Rose by opening its rule or right-clicking its default slot. The percentage on the icon follows your speed, fades after you stop and stays hidden on flight paths.
 
 ![Trink's two-slot button bar beside the player frame](https://raw.githubusercontent.com/zivanydots/trink/main/docs/screenshots/two-slot-button-bar.png)
 
@@ -77,27 +77,33 @@ Arrange the buttons horizontally, vertically or separately. For grouped buttons,
 
 Equipping a pole adds a temporary button. Left-click it to restore your weapons or right-click to choose weapons from your bags. **Settings → Fishing** lets you set the button position, choose your last or preferred weapons, and customise warnings when you target an enemy or enter combat.
 
-## Riding gear and optional Buff Rag support
+## Travel Gear
 
-While mounted with Carrot on a Stick or The Desert Rose, Trink can equip boots with **Mithril Spurs** and choose between **Riding Skill** and bound **Outrider's Gloves**. It picks the faster combination and keeps your gloves on a tie. Hover **RG** to see your gear options. Trink restores your usual gear when you dismount.
+Open **Settings → Travel Gear** and turn on **Auto-equip gear** for **Running**, **Swimming** or **Riding**. Each works even without a speed trinket. Click **Save** to apply changes and stay on the same tab. **Cancel** discards edits since your last save.
 
-The gold **TR** badge marks every trinket in **My trinkets**, including Manual and disabled items, plus defaults, favourites and chosen cooldown backups. Look for it in Blizzard's bags, bank and character sheet. **EllesmereUI Bags** also shows it on bag and bank icons in grid and list views.
+Trink finds gear you wear or carry. Hover over **Gear guide** or click to pin it, then hover over an item to see where to get it and when it helps. Green bonuses count toward your total. Hover over a grey bonus to see why Trink skipped it. The [speed gear checklist](https://github.com/zivanydots/trink/blob/main/docs/travel-speed-gear.md) covers all 30 options.
 
-On **Active**, the **+** column appears only when a trinket has an **RG** or **BR** badge. Hover over the badge for details.
+- **Running** can pair speed boots with Nightskulker Ring in Duskwood. Trink also checks weapons and two-piece sets, then restores the items it replaced when you leave the area or stop running.
+- **Swimming** picks the fastest available bonus. If Trink equips Cloak of Hermitic Bliss, it swaps back on shore as soon as combat allows.
+- **Riding** compares boots, gloves and local bonuses. Carrot on a Stick, Mithril Spurs and Riding Skill give +9% together. The Desert Rose brings that to +16% in deserts. The riding tooltip also counts an active Gift of Galloping.
 
-Carrot on a Stick works while mounted. The Desert Rose requires a mount and a desert area. Both start with **Unequip when targeting enemy** enabled, so targeting an enemy restores your usual gear without dismounting. Clear the target to re-equip your riding gear wherever the rule applies. You can turn this off for each trinket.
+Running and Swimming start off. Their shared **Run and swim gear delay** starts at 2 seconds. Set trinket delays separately in **My trinkets**. Trink removes running and swimming gear after a second at rest or when you target a living hostile or neutral unit. For riding, Carrot and The Desert Rose each have an **Unequip when targeting enemy** option, on by default.
 
-Trink reports confirmed trinket and riding gear changes together in one chat line with clickable item links. You can turn those updates off in Button Bar settings.
+## Item badges and optional Buff Rag support
+
+The gold **TR** badge marks trinkets in **My trinkets**, including Manual and disabled items, plus defaults, favourites, chosen cooldown backups and travel gear. Look for it in Blizzard's bags, bank and character sheet. **EllesmereUI Bags** shows it at the bottom right of bag and bank icons to keep item levels visible.
+
+Hover over **RG** in the **+** column on **Active** to check riding boots and gloves. Trink reports confirmed trinket and gear changes together in one chat line with clickable item links. Turn off these messages in **Button Bar → General**.
 
 Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wow/addons/buffrag) installation is present, supported self-cleanse trinkets can also appear on Buff Rag's self frame. The **BR** badge shows the link's status.
 
 ## Install and start
 
-1. Install Trink through CurseForge, or extract the [v0.2.60 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.60/Trink-0.2.60-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or download the [v0.2.61 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.61/Trink-0.2.61-Forever.zip) and extract its `Trink` folder into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
-Trink pauses equipment swaps during combat, while looting and while you are dead or a ghost. Keep active trinkets and riding gear in your bags or equipped. You control when to activate on-use effects.
+Trink pauses equipment swaps during combat, while looting and while you are dead or a ghost. Keep active trinkets and travel gear in your bags or equipped. You control when to activate on-use effects.
 
 ## Commands
 
@@ -112,7 +118,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility
 
-Trink v0.2.60 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.61 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) explains matching, recovery, and settings.
 

@@ -1,9 +1,10 @@
 local _, Trink = ...
 
-local CLASP, WATCH = 260308, 2820
-local STOP_GRACE, WATCH_BUFF = 1, 10
+local CLASP, WATCH, INVERTED = 260308, 2820, 278975
+local STOP_GRACE = 1
+Trink.STOPWATCH_DURATIONS = { [WATCH] = 10, [INVERTED] = 12 }
 Trink.MAX_MOVEMENT_DELAY = 10
-Trink.MOVEMENT_TRINKETS = { [CLASP] = "Running and swimming", [WATCH] = "Running" }
+Trink.MOVEMENT_TRINKETS = { [CLASP] = "Running and swimming", [WATCH] = "Running", [INVERTED] = "Running" }
 
 function Trink:MovementDelay(value)
     return math.max(1, math.min(self.MAX_MOVEMENT_DELAY, math.floor((tonumber(value) or 2) + .5)))
@@ -12,6 +13,18 @@ end
 local function Public(value)
     if issecretvalue and issecretvalue(value) then return nil end
     return value
+end
+
+-- Query one known effect. Don't scan the aura list on a speed sample.
+function Trink:HasTravelAura(spell)
+    if not C_UnitAuras then return false end
+    local ok, aura
+    if C_UnitAuras.GetPlayerAuraBySpellID then
+        ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, spell)
+    elseif C_UnitAuras.GetUnitAuraBySpellID then
+        ok, aura = pcall(C_UnitAuras.GetUnitAuraBySpellID, "player", spell)
+    end
+    return ok == true and type(Public(aura)) == "table"
 end
 
 local function Blocked(value)
@@ -31,7 +44,12 @@ function Trink:TravelSpeed()
     local current, run, _, swim = GetUnitSpeed("player")
     current, run, swim = Percent(current), Percent(run), Percent(swim)
     if not current or not run or run == 0 then return nil, nil, "unavailable" end
-    if current > math.max(run, swim or 0) + 20 then return end
+    if current > math.max(run, swim or 0) + 20 then
+        -- Inverted Stopwatch can make backpedalling faster than forward running.
+        if not GetInventoryItemID or (Public(GetInventoryItemID("player", 13)) ~= INVERTED
+            and Public(GetInventoryItemID("player", 14)) ~= INVERTED)
+            or not self:HasTravelAura(1309283) then return end
+    end
     return current, run
 end
 
@@ -39,14 +57,14 @@ function Trink:IsFeigning()
     return UnitIsFeignDeath and Public(UnitIsFeignDeath("player")) == true
 end
 
-local function StopwatchReady(now)
-    local slot = Public(GetInventoryItemID("player", 13)) == WATCH and 13
-        or Public(GetInventoryItemID("player", 14)) == WATCH and 14
+local function StopwatchReady(id, now)
+    local slot = Public(GetInventoryItemID("player", 13)) == id and 13
+        or Public(GetInventoryItemID("player", 14)) == id and 14
     local start, duration, enabled
     if slot and GetInventoryItemCooldown then
         start, duration, enabled = GetInventoryItemCooldown("player", slot)
     elseif C_Item and C_Item.GetItemCooldown then
-        start, duration, enabled = C_Item.GetItemCooldown(WATCH)
+        start, duration, enabled = C_Item.GetItemCooldown(id)
     else
         return false
     end
@@ -55,7 +73,7 @@ local function StopwatchReady(now)
     if duration == 0 or start + duration <= now then return true end
     -- Keep it through the initial equip lock and the actual speed boost.
     -- Once the boost ends, return the slot to the normal loadout.
-    return slot and (duration <= 30 or now < start + WATCH_BUFF) or false
+    return slot and (duration <= 30 or now < start + Trink.STOPWATCH_DURATIONS[id]) or false
 end
 
 local function TargetBlocksTravel()
@@ -83,6 +101,14 @@ function Trink:ResumeMovement(login, reload)
     state.resumeRunAt = state.running and now or nil
 end
 
+local function InWater()
+    return Public(IsSwimming and IsSwimming("player")) or Public(IsSubmerged and IsSubmerged("player"))
+end
+
+local function GearEnabled(db, activity)
+    return activity == "run" and db.travelRun or activity == "swim" and db.travelSwim
+end
+
 local function Activity(state, stopped)
     if InCombatLockdown() or Trink:IsFeigning() or Blocked(IsMounted and IsMounted())
         or Blocked(UnitIsDeadOrGhost and UnitIsDeadOrGhost("player")) then return end
@@ -100,7 +126,7 @@ local function Activity(state, stopped)
             return "stopped", current
         end
     end
-    if Public(IsSwimming and IsSwimming("player")) or Public(IsSubmerged and IsSubmerged("player")) then
+    if InWater() then
         return "swim", current
     end
     -- The walk toggle normally reports about 36% of base running speed.
@@ -127,7 +153,7 @@ function Trink:SampleMovement(stopped, started)
     local state = self.movementState
     if not state or self.worldExitAt then return end
     local activity, speed
-    if state.claspDelay or state.watchDelay then activity, speed = Activity(state, stopped) end
+    if state.claspDelay or state.watchDelay or state.gearDelay then activity, speed = Activity(state, stopped) end
     -- Keep track of physical motion even while an enemy pauses the rule.
     local now = GetTime()
     state.running = activity == "run"
@@ -155,7 +181,7 @@ function Trink:SampleMovement(stopped, started)
     local active = state.active
     -- One speed sample can read zero during a continuous run. Wait for the
     -- next sample before throwing away progress, but never equip on a zero.
-    if activity == "stopped" and not stopped and not active[CLASP] and not active[WATCH]
+    if activity == "stopped" and not stopped and not active[CLASP] and not active[WATCH] and not active[INVERTED] and not state.gearActivity
         and (state.since or state.runSince) then
         state.gapAt = state.gapAt or now
         if now - state.gapAt < .35 then return speed end
@@ -164,8 +190,8 @@ function Trink:SampleMovement(stopped, started)
         if started or now - state.gapAt >= .35 then state.since, state.runSince = nil, nil end
         state.gapAt = nil
     end
-    local clasp, watch = false, false
-    local due
+    local clasp, watch, inverted = false, false, false
+    local due, gear
     if activity == "run" or activity == "swim" then
         if state.stop and now - state.stop >= STOP_GRACE then
             state.since, state.runSince = nil, nil
@@ -173,19 +199,36 @@ function Trink:SampleMovement(stopped, started)
         state.stop = nil
         local start = state.startedAt or now
         state.startedAt = nil
-        state.since = state.claspDelay and (state.since or start) or nil
+        state.since = (state.claspDelay or state.gearDelay) and (state.since or start) or nil
         state.runSince = state.watchDelay and activity == "run" and (state.runSince or start) or nil
-        local claspAt = state.since and state.since + state.claspDelay
-        local watchAt = state.runSince and state.runSince + state.watchDelay
+        local claspAt = state.claspDelay and state.since + state.claspDelay
+        local gearAt = state.gearDelay and state.since + state.gearDelay
         clasp = claspAt ~= nil and now >= claspAt
-        watch = watchAt ~= nil and now >= watchAt and StopwatchReady(now)
         if claspAt and now < claspAt then due = claspAt end
-        if watchAt and now < watchAt and (not due or watchAt < due) then due = watchAt end
-    elseif activity == "stopped" and (active[CLASP] or active[WATCH]) then
+        if state.runSince then
+            for id, delay in pairs(state.watchDelay) do
+                local watchAt = state.runSince + delay
+                if now >= watchAt then
+                    if id == WATCH then watch = StopwatchReady(id, now)
+                    else inverted = StopwatchReady(id, now) end
+                elseif not due or watchAt < due then due = watchAt end
+            end
+        end
+        if gearAt then
+            if now >= gearAt then
+                if GearEnabled(self.db, activity) then gear = activity end
+            elseif not due or gearAt < due then due = gearAt end
+        end
+    elseif activity == "stopped" and (active[CLASP] or active[WATCH] or active[INVERTED] or state.gearActivity) then
         state.stop = state.stop or now
         if now < state.stop + STOP_GRACE then
-            if not active[CLASP] then state.since = nil end
-            if not active[WATCH] then state.runSince = nil end
+            -- Do not leave a swimming cloak on land, even during stop grace.
+            if state.gearActivity and (not GearEnabled(self.db, state.gearActivity)
+                or (state.gearActivity == "swim") ~= (InWater() == true)) then
+                state.gearActivity, state.changed = nil, true
+            end
+            if not active[CLASP] and not state.gearActivity then state.since = nil end
+            if not active[WATCH] and not active[INVERTED] then state.runSince = nil end
             CheckAt(state, state.stop + STOP_GRACE, now)
             return speed
         end
@@ -194,8 +237,8 @@ function Trink:SampleMovement(stopped, started)
     if not activity or activity == "stopped" then
         state.stop, state.since, state.runSince = nil, nil, nil
     end
-    if active[CLASP] ~= clasp or active[WATCH] ~= watch then
-        active[CLASP], active[WATCH] = clasp, watch
+    if active[CLASP] ~= clasp or active[WATCH] ~= watch or active[INVERTED] ~= inverted or state.gearActivity ~= gear then
+        active[CLASP], active[WATCH], active[INVERTED], state.gearActivity = clasp, watch, inverted, gear
         state.changed = true
     end
     return speed
@@ -213,25 +256,38 @@ function Trink:RecordMovementRequest(id, slot)
 end
 
 function Trink:ReadMovement(mounted)
-    local claspDelay, watchDelay
-    local watchMounted = false
+    local claspDelay, watchDelay, gearDelay
+    local watchMounted, ridingRule = false, false
     if self.db and self.db.enabled and not InCombatLockdown() then
+        if self.db.travelRun or self.db.travelSwim then gearDelay = self:MovementDelay(self.db.travelDelay) end
         for _, row in ipairs(self.db.items) do
             if row.enabled and row.environment == "movement" then
                 if row.id == CLASP and not claspDelay then claspDelay = self:MovementDelay(row.movementDelay) end
-                if row.id == WATCH and not watchDelay then watchDelay = self:MovementDelay(row.movementDelay) end
-            elseif mounted and row.enabled and row.unequipOnTarget and self:IsRidingRule(row) then
-                watchMounted = true
+                if self.STOPWATCH_DURATIONS[row.id] then
+                    watchDelay = watchDelay or {}
+                    watchDelay[row.id] = self:MovementDelay(row.movementDelay)
+                end
+            elseif mounted and row.enabled and self:IsRidingRule(row) then
+                ridingRule = true
+                if row.unequipOnTarget then watchMounted = true end
             end
         end
+        if mounted and self.db.travelMount then
+            -- An opted-out riding trinket only exempts its own ride. A missing
+            -- or out-of-area trinket must not disable standalone target checks.
+            if not ridingRule or not (self:IsRidingTrinket(Public(GetInventoryItemID("player", 13)))
+                or self:IsRidingTrinket(Public(GetInventoryItemID("player", 14)))) then watchMounted = true end
+        end
     end
-    if not claspDelay and not watchDelay and not watchMounted then self.movementState = nil; return end
-    local state = self.movementState or { active = { [CLASP] = false, [WATCH] = false }, mountedBlocked = false }
+    if not claspDelay and not watchDelay and not gearDelay and not watchMounted then self.movementState = nil; return end
+    local state = self.movementState or { active = { [CLASP] = false, [WATCH] = false, [INVERTED] = false }, mountedBlocked = false }
     self.movementState = state
     state.claspDelay, state.watchDelay = claspDelay, watchDelay
+    state.gearDelay = gearDelay
     state.watchMounted = watchMounted
+    state.standaloneMounted = mounted and self.db.travelMount and not ridingRule
     self:SampleMovement()
-    local moving = state.active[CLASP] or state.active[WATCH]
+    local moving = state.active[CLASP] or state.active[WATCH] or state.active[INVERTED]
     return moving and state.active or nil, state.mountedBlocked
 end
 

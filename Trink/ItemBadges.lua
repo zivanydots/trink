@@ -1,14 +1,23 @@
 local addonName, Trink = ...
 
 -- Mark configured trinkets and favourites in bags, the bank and on the character sheet.
--- Let the riding gear picker distinguish enhanced items and bound Outrider's Gloves.
+-- Use the gear pickers to distinguish eligible items from identical copies.
 local ICON = "Interface\\AddOns\\Trink\\Media\\BagBadge.tga"
 local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local EQUIPMENT_BUTTONS = {
+    [1] = "CharacterHeadSlot",
+    [2] = "CharacterNeckSlot",
+    [5] = "CharacterChestSlot",
+    [6] = "CharacterWaistSlot",
+    [7] = "CharacterLegsSlot",
     [8] = "CharacterFeetSlot",
     [10] = "CharacterHandsSlot",
+    [11] = "CharacterFinger0Slot",
+    [12] = "CharacterFinger1Slot",
     [13] = "CharacterTrinket0Slot",
     [14] = "CharacterTrinket1Slot",
+    [15] = "CharacterBackSlot",
+    [16] = "CharacterMainHandSlot",
 }
 local watchedFrames = setmetatable({}, { __mode = "k" })
 local markedTrinkets = setmetatable({}, { __mode = "k" })
@@ -19,22 +28,23 @@ local function Public(value)
     return value
 end
 
-local function CreateBadge(host, fitIcon)
+local function CreateBadge(host, ellesmere)
     local icon = host:CreateTexture(nil, "OVERLAY", nil, 7)
-    icon:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
-    if fitIcon then
-        -- Follow EllesmereUI's icon size, including the smaller List view.
-        icon:SetPoint("BOTTOMRIGHT", host, "CENTER", 2, -2)
+    if ellesmere then
+        -- Leave the top left clear for item level and scale with the icon in both views.
+        icon:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 0, 0)
+        icon:SetPoint("TOPLEFT", host, "CENTER", -2, 2)
     else
+        icon:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
         icon:SetSize(22, 22)
     end
     icon:SetTexture(ICON)
     return icon
 end
 
-local function Badge(button, trinketID, ridingGear)
+local function Badge(button, trinketID, travelGear)
     if not button then return end
-    local show = trinketID ~= nil or ridingGear == true
+    local show = trinketID ~= nil or travelGear == true
     local icon = button.trinkItemBadge
     if not icon and show then
         icon = CreateBadge(button)
@@ -47,17 +57,17 @@ local function Badge(button, trinketID, ridingGear)
 end
 
 local function TrackedItems()
-    local ids, ridingBags, ridingEquipped = {}, {}, {}
+    local ids, gearBags, gearEquipped = {}, {}, {}
     local db = Trink.db or TrinkDB
-    if type(db) ~= "table" then return ids, ridingBags, ridingEquipped end
+    if type(db) ~= "table" then return ids, gearBags, gearEquipped end
     local visible = Trink.itemBadgesPreviewEnabled
     if visible == nil then visible = db.showItemBadges ~= false end
-    if not visible then return ids, ridingBags, ridingEquipped end
-    local riding = false
+    if not visible then return ids, gearBags, gearEquipped end
+    local riding = db.travelMount
     local function add(id, swaps)
         if type(id) ~= "number" then return end
         ids[id] = true
-        if SPEED_TRINKETS[id] then riding = true end
+        if riding == nil and SPEED_TRINKETS[id] then riding = true end
         local replacement = swaps and db.cooldownReplacements and db.cooldownReplacements[id]
         if type(replacement) == "number" then ids[replacement] = true end
     end
@@ -76,28 +86,47 @@ local function TrackedItems()
             if starred == true and type(id) == "number" then ids[id] = true end
         end
     end
-    -- Riding gear is also used when a speed trinket was equipped manually.
-    if GetInventoryItemID then
-        riding = riding or SPEED_TRINKETS[Public(GetInventoryItemID("player", 13))]
+    -- Older settings linked riding gear to a configured or worn trinket.
+    if riding == nil and GetInventoryItemID then
+        riding = SPEED_TRINKETS[Public(GetInventoryItemID("player", 13))]
             or SPEED_TRINKETS[Public(GetInventoryItemID("player", 14))] or false
+    end
+    local function markGear(item)
+        if not item then return end
+        if item.bag ~= nil then
+            gearBags[item.bag] = gearBags[item.bag] or {}
+            gearBags[item.bag][item.bagSlot] = item.id
+        else
+            gearEquipped[item.slot] = item.id
+        end
     end
     if riding and Trink.RidingGearCandidates then
         for _, slot in ipairs({ 8, 10 }) do
             for _, candidate in ipairs(Trink:RidingGearCandidates(slot)) do
-                if candidate.bag ~= nil then
-                    ridingBags[candidate.bag] = ridingBags[candidate.bag] or {}
-                    ridingBags[candidate.bag][candidate.bagSlot] = candidate.id
-                else
-                    ridingEquipped[slot] = true
-                end
+                markGear(candidate)
             end
         end
     end
-    return ids, ridingBags, ridingEquipped
+    if (db.travelRun or db.travelSwim or db.travelMount) and Trink.FootGearStatus then
+        local gear = Trink:FootGearStatus()
+        for _, item in ipairs(gear.extra or {}) do
+            local mode = Trink.TRAVEL_ITEMS[item.id].mode
+            if (mode == "run" and db.travelRun) or (mode == "mounted" and riding) then markGear(item) end
+        end
+        if db.travelRun then
+            markGear(gear.run)
+            for _, ring in ipairs(gear.rings or {}) do markGear(ring) end
+        end
+        if db.travelSwim then
+            markGear(gear.swim)
+            markGear(gear.cloak)
+        end
+    end
+    return ids, gearBags, gearEquipped
 end
 
-local function IsRidingItem(ridingBags, bag, slot, id)
-    return id ~= nil and ridingBags[bag] and ridingBags[bag][slot] == id
+local function IsTravelItem(gearBags, bag, slot, id)
+    return id ~= nil and gearBags[bag] and gearBags[bag][slot] == id
 end
 
 -- Keep state off EllesmereUI's secure buttons. The bank reuses its data table
@@ -105,7 +134,7 @@ end
 local overlaySlots, overlayIDs, overlayGear
 
 local function PaintOverlay(host, item, locked)
-    local show = overlayIDs[item.id] or IsRidingItem(overlayGear, item.bag, item.slot, item.id) or false
+    local show = overlayIDs[item.id] or IsTravelItem(overlayGear, item.bag, item.slot, item.id) or false
     -- A recycled slot can lose its badge immediately. Defer adding one until combat ends.
     if locked then
         refreshAfterCombat = true
@@ -158,7 +187,7 @@ local function BagAndSlot(button)
     return bag, button.GetID and Public(button:GetID())
 end
 
-local function PaintBagButton(button, ids, ridingBags)
+local function PaintBagButton(button, ids, gearBags)
     if not button or not button.IsShown or not button:IsShown() then
         Badge(button)
         return
@@ -170,10 +199,10 @@ local function PaintBagButton(button, ids, ridingBags)
     end
     local id = C_Container and C_Container.GetContainerItemID
         and Public(C_Container.GetContainerItemID(bag, slot))
-    Badge(button, ids[id] and id, IsRidingItem(ridingBags, bag, slot, id))
+    Badge(button, ids[id] and id, IsTravelItem(gearBags, bag, slot, id))
 end
 
-local function PaintFrame(frame, ids, ridingBags)
+local function PaintFrame(frame, ids, gearBags)
     if not frame or not frame.IsShown or not frame:IsShown() then return end
     if frame.IsVisible and not frame:IsVisible() then return end
     local iterator, state, first
@@ -184,17 +213,17 @@ local function PaintFrame(frame, ids, ridingBags)
         for key, value in iterator, state, first do
             -- Bags return index, button. The bank's active pool uses the button as its key.
             local button = type(key) == "number" and value or key
-            PaintBagButton(button, ids, ridingBags)
+            PaintBagButton(button, ids, gearBags)
         end
     elseif type(frame.Items) == "table" then
         for _, button in ipairs(frame.Items) do
-            PaintBagButton(button, ids, ridingBags)
+            PaintBagButton(button, ids, gearBags)
         end
     elseif frame.GetName and frame:GetName() then
         for index = 1, 40 do
             local button = _G[frame:GetName() .. "Item" .. index]
             if not button then break end
-            PaintBagButton(button, ids, ridingBags)
+            PaintBagButton(button, ids, gearBags)
         end
     end
 end
@@ -233,25 +262,25 @@ local function Refresh()
         return
     end
     refreshAfterCombat = false
-    local ids, ridingBags, ridingEquipped = TrackedItems()
+    local ids, gearBags, gearEquipped = TrackedItems()
     if overlaySlots then
-        overlayIDs, overlayGear = ids, ridingBags
+        overlayIDs, overlayGear = ids, gearBags
         for host, item in pairs(overlaySlots) do PaintOverlay(host, item) end
     end
     for _, frame in ipairs(BagFrames()) do
         WatchFrame(frame, "UpdateItems")
-        PaintFrame(frame, ids, ridingBags)
+        PaintFrame(frame, ids, gearBags)
     end
     local bank = BankFrame and BankFrame.BankPanel or _G.BankPanel
     if bank then
         WatchFrame(bank, "GenerateItemSlotsForSelectedTab", "RefreshAllItemsForSelectedTab")
-        PaintFrame(bank, ids, ridingBags)
+        PaintFrame(bank, ids, gearBags)
     end
     for slot, name in pairs(EQUIPMENT_BUTTONS) do
         local button = _G[name]
         if button then
             local id = GetInventoryItemID and Public(GetInventoryItemID("player", slot))
-            Badge(button, ids[id] and id, ridingEquipped[slot])
+            Badge(button, ids[id] and id, id ~= nil and gearEquipped[slot] == id)
         end
     end
     -- Closed bags and pooled buttons can be missing from this pass.

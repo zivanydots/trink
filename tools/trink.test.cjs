@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.60\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.60');
+if (!/^## Version: 0\.2\.61\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.61');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -261,6 +261,7 @@ function Widget:SetEnabled(value) self.enabled = value end
 function Widget:IsEnabled() return self.enabled ~= false end
 function Widget:EnableMouse(value) self.mouseEnabled = value end
 function Widget:SetAlpha(value) self.alpha = value end
+function Widget:SetDesaturated(value) self.desaturated = value end
 function Widget:CreateAnimationGroup()
   local group = { animations = {}, parent = self }
   function group:CreateAnimation(kind)
@@ -1592,6 +1593,41 @@ assert(speedLine("Base movement speed") == "100%" and speedLine("Mount") == "60%
   and speedLine("Desert Rose") == "7%" and speedLine("Carrot on a Stick") == "3%"
   and speedLine("Mithril Spurs") == "4%" and speedLine("Riding gloves") == "2%"
   and speedLine("Total") == "176%")
+do
+  local previous, oldSecret, oldHover = C_UnitAuras, issecretvalue, slot1.mouseOver
+  slot1.mouseOver = true
+  local hidden, aura = {}, { spellId = 1289654 }
+  C_UnitAuras = { GetPlayerAuraBySpellID = function(id) assert(id == 1289654); return aura end }
+  issecretvalue = function(value) return value == hidden end
+  for _, tier in ipairs({ 60, 100 }) do
+    local total = 100 + tier + 16 + 10
+    speedCurrent, speedMaximum = total * .07, total * .07
+    Trink:UpdateBarSpeed()
+    finishSpeedCount()
+    assert(speedLine("Gift of Galloping") == "10%" and not speedLine("Other effects")
+      and speedLine("Mount") == tier .. "%" and speedLine("Total") == total .. "%"
+      and slot1.speedBadge.text == total .. "%" and slot2.speedBadge.text == total .. "%",
+      "WoW includes Gift in measured movement speed. Count it once on both mount tiers")
+  end
+  aura = hidden
+  Trink:UpdateBarSpeed()
+  assert(not speedLine("Gift of Galloping") and speedLine("Other effects") == "+10%"
+    and speedLine("Total") == "226%", "never guess a hidden buff from the total")
+  C_UnitAuras.GetPlayerAuraBySpellID = function() error("restricted aura query") end
+  assert(not Trink:HasGalloping())
+  C_UnitAuras = { GetUnitAuraBySpellID = function(unit, id)
+    assert(unit == "player" and id == 1289654); return { spellId = id }
+  end }
+  mounted, speedCurrent, speedMaximum = false, 7, 7
+  Trink:UpdateBarSpeed()
+  assert(not speedLine("Gift of Galloping") and speedLine("Total") == "100%")
+  mounted, speedCurrent, speedMaximum = true, 12.32, 12.32
+  C_UnitAuras, issecretvalue = previous, oldSecret
+  Trink:UpdateBarSpeed()
+  finishSpeedCount()
+  assert(not speedLine("Gift of Galloping") and speedLine("Total") == "176%")
+  slot1.mouseOver = oldHover
+end
 slot1.scripts.OnLeave(slot1)
 Trink.db.hiddenSpeedItems[11122] = true
 Trink:UpdateBarSpeed()
@@ -1662,6 +1698,14 @@ do
     assert(speedLine("Outrider's Gloves") == "5%" and speedLine("Total") == "165%"
       and not speedLine("Carrot on a Stick") and not speedLine("Riding Skill")
       and not speedLine("Other effects"), "the built-in 5% does not stack")
+    local old = C_UnitAuras
+    C_UnitAuras = { GetPlayerAuraBySpellID = function() return { spellId = 1289654 } end }
+    speedCurrent, speedMaximum = 12.25, 12.25
+    slot1.scripts.OnEnter(slot1)
+    assert(speedLine("Outrider's Gloves") == "5%" and speedLine("Gift of Galloping") == "10%"
+      and speedLine("Total") == "175%" and not speedLine("Other effects"))
+    C_UnitAuras = old
+    speedCurrent, speedMaximum = 11.55, 11.55
     slot1.scripts.OnLeave(slot1)
   end
   inventoryLinks[8] = "item:501:464:0"
@@ -1675,6 +1719,24 @@ do
     slot1.scripts.OnLeave(slot1)
   end
   inventory[10], inventoryLinks[8], inventoryLinks[10] = hands, nil, "item:502:930:0"
+end
+do
+  local gloves, boots, ring, back = inventory[10], inventory[8], inventory[12], inventory[15]
+  zone, inventory[10] = "Winterspring", 284266
+  speedCurrent, speedMaximum = 171 * .07, 171 * .07
+  slot1.scripts.OnEnter(slot1)
+  assert(speedLine("Wintersaber gloves") == "6%" and not speedLine("Other effects"))
+  zone, inventory[15], inventory[12] = "Western Plaguelands", 284100, 284102
+  speedCurrent, speedMaximum = 170 * .07, 170 * .07
+  slot1.scripts.OnEnter(slot1)
+  assert(speedLine("Rider of the Plaguelands") == "5%" and not speedLine("Other effects"))
+  zone, inventory[8], inventoryLinks[10] = "Elwynn Forest", 282631, nil
+  speedCurrent, speedMaximum = 165 * .07, 165 * .07
+  slot1.scripts.OnEnter(slot1)
+  assert(speedLine("Xorothian Footwraps") == "5%" and not speedLine("Carrot on a Stick") and not speedLine("Other effects"))
+  slot1.scripts.OnLeave(slot1)
+  inventory[10], inventory[8], inventory[12], inventory[15] = gloves, boots, ring, back
+  inventoryLinks[10] = "item:502:930:0"
 end
 inventory[14] = 100
 zone, subzone = "Tanaris", "Gadgetzan"
@@ -1915,10 +1977,12 @@ assert(settings.backdrop and settings.backdropColor[1] == .07
 assert(settings.heading and settings.heading.text == "Trink Settings"
   and settings.heading.anchorX == 12 and settings.heading.anchorY == -11
   and not rawget(settings, "TitleText"))
-assert(settings.tabs and #settings.tabs == 3 and settings.pages and #settings.pages == 3)
-assert(settings.pages[1].shown and not settings.pages[2].shown and not settings.pages[3].shown)
+assert(settings.tabs and #settings.tabs == 4 and settings.pages and #settings.pages == 4)
+assert(settings.pages[1].shown and not settings.pages[2].shown and not settings.pages[3].shown
+  and not settings.pages[4].shown and not settings.events.BAG_UPDATE_DELAYED)
 assert(settings.tabs[1].text == "Button Bar" and settings.tabs[2].text == "Keybindings"
-  and settings.tabs[3].text == "Fishing")
+  and settings.tabs[3].text == "Fishing" and settings.tabs[4].text == "Travel Gear"
+  and settings.tabs[4].anchorX + settings.tabs[4].width == settings.width - 12)
 local controls = settings.controls
 assert(controls and controls.layout and controls.layout.template == "WowStyle1DropdownTemplate"
     and controls.frame and controls.size and controls.dragModifier
@@ -1987,7 +2051,7 @@ do
     assert(not GameTooltip:IsShown())
   end
   checkHint(controls.badges, "Show TR item badges", "bank")
-  checkHint(controls.reports, "Report swaps in chat", "riding gear")
+  checkHint(controls.reports, "Report swaps in chat", "travel gear")
 end
 function chooseLayout(label)
   controls.layout:GenerateMenu()
@@ -2134,8 +2198,9 @@ set1.scripts.OnKeyDown(set1, "Q")
 assert(settings.draft.keys[13][1] == "Q" and bindings.Q == nil
   and set1.text == "Q" and not set1.keyboardEnabled and controls.keybinds[13].label.text == "Use Slot 1")
 controls.save.scripts.OnClick(controls.save)
-assert(not settings:IsShown() and TrinkDB.barLayout == "vertical"
-    and not settings.events.PLAYER_EQUIPMENT_CHANGED
+assert(settings:IsShown() and settings.selectedPage == 2 and not controls.save.enabled
+    and settings.baseKeys[13][1] == "Q" and settings.draft.keys[13][1] == "Q"
+    and settings.events.PLAYER_EQUIPMENT_CHANGED and TrinkDB.barLayout == "vertical"
     and TrinkDB.movementDelay == nil
     and TrinkDB.barFrameVisible == false and TrinkDB.barSize == 48
     and TrinkDB.barDragModifier == "shift" and TrinkDB.showItemBadges == false
@@ -2272,8 +2337,352 @@ assert(not controls.reports.checked and not controls.save.enabled)
 controls.reports:SetChecked(true)
 controls.reports.scripts.OnClick(controls.reports)
 controls.save.scripts.OnClick(controls.save)
-assert(TrinkDB.showSwapReports == true and not settings:IsShown(),
-  "saving chat updates on must restore the default behavior")
+assert(TrinkDB.showSwapReports and settings:IsShown() and settings.selectedPage == 1
+  and not controls.save.enabled, "saving chat updates keeps the Button Bar tab open")
+controls.reports:SetChecked(false)
+controls.reports.scripts.OnClick(controls.reports)
+assert(controls.save.enabled)
+controls.cancel.scripts.OnClick(controls.cancel)
+assert(not settings:IsShown() and TrinkDB.showSwapReports, "cancel discards only changes since the last save")
+do
+  local status, schedule = Trink.TravelGearStatus, Trink.Schedule
+  local originalItems = Trink.db.items
+  Trink.db.items = {
+    { id = 11122, enabled = true, environment = "mounted" },
+    { id = 274648, enabled = true, environment = "desert", mountedOnly = true },
+  }
+  local scans, evaluations = 0, 0
+  local gear = {
+    speed = { name = "Swift boots", bonus = 8, icon = 123 },
+    minor = { name = "Cloth shoes", bonus = 4, icon = 234, unbound = true },
+    belt = { name = "Azure Silk Belt", bonus = 15, icon = 456 },
+    cloak = { name = "Cloak of Hermitic Bliss", bonus = 33, icon = 789 },
+    ridingSkill = { name = "Riding gloves", icon = 101 },
+    clasp = { equipped = true },
+    carrot = { equipped = false },
+    rose = { equipped = false },
+  }
+  function Trink:TravelGearStatus() scans = scans + 1; return gear end
+  function Trink:Schedule(delay) if delay == 0 then evaluations = evaluations + 1 end end
+  Trink:OpenBarSettings()
+  assert(scans == 0)
+  settings.tabs[4].scripts.OnClick(settings.tabs[4])
+  local travel = controls.travel
+  local checks, items, slider = travel.checks, travel.items, travel.delay
+  local totals = travel.totals
+  local mount = TrinkDB.travelMount == true
+  assert(settings.pages[4].shown and settings.events.BAG_UPDATE_DELAYED
+    and settings.events.PLAYER_EQUIPMENT_CHANGED and settings.events.ZONE_CHANGED_NEW_AREA
+    and not settings.events.GET_ITEM_INFO_RECEIVED)
+  assert(travel.selected == "run" and travel.tabs.run.text == "Running"
+    and travel.tabs.swim.text == "Swimming" and travel.tabs.mounted.text == "Riding")
+  local function activity(mode)
+    local before, tab = scans, travel.tabs[mode]
+    if travel.selected ~= mode then tab.scripts.OnClick(tab) end
+    assert(scans == before and travel.selected == mode, "reuse the gear snapshot when switching tabs")
+    assert(checks.travelRun.parent.shown == (mode == "run") and checks.travelSwim.parent.shown == (mode == "swim")
+      and checks.travelMount.parent.shown == (mode == "mounted") and slider.parent.shown == (mode ~= "mounted"))
+    assert(travel.bonusHeading.label.text == "Speed bonuses" and totals[mode].anchorY < travel.bonusHeading.anchorY)
+    for name, row in pairs(totals) do
+      assert(row.shown == (name == mode or name == "desert" and mode == "mounted"), mode .. " summary " .. name)
+    end
+  end
+  local panel = travel.guidePanel
+  local function guide(widget, label)
+    local before = scans
+    widget.scripts.OnEnter(widget)
+    assert(panel.shown and panel.mouseEnabled and panel.clampedToScreen)
+    local row
+    for _, candidate in ipairs(panel.rows) do
+      if candidate.shown and candidate.label.text == label then row = candidate end
+    end
+    assert(row and row.icon.texture and row.value.text == items[row.key].bonus.text, "show " .. label .. " in the gear guide")
+    local item = gear[row.key]
+    assert(row.check.shown == (item ~= nil and (not item.count or item.count >= 2)))
+    widget.scripts.OnLeave(widget)
+    panel.mouseOver = true
+    advance(.5)
+    assert(panel.shown, "allow moving from the trigger into the guide")
+    row.scripts.OnEnter(row)
+    assert(GameTooltip:IsShown() and GameTooltip:GetOwner() == row and GameTooltip.text:find(label, 1, true))
+    assert(GameTooltip.allLinesWhite and not GameTooltip.lines:find("Equip manually", 1, true))
+    local extra = items[row.key].extra
+    if extra and extra.pieces then
+      for _, id in ipairs(extra.pieces) do
+        assert(GameTooltip.lines:find(extra.names[id], 1, true)
+          and GameTooltip.lines:find(Trink.TRAVEL_SOURCES[id], 1, true), GameTooltip.lines)
+      end
+    else
+      assert(GameTooltip.lines:find(Trink.TRAVEL_SOURCES[row.key], 1, true), GameTooltip.lines)
+    end
+    panel.mouseOver = false
+    row.scripts.OnLeave(row)
+    advance(.5)
+    assert(not GameTooltip:IsShown() and not panel.shown and scans == before)
+  end
+  activity("run")
+  assert(scans == 1 and items.speed.icon.texture == 123 and items.speed.bonus.text == "+8%"
+    and items.minor.name.text == "Equip once to bind" and items.minor.bonus.text == "+4%"
+    and items.clasp.name.text == "Equipped" and items.clasp.box.shown and not travel.empty.shown
+    and items.speed.box.shown and items.minor.box.shown and not items.spry.box.shown
+    and not items.belt.box.shown and not items.nightskulker.box.shown and not items.rose.box.shown)
+  assert(items.speed.box.tint.color[4] ~= items.minor.box.tint.color[4]
+    and slider.parent.anchorY < items.clasp.box.anchorY and slider.parent.anchorY < items.speed.box.anchorY
+    and travel.bonusHeading.anchorY < slider.parent.anchorY, "alternate rows and keep the gear delay separate")
+  assert(items.speed.name.textColor[1] == 1 and items.speed.name.textColor[2] == 1
+    and travel.bonusHeading.hint == nil and not travel.list.ScrollBar.shown)
+  guide(travel.guide, "Nightskulker Ring")
+  guide(travel.guide, "Boots - Speed")
+  travel.guide.scripts.OnClick(travel.guide)
+  travel.guide.scripts.OnLeave(travel.guide)
+  advance(1)
+  assert(panel.shown and panel.pinned and panel.scroll.ScrollBar.shown)
+  panel.scroll.scripts.OnMouseWheel(panel.scroll, -1)
+  assert(panel.scroll:GetVerticalScroll() > 0)
+  activity("swim")
+  assert(not panel.shown and not panel.pinned, "close and unpin the guide on activity changes")
+  settings.GetLeft = function() return UIParent:GetWidth() - settings:GetWidth() - 8 end
+  travel.guide.scripts.OnEnter(travel.guide)
+  assert(panel.point == "TOPRIGHT" and panel.relativePoint == "TOPLEFT" and not panel.scroll.ScrollBar.shown,
+    "the short swimming guide fits beside settings at the right edge")
+  panel.pin.scripts.OnClick(panel.pin)
+  assert(panel.pinned and panel.shown)
+  panel.rows[1].scripts.OnEnter(panel.rows[1])
+  panel.close.scripts.OnClick(panel.close)
+  assert(not panel.shown and not panel.pinned and not GameTooltip:IsShown())
+  settings.GetLeft = nil
+  assert(items.belt.box.shown and items.belt.title.text == "Azure Silk Belt" and items.belt.name.text == "In bags"
+    and items.cloak.box.shown and items.cloak.bonus.text == "+33%" and items.clasp.box.shown
+    and not items.speed.box.shown and not items.carrot.box.shown)
+  activity("mounted")
+  local compactHeight = settings.height
+  assert(items.carrot.box.shown and items.carrot.name.text == "In bags" and items.carrot.bonus.text == "+3%"
+    and items.rose.box.shown and items.rose.name.text:find("desert", 1, true) and items.rose.bonus.text == "+7%"
+    and items.ridingSkill.name.text == "Riding gloves" and items.ridingSkill.bonus.text == "+2%"
+    and not items.boots.box.shown and not items.outrider.box.shown and not items.clasp.box.shown
+    and not items.cloak.box.shown and totals.desert.anchorY < totals.mounted.anchorY)
+  guide(travel.guide, "Mithril Spurs")
+  assert(totals.run.caption.text == "Running" and totals.swim.caption.text == "Swimming"
+    and totals.mounted.caption.text == "Mounted" and totals.desert.caption.text == "Mounted (deserts)")
+  local function bonus(mode, key, counted, hint)
+    local part = totals[mode].parts[key]
+    assert(part.shown and part.icon.texture == items[key].icon.texture and part.value.text == items[key].bonus.text)
+    assert(part.counted == counted and part.icon.desaturated == not counted
+      and (part.value.textColor[2] > part.value.textColor[1]) == counted, mode .. " " .. key)
+    part.scripts.OnEnter(part)
+    assert(GameTooltip.text:find(items[key].title.text, 1, true)
+      and GameTooltip.lines:find(hint, 1, true), GameTooltip.lines)
+    part.scripts.OnLeave(part)
+  end
+  assert(totals.run.amount.text == "+5%" and totals.swim.amount.text == "+5%",
+    "the Clasp works independently of gear switches")
+  activity("swim")
+  bonus("swim", "cloak", false, "Turn on Swimming")
+  activity("run")
+  bonus("run", "clasp", true, "fastest")
+  bonus("run", "minor", false, "bind")
+  items.minor.box.scripts.OnEnter(items.minor.box)
+  assert(GameTooltip.lines:find("Cloth shoes", 1, true))
+  items.minor.box.scripts.OnLeave(items.minor.box)
+  for _, switch in pairs(checks) do
+    assert(switch.thumb and switch.stateLabel.text == (switch:GetChecked() and "ON" or "OFF"))
+  end
+  assert(not checks.travelRun.checked and not checks.travelSwim.checked
+    and checks.travelMount.checked == mount and checks.travelCloak == nil)
+  assert(slider.minValue == 1 and slider.maxValue == 10 and slider.value == 2)
+  slider.scripts.OnEnter(slider)
+  assert(slider.caption.text == "Run and swim gear delay (2s)" and slider.help.text == "Excludes trinkets."
+    and GameTooltip.lines:find("Set trinket delays in My trinkets.", 1, true))
+  slider.scripts.OnLeave(slider)
+  local function toggle(key)
+    local check = checks[key]
+    assert(check:IsEnabled())
+    check:SetChecked(not check:GetChecked())
+    check.scripts.OnClick(check)
+  end
+  toggle("travelRun")
+  activity("mounted")
+  toggle("travelMount")
+  activity("swim")
+  toggle("travelSwim")
+  assert(totals.run.amount.text == "+8%" and totals.swim.amount.text == "+33%")
+  bonus("swim", "belt", false, "Doesn't stack with Cloak of Hermitic Bliss (+33%)")
+  bonus("swim", "cloak", true, "fastest")
+  slider:SetValue(8)
+  activity("run")
+  bonus("run", "clasp", false, "Doesn't stack with Boots - Speed (+8%)")
+  bonus("run", "speed", true, "fastest")
+  assert(scans == 1 and controls.save.enabled and not settings.draft.travelCloak
+    and slider.value == 8 and not TrinkDB.travelRun and not TrinkDB.travelSwim and evaluations == 0,
+    "editing travel options should neither scan bags nor apply a swap")
+  gear.belt = nil
+  gear.minor.unbound, gear.minor.pending = nil, true
+  gear.waiting = { [5001] = true }
+  settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+  assert(scans == 2 and items.minor.name.text == "Checking item..." and settings.events.GET_ITEM_INFO_RECEIVED)
+  activity("swim")
+  assert(not items.belt.box.shown and not totals.swim.parts.belt.shown and items.cloak.box.shown)
+  guide(travel.guide, "Azure Silk Belt")
+  activity("run")
+  settings.scripts.OnEvent(settings, "GET_ITEM_INFO_RECEIVED", 1234, true)
+  assert(scans == 2, "unrelated metadata should not rescan bags")
+  gear.minor.pending, gear.waiting = nil, nil
+  settings.scripts.OnEvent(settings, "GET_ITEM_INFO_RECEIVED", 5001, true)
+  assert(scans == 3 and items.minor.name.text == "Cloth shoes" and not settings.events.GET_ITEM_INFO_RECEIVED)
+  activity("mounted")
+  gear.boots = { name = "Spurred boots", icon = 202 }
+  gear.outrider = { name = "Outrider's Gloves", icon = 204 }
+  gear.showLeather, gear.showOutrider = true, true
+  settings.scripts.OnEvent(settings, "PLAYER_EQUIPMENT_CHANGED", 8)
+  assert(scans == 4 and items.boots.name.text == "Spurred boots" and items.boots.bonus.text == "+4%"
+    and items.boots.box.shown and items.outrider.box.shown and settings.height > compactHeight)
+  if not settings.draft.travelMount then toggle("travelMount") end
+  assert(totals.mounted.amount.text == "+9%" and totals.desert.amount.text == "+16%" and scans == 4)
+  do
+    local old = C_UnitAuras
+    C_UnitAuras = { GetUnitAuraBySpellID = function(unit, id)
+      if unit == "player" and id == 1289654 then return { spellId = id } end
+    end }
+    settings.scripts.OnEvent(settings, "UNIT_AURA", "target")
+    assert(not items.gift.box.shown)
+    settings.scripts.OnEvent(settings, "UNIT_AURA", "player")
+    assert(items.gift.box.shown and items.gift.name.text == "Active buff" and scans == 4
+      and totals.mounted.amount.text == "+19%" and totals.desert.amount.text == "+26%"
+      and totals.mounted.height > 26 and totals.desert.anchorY <= totals.mounted.anchorY - totals.mounted.height)
+    bonus("mounted", "gift", true, "Counts")
+    C_UnitAuras = old
+    settings.scripts.OnEvent(settings, "UNIT_AURA", "player")
+    assert(not items.gift.box.shown and totals.mounted.amount.text == "+9%" and scans == 4,
+      "when Gift expires, refresh both totals without a bag scan")
+  end
+  bonus("mounted", "rose", false, "deserts")
+  bonus("desert", "rose", true, "Counts")
+  bonus("desert", "outrider", false, "doesn't stack")
+  Trink.db.items[1].enabled = false
+  settings:RefreshTravelTotals()
+  bonus("mounted", "carrot", false, "Enable")
+  assert(totals.mounted.amount.text == "+6%" and totals.desert.amount.text == "+13%")
+  Trink.db.items = originalItems
+  local last = totals.desert.parts.outrider
+  assert(last.anchorX + last.width < totals.desert.amount.anchorX
+    and totals.desert.caption:GetStringWidth() <= totals.desert.caption.width)
+  gear.rose, gear.carrot, gear.clasp, gear.speed = nil, nil, nil, nil
+  settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+  assert(totals.desert.shown and totals.desert.amount.text == "+6%" and not totals.mounted.parts.rose.shown
+    and not items.rose.box.shown and not items.carrot.box.shown
+    and totals.mounted.amount.text == "+6%" and totals.run.amount.text == "+4%" and scans == 5)
+  activity("run")
+  bonus("run", "minor", true, "fastest")
+  local previousZone = zone
+  zone = "Elwynn Forest"
+  gear.nightskulker = { name = "Nightskulker Ring", icon = 999 }
+  gear.predaceous = { name = "Predaceous Band", icon = 998 }
+  settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+  assert(scans == 6 and items.nightskulker.box.shown and items.predaceous.box.shown
+    and totals.run.amount.text == "+6%" and totals.run.parts.predaceous.counted)
+  bonus("run", "nightskulker", false, "Duskwood")
+  zone = "Duskwood"
+  settings.scripts.OnEvent(settings, "ZONE_CHANGED_NEW_AREA")
+  assert(scans == 6 and totals.run.amount.text == "+8%" and totals.run.parts.nightskulker.counted
+    and totals.run.parts.predaceous.counted and totals.swim.amount.text == "+33%",
+    "both local running bonuses should stack without a bag rescan")
+  gear.ringSlots = { [12] = "item:5003" }
+  settings.scripts.OnEvent(settings, "PLAYER_EQUIPMENT_CHANGED", 11)
+  assert(scans == 7 and totals.run.amount.text == "+6%", "preview only one ring if one original is missing")
+  gear.ringSlots = nil
+  zone = "Tanaris"
+  settings.scripts.OnEvent(settings, "ZONE_CHANGED_NEW_AREA")
+  assert(scans == 7 and totals.run.amount.text == "+4%" and not totals.run.parts.nightskulker.counted
+    and not totals.run.parts.predaceous.counted)
+  do
+    local hyjal = { minor = gear.minor, collar = { id = 281598 } }
+    settings:RefreshTravelGear(hyjal)
+    bonus("run", "collar", false, "Mount Hyjal")
+    zone = "Mount Hyjal"
+    settings.scripts.OnEvent(settings, "ZONE_CHANGED_NEW_AREA")
+    bonus("run", "collar", true, "Counts")
+    assert(totals.run.amount.text == "+8%" and scans == 7)
+    zone = "Tanaris"
+  end
+  do
+    local original = gear
+    gear = { clasp = { equipped = true }, minor = original.minor, showLeather = true,
+      spry = { name = "Spry Boots", icon = 301 }, speed = { name = "Fast boots", icon = 302 } }
+    for _, ring in ipairs(Trink.TRAVEL_RINGS) do
+      gear[ring.key] = { name = ring.name, icon = ring.id }
+    end
+    gear.postmaster = { count = 1, pieces = { [13388] = { id = 13388 } } }
+    settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+    assert(travel.list.ScrollBar.shown and travel.list:GetHeight() == 7 * 32 and items.postmaster.name.text == "1 of 2 pieces")
+    travel.list.scripts.OnMouseWheel(travel.list, -1)
+    assert(travel.list:GetVerticalScroll() > 0)
+    guide(travel.guide, "The Postmaster")
+    bonus("run", "postmaster", false, "two pieces")
+    local positions = {}
+    for _, key in ipairs(totals.run.keys) do
+      local part = totals.run.parts[key]
+      assert(items[key].box.shown == (gear[key] ~= nil) and part.shown == items[key].box.shown)
+      if part.shown then
+        local position = part.anchorX .. "," .. part.anchorY
+        assert(not positions[position] and part.anchorX + part.width < totals.run.amount.anchorX,
+          "crowded speed preview overlaps " .. key)
+        positions[position] = true
+      end
+    end
+    assert(scans == 8 and totals.run.amount.text == "+8%" and not items.cloak.box.shown)
+    gear = original
+    settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+  end
+  zone = previousZone
+  toggle("travelRun")
+  assert(totals.run.amount.text == "+0%" and scans == 9)
+  bonus("run", "minor", false, "Turn on Running")
+  gear.minor, gear.predaceous, gear.nightskulker = nil, nil, nil
+  settings.scripts.OnEvent(settings, "BAG_UPDATE_DELAYED")
+  assert(scans == 10 and travel.empty.shown and totals.run.empty.shown and not items.nightskulker.box.shown)
+  guide(travel.empty, "Nightskulker Ring")
+  activity("swim")
+  assert(not travel.empty.shown and items.cloak.box.shown and not items.spry.box.shown)
+  travel.guide.scripts.OnClick(travel.guide)
+  assert(panel.shown and panel.pinned)
+  settings:SelectPage(3)
+  assert(not panel.shown and not settings.events.BAG_UPDATE_DELAYED and not settings.events.PLAYER_EQUIPMENT_CHANGED
+    and not settings.events.ZONE_CHANGED_NEW_AREA)
+  controls.cancel.scripts.OnClick(controls.cancel)
+  Trink:OpenBarSettings()
+  settings:SelectPage(4)
+  assert(not controls.save.enabled and not checks.travelRun.checked and not checks.travelSwim.checked
+    and checks.travelMount.checked == mount and slider.value == 2)
+  toggle("travelRun")
+  toggle("travelMount")
+  toggle("travelSwim")
+  slider:SetValue(6)
+  travel.guide.scripts.OnClick(travel.guide)
+  controls.save.scripts.OnClick(controls.save)
+  assert(settings:IsShown() and settings.selectedPage == 4 and travel.selected == "swim" and panel.shown and panel.pinned
+    and not controls.save.enabled and TrinkDB.travelRun and TrinkDB.travelSwim and not TrinkDB.travelCloak and TrinkDB.travelDelay == 6
+    and TrinkDB.travelMount ~= mount and Trink.db.travelDelay == 6 and evaluations == 1
+    and settings.events.BAG_UPDATE_DELAYED and settings.events.PLAYER_EQUIPMENT_CHANGED,
+    "saving gear changes re-evaluates once and keeps the active gear tab and pinned guide open")
+  slider:SetValue(8)
+  assert(controls.save.enabled and settings.draft.travelDelay == 8)
+  controls.cancel.scripts.OnClick(controls.cancel)
+  assert(not settings:IsShown() and not panel.shown and not settings.events.BAG_UPDATE_DELAYED
+    and not settings.events.PLAYER_EQUIPMENT_CHANGED and TrinkDB.travelDelay == 6 and evaluations == 1)
+  Trink:OpenBarSettings()
+  assert(checks.travelRun.checked and checks.travelSwim.checked
+    and slider.value == 6 and not controls.save.enabled)
+  toggle("travelRun")
+  toggle("travelMount")
+  toggle("travelSwim")
+  slider:SetValue(2)
+  settings:SelectPage(1)
+  controls.save.scripts.OnClick(controls.save)
+  assert(settings:IsShown() and not controls.save.enabled and evaluations == 2)
+  settings.CloseButton.scripts.OnClick(settings.CloseButton)
+  assert(not settings:IsShown() and not settings.draft and not settings.events.PLAYER_EQUIPMENT_CHANGED)
+  Trink.TravelGearStatus, Trink.Schedule = status, schedule
+end
 inventory[13] = 200
 cooldowns[13] = { 0, 0, 1 }
 barEvents.scripts.OnEvent(barEvents, "PLAYER_EQUIPMENT_CHANGED", 13)
@@ -3053,7 +3462,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.60" then title = widget end
+  if widget.text == "Trink v0.2.61" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -3585,7 +3994,8 @@ assert(GameTooltip.text == "Riding gear (0/2 slots ready)"
   and capturedGearLines[1]:find("spell_holy_greaterheal", 1, true)
   and capturedGearLines[3]:find("ability_rogue_sprint", 1, true)
   and capturedGearLines[4] == " "
-  and capturedGearLines[5] == "Riding gear equips with this trinket while mounted.")
+  and capturedGearLines[5] == (Trink.db.travelMount == false and "Enable Riding in Settings > Travel Gear."
+    or "Trink equips riding gear when you mount."))
 assert(not table.concat(capturedGearLines):find("Outrider", 1, true), "hide the leather option for cloth wearers")
 roseRow.ride.scripts.OnLeave(roseRow.ride)
 do
@@ -4403,24 +4813,34 @@ assert(#TrinkDB.items == #Trink.db.items and not Trink:OptionsDirty()
 
 -- An unsaved draft survives combat, then closing can cancel or discard it.
 local savedEnabled = TrinkDB.items[1].enabled
+Trink:OpenBarSettings()
+settings:SelectPage(4)
+controls.travel.delay:SetValue(7)
 Trink.db.items[1].enabled = not savedEnabled
 Trink:RefreshPanel()
 assert(Trink:OptionsDirty() and TrinkOptions.saveButton.enabled)
 combat = true
 frame.script(frame, "PLAYER_REGEN_DISABLED")
+settingsEvents.scripts.OnEvent(settingsEvents, "PLAYER_REGEN_DISABLED")
+assert(not settings:IsShown() and settings.draft.travelDelay == 7)
 assert(not TrinkOptions:IsShown() and Trink.editingOptions and Trink.db.items[1].enabled ~= savedEnabled)
 assert(Trink.bar:IsShown() and slot1:IsShown() and slot2:IsShown())
 assert(TrinkDB.items[1].enabled == savedEnabled)
 combat = false
 frame.script(frame, "PLAYER_REGEN_ENABLED")
+settingsEvents.scripts.OnEvent(settingsEvents, "PLAYER_REGEN_ENABLED")
+assert(settings:IsShown() and settings.draft.travelDelay == 7)
 advance(0)
 assert(TrinkOptions:IsShown() and Trink.editingOptions and Trink.db.items[1].enabled ~= savedEnabled)
 Trink:RequestPanelClose()
 assert(Trink.savePrompt and Trink.savePrompt:IsShown() and TrinkOptions:IsShown())
 Trink.savePrompt.cancel.scripts.OnClick(Trink.savePrompt.cancel)
 assert(TrinkOptions:IsShown() and not Trink.savePrompt:IsShown())
+assert(settings:IsShown() and settings.draft.travelDelay == 7, "cancel keeps settings open")
 Trink:RequestPanelClose()
 Trink.savePrompt.discard.scripts.OnClick(Trink.savePrompt.discard)
+assert(not settings:IsShown() and not settings.draft and TrinkDB.travelDelay == 2,
+  "closing the main panel cancels settings previews")
 assert(not TrinkOptions:IsShown() and Trink.db == TrinkDB and not Trink.editingOptions)
 assert(TrinkDB.items[1].enabled == savedEnabled and TrinkDB.windowWidth == 866
   and TrinkDB.windowHeight == 820)
@@ -4436,10 +4856,11 @@ Trink.savePrompt.save.scripts.OnClick(Trink.savePrompt.save)
 assert(not TrinkOptions:IsShown() and Trink.db == TrinkDB and TrinkDB.defaults[13] == 503)
 Trink.addonOptionsOpenButton.scripts.OnClick(Trink.addonOptionsOpenButton)
 assert(TrinkOptions:IsShown())
+Trink:OpenBarSettings()
 filledDefault.scripts.OnEnter(filledDefault)
 assert(GameTooltip.shown and GameTooltip.owner == filledDefault)
 Trink:RequestPanelClose()
-assert(not TrinkOptions:IsShown() and not GameTooltip.shown,
+assert(not TrinkOptions:IsShown() and not GameTooltip.shown and not settings:IsShown(),
   "closing Trink must dismiss a default slot tooltip")
 -- The broker launcher works independently of the main and button settings windows.
 local launcher = Trink.launcherBroker
@@ -4913,6 +5334,7 @@ console.log('First-open defaults, bulk bag loading and restricted character pane
 run(state, fs.readFileSync(path.join(__dirname, 'on-use.test.lua'), 'utf8'), '@on-use.test.lua');
 console.log('On-use trinket picker, favourites, cooldowns, PvP overrides and restoration passed.');
 run(state, fs.readFileSync(path.join(__dirname, 'fishing.test.lua'), 'utf8'), '@fishing.test.lua');
+run(state, fs.readFileSync(path.join(__dirname, 'travel-weapons.test.lua'), 'utf8'), '@travel-weapons.test.lua');
 lua.lua_close(state);
 console.log('Fishing: pole detection, weapon memory, exact bag slots, restore safeguards, reminders and settings passed.');
 console.log(`Trink: ${files.length} Lua 5.1 files parsed; solid bar previews, conditional default pairing, exact-size icon pulses, tooltips, scrolling, Auto slots, riding gear, BG priority, settings, keybindings, cooldown, save and swaps passed.`);

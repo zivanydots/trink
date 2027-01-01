@@ -39,6 +39,10 @@ local function SavedSettings()
         showItemBadges = db.showItemBadges ~= false,
         showSwapReports = db.showSwapReports ~= false,
         restoreDefaultsAfterUse = db.restoreDefaultsAfterUse == true,
+        travelRun = db.travelRun == true,
+        travelSwim = db.travelSwim == true,
+        travelMount = db.travelMount == true,
+        travelDelay = Trink:MovementDelay(db.travelDelay),
         fishingEnabled = db.fishingEnabled ~= false,
         fishingFlash = db.fishingFlash ~= false,
         fishingWarning = db.fishingWarning ~= false,
@@ -122,6 +126,19 @@ end
 
 local function CurrentBindingSet()
     return GetCurrentBindingSet and GetCurrentBindingSet() or 1
+end
+
+local function LoadDraft()
+    window.draft = SavedSettings()
+    window.draft.keys = {}
+    window.draft.confirmed = {}
+    window.baseKeys = {}
+    for _, slot in ipairs(SLOTS) do
+        window.baseKeys[slot] = BindingKeys(slot)
+        window.draft.keys[slot] = CopyKeys(window.baseKeys[slot])
+    end
+    window.bindingSet = CurrentBindingSet()
+    window:BindingStatus()
 end
 
 local function BindingDraftChanged()
@@ -246,7 +263,10 @@ local function SaveDraft()
         return
     end
     local saved = SavedSettings()
-    local restoreChanged = saved.restoreDefaultsAfterUse ~= window.draft.restoreDefaultsAfterUse
+    local equipmentChanged = saved.restoreDefaultsAfterUse ~= window.draft.restoreDefaultsAfterUse
+        or saved.travelRun ~= window.draft.travelRun or saved.travelSwim ~= window.draft.travelSwim
+        or saved.travelMount ~= window.draft.travelMount
+        or saved.travelDelay ~= window.draft.travelDelay
     for key in pairs(saved) do
         TrinkDB[key] = window.draft[key]
         if Trink.db and Trink.db ~= TrinkDB then Trink.db[key] = window.draft[key] end
@@ -256,11 +276,11 @@ local function SaveDraft()
     end
     if Trink.ApplyBarSettings then Trink:ApplyBarSettings(TrinkDB) end
     Trink:UpdateFishingReminder()
-    window.draft = nil
     Trink.itemBadgesPreviewEnabled = nil
-    window:Hide()
+    LoadDraft()
+    window:Sync()
     if Trink.RefreshItemBadges then Trink:RefreshItemBadges() end
-    if restoreChanged then
+    if equipmentChanged then
         local editor = TrinkOptions and TrinkOptions.ruleEditor
         if editor and editor:IsShown() then editor:Refresh() end
         Trink:RefreshPanel()
@@ -756,7 +776,7 @@ local function CreateBarPage(barPage)
     local badgesCheck = MakeCheck(lower, "Show TR item badges", 238, -103, ChangeDisplay("showItemBadges", PreviewBadges),
         "Mark configured items in your bags, bank and character sheet.")
     local reportCheck = MakeCheck(lower, "Report swaps in chat", 0, -133, ChangeDisplay("showSwapReports"),
-        "Show a private chat message when Trink swaps trinkets or riding gear.")
+        "Show a private chat message when Trink swaps trinkets or travel gear.")
     window.controls.badges, window.controls.reports = badgesCheck, reportCheck
     local restoreCheck = MakeCheck(lower, "Restore defaults after use", 238, -133, ChangeDisplay("restoreDefaultsAfterUse"),
         "For long cooldowns, restore the slot's default once combat and the effect have ended. Individual trinket choices take priority.")
@@ -812,6 +832,22 @@ local function RefreshEquippedItem(slot)
     else controls.name:SetTextColor(.8, .8, .8) end
 end
 
+local function SettingsRow(page, index, top, height, dividerX)
+    local row = CreateFrame("Frame", nil, page, "BackdropTemplate")
+    row:SetSize(468, height)
+    row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, top)
+    row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    if index % 2 == 1 then row:SetBackdropColor(.06, .06, .06, 1)
+    else row:SetBackdropColor(.125, .12, .075, 1) end
+    row:SetBackdropBorderColor(.27, .24, .19, 1)
+    local divider = row:CreateTexture(nil, "ARTWORK")
+    divider:SetSize(1, height - 18)
+    divider:SetPoint("LEFT", row, "LEFT", dividerX, 0)
+    divider:SetColorTexture(.27, .24, .19, 1)
+    return row
+end
+
 local function CreateKeyPage(page)
     local buttons = window.controls.keybinds
     local keyX, keyWidth, itemX = 88, 142, 280
@@ -820,21 +856,10 @@ local function CreateKeyPage(page)
     keyHeading:SetJustifyH("CENTER")
     MakeText(page, "Currently equipped", "GameFontNormal", itemX, 0)
     for index, slot in ipairs(SLOTS) do
-        local row = CreateFrame("Frame", nil, page, "BackdropTemplate")
-        row:SetSize(468, 58)
-        row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -21 - (index - 1) * 57)
-        row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
-            edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-        if index == 1 then row:SetBackdropColor(.06, .06, .06, 1)
-        else row:SetBackdropColor(.125, .12, .075, 1) end
-        row:SetBackdropBorderColor(.27, .24, .19, 1)
+        local row = SettingsRow(page, index, -21 - (index - 1) * 57, 58, itemX - 12)
         local label = MakeText(row, "Use Slot " .. index, "GameFontHighlight", 12, 0, keyX - 18)
         label:SetHeight(58)
         label:SetJustifyV("MIDDLE")
-        local divider = row:CreateTexture(nil, "ARTWORK")
-        divider:SetSize(1, 40)
-        divider:SetPoint("LEFT", row, "LEFT", itemX - 12, 0)
-        divider:SetColorTexture(.27, .24, .19, 1)
         local icon = row:CreateTexture(nil, "ARTWORK")
         icon:SetSize(32, 32)
         icon:SetPoint("LEFT", row, "LEFT", itemX, 0)
@@ -898,31 +923,658 @@ local function CreateKeyPage(page)
     end
 end
 
+local function TravelIcon(icon)
+    if type(icon) == "number" then
+        local _, _, _, _, file = C_Item.GetItemInfoInstant(icon)
+        icon = Public(C_Item.GetItemIconByID(icon)) or Public(file)
+    end
+    return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function TravelList(parent, width, rowHeight)
+    local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+    scroll.scrollBarHideable = true
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(width, 1)
+    scroll:SetScrollChild(content)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        self:SetVerticalScroll(math.max(0, math.min(self.limit, self:GetVerticalScroll() - delta * rowHeight * 2)))
+    end)
+    function scroll:FitRows(count, capacity, reset)
+        local visible = math.min(count, capacity)
+        local w = width - (count > visible and 24 or 0)
+        self.limit = (count - visible) * rowHeight
+        self:SetSize(w, math.max(1, visible * rowHeight))
+        content:SetSize(w, math.max(1, count * rowHeight))
+        self:SetVerticalScroll(reset and 0 or math.min(self.limit, self:GetVerticalScroll()))
+        if self.ScrollBar then self.ScrollBar:SetShown(count > visible) end
+        self:SetShown(count > 0)
+    end
+    return scroll, content
+end
+
+local SOURCE_ART = {
+    Boss = "Icons\\INV_Misc_Bone_HumanSkull_01", Rare = "Icons\\INV_Misc_Bone_HumanSkull_02",
+    Quest = "GossipFrame\\AvailableQuestIcon", Vendor = "GossipFrame\\VendorGossipIcon",
+    Drop = "Icons\\INV_Misc_Bag_10", Tailoring = "Icons\\Trade_Tailoring",
+    Blacksmithing = "Icons\\Trade_BlackSmithing", Enchanting = "Icons\\Trade_Engraving",
+    Set = "Icons\\INV_Chest_Cloth_03",
+}
+
+-- The guide is a real frame so the cursor can move onto the items.
+-- Only the currently hovered row needs an ordinary, non-interactive tooltip.
+local function CreateTravelGuide(page, controls, modes)
+    local panel = CreateFrame("Frame", nil, page, "BackdropTemplate")
+    controls.guidePanel = panel
+    panel:SetWidth(324)
+    panel:SetFrameStrata("FULLSCREEN_DIALOG")
+    panel:SetClampedToScreen(true)
+    panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    panel:SetBackdropColor(.07, .07, .07, 1)
+    panel:SetBackdropBorderColor(.44, .37, .23, 1)
+    panel:EnableMouse(true)
+    panel:Hide()
+    panel.rows = {}
+    panel.title = MakeText(panel, "", "GameFontNormal", 11, -11, 156)
+    panel.pin = CreateFrame("Button", nil, panel)
+    panel.pin:SetSize(114, 23)
+    panel.pin:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -35, -5)
+    panel.pin.label = MakeText(panel.pin, "Click to pin", "GameFontHighlightSmall", 0, -6, 114)
+    panel.pin.label:SetJustifyH("RIGHT")
+    panel.close = MakeButton(panel, "X", 22, 294, -6, function() panel:Hide() end)
+    panel.close:SetHeight(22)
+    Divider(panel, -33, 8, 308)
+    local list, content = TravelList(panel, 308, 26)
+    panel.scroll = list
+    list:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -37)
+
+    local function Anchor()
+        local left = window:GetLeft() or 0
+        local scale = UIParent:GetEffectiveScale() / window:GetEffectiveScale()
+        local right = UIParent:GetWidth() * scale - left - window:GetWidth()
+        panel.left = right < panel:GetWidth() and left > right
+        panel:ClearAllPoints()
+        panel:SetPoint(panel.left and "TOPRIGHT" or "TOPLEFT", window,
+            panel.left and "TOPLEFT" or "TOPRIGHT", 0, -PAGE_TOP)
+    end
+
+    local function Leave(row)
+        if GameTooltip:GetOwner() == row then GameTooltip:Hide() end
+        if panel.pinned or panel.closing or not panel:IsShown() then return end
+        -- Allow time to cross the gap. A guide on the left opens farther
+        -- from its trigger, so also allow the cursor to cross the header.
+        local token = {}
+        panel.closing = token
+        C_Timer.After(panel.left and .8 or .35, function()
+            if panel.closing ~= token then return end
+            panel.closing = nil
+            if not panel.pinned and not panel:IsMouseOver() and not controls.guide:IsMouseOver()
+                and not (controls.empty:IsShown() and controls.empty:IsMouseOver()) then panel:Hide() end
+        end)
+    end
+
+    local function Source(text)
+        if not text then return end
+        local art = SOURCE_ART[text:match("^(%a+)")] or "Icons\\INV_Misc_Map_01"
+        GameTooltip:AddLine("|TInterface\\" .. art .. ":15:15|t " .. text, 1, 1, 1, true)
+    end
+
+    local function Details(row)
+        local gear, key = controls.gear, row.key
+        local display, item = controls.items[key], gear[key]
+        local data = display.extra
+        GameTooltip:SetOwner(row, panel.left and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+        GameTooltip:SetText(display.label .. " (+" .. Trink.TRAVEL_BONUSES[key] .. "%)", 1, .82, 0)
+        if display.tip then GameTooltip:AddLine(display.tip, 1, 1, 1, true) end
+        if data and data.pieces then
+            local common = Trink.TRAVEL_SOURCES[data.pieces[1]]
+            for _, id in ipairs(data.pieces) do
+                if Trink.TRAVEL_SOURCES[id] ~= common then common = nil; break end
+            end
+            Source(common)
+            for _, id in ipairs(data.pieces) do
+                local owned = item and item.pieces and item.pieces[id]
+                local name = data.names[id] or Public(C_Item.GetItemNameByID(id)) or ("Item " .. id)
+                local check = owned and " |TInterface\\RAIDFRAME\\ReadyCheck-Ready:14:14|t" or ""
+                GameTooltip:AddLine("|T" .. TravelIcon(id) .. ":16:16|t " .. name .. check, 1, 1, 1, true)
+                if not common then Source(Trink.TRAVEL_SOURCES[id]) end
+            end
+        else
+            Source(Trink.TRAVEL_SOURCES[key])
+        end
+        local hint = item and item.unusable or Trink:TravelGuideHint(key, controls.selected, gear, window.draft)
+        if hint and hint ~= "" then
+            GameTooltip:AddLine(" ", 1, 1, 1)
+            GameTooltip:AddLine(hint, 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end
+
+    local function GuideRow(index)
+        local row = CreateFrame("Button", nil, content)
+        row:SetHeight(26)
+        row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(index - 1) * 26)
+        row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -(index - 1) * 26)
+        if index % 2 == 0 then
+            local tint = row:CreateTexture(nil, "BACKGROUND")
+            tint:SetAllPoints(row)
+            tint:SetColorTexture(1, .82, 0, .055)
+        end
+        local highlight = row:CreateTexture(nil, "HIGHLIGHT")
+        highlight:SetAllPoints(row)
+        highlight:SetColorTexture(1, .82, 0, .15)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(20, 20)
+        row.icon:SetPoint("LEFT", row, "LEFT", 4, 0)
+        row.icon:SetTexCoord(.06, .94, .06, .94)
+        row.label = MakeText(row, "", "GameFontHighlightSmall", 30, -7)
+        row.label:SetPoint("TOPRIGHT", row, "TOPRIGHT", -67, -7)
+        row.label:SetWordWrap(false)
+        row.check = row:CreateTexture(nil, "ARTWORK")
+        row.check:SetSize(15, 15)
+        row.check:SetTexture("Interface\\RAIDFRAME\\ReadyCheck-Ready")
+        row.check:SetPoint("RIGHT", row, "RIGHT", -48, 0)
+        row.value = MakeText(row, "", "GameFontNormalSmall", 0, 0)
+        row.value:ClearAllPoints()
+        row.value:SetPoint("RIGHT", row, "RIGHT", -5, 0)
+        row:SetScript("OnEnter", Details)
+        row:SetScript("OnLeave", Leave)
+        row:SetScript("OnHide", function(self)
+            if GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+        end)
+        panel.rows[index] = row
+        return row
+    end
+
+    function panel:Refresh()
+        local info = modes[controls.selected]
+        local count = 0
+        self.title:SetText(info.label .. " gear")
+        self.pin.label:SetText(self.pinned and "Unpin" or "Click to pin")
+        for _, key in ipairs(info.keys) do
+            local item = controls.gear[key]
+            if item or Trink:TravelGuideVisible(key, controls.gear) then
+                count = count + 1
+                local row = self.rows[count] or GuideRow(count)
+                local display = controls.items[key]
+                row.key = key
+                row.icon:SetTexture(TravelIcon(display.fallback))
+                row.label:SetText(display.label)
+                row.check:SetShown(item ~= nil and (not item.count or item.count >= 2))
+                row.value:SetText("+" .. Trink.TRAVEL_BONUSES[key] .. "%")
+                row:Show()
+                if GameTooltip:GetOwner() == row and row:IsMouseOver() then Details(row) end
+            end
+        end
+        for i = count + 1, #self.rows do self.rows[i]:Hide() end
+        local height = UIParent:GetHeight() * UIParent:GetEffectiveScale() / page:GetEffectiveScale()
+        list:FitRows(count, math.max(3, math.min(12, math.floor((height - 56) / 26))), not self:IsShown())
+        self:SetHeight(45 + list:GetHeight())
+        Anchor()
+    end
+
+    local function Open()
+        panel.closing = nil
+        panel:Refresh()
+        panel:Show()
+    end
+    local function Pin()
+        if panel.pinned then panel:Hide()
+        else panel.pinned = true; Open() end
+    end
+    local function Close() panel:Hide() end
+    panel.pin:SetScript("OnClick", Pin)
+    panel:SetScript("OnHide", function(self)
+        self.pinned, self.closing = nil, nil
+        local owner = GameTooltip:GetOwner()
+        for _, row in ipairs(self.rows) do
+            if owner == row then GameTooltip:Hide(); break end
+        end
+    end)
+    panel:SetScript("OnLeave", Leave)
+    panel.pin:SetScript("OnLeave", Leave)
+    panel.close:HookScript("OnLeave", Leave)
+    list:HookScript("OnLeave", Leave)
+    if list.ScrollBar then list.ScrollBar:HookScript("OnLeave", Leave) end
+    page:HookScript("OnHide", Close)
+    window:HookScript("OnHide", Close)
+    window:HookScript("OnDragStop", function() if panel:IsShown() then Anchor() end end)
+    for _, button in pairs(controls.tabs) do button:HookScript("OnClick", Close) end
+    controls.guide = CreateFrame("Button", nil, page)
+    controls.guide:SetSize(100, 24)
+    controls.guide:SetPoint("TOPRIGHT", page, "TOPRIGHT", -3, -31)
+    MakeText(controls.guide, "|TInterface\\Common\\UI-Searchbox-Icon:15:15|t Gear guide", "GameFontNormalSmall", 0, -4, 100):SetJustifyH("RIGHT")
+    controls.empty = CreateFrame("Button", nil, page)
+    controls.empty:SetSize(468, 46)
+    MakeText(controls.empty, "No gear found. Hover here to browse the gear guide.", "GameFontHighlightSmall", 0, -17, 468):SetJustifyH("CENTER")
+    for _, button in ipairs({ controls.guide, controls.empty }) do
+        button:SetScript("OnEnter", Open)
+        button:SetScript("OnLeave", Leave)
+        button:SetScript("OnClick", Pin)
+    end
+end
+
+local function CreateTravelPage(page)
+    local controls = { checks = {}, items = {}, totals = {}, tabs = {}, selected = "run" }
+    local bonuses = Trink.TRAVEL_BONUSES
+    window.controls.travel = controls
+
+    local function Tint(frame, index)
+        frame.tint:SetColorTexture(1, .82, 0, index % 2 == 0 and .055 or 0)
+    end
+
+    local function Shade(frame, index)
+        local base = frame:CreateTexture(nil, "BACKGROUND")
+        base:SetAllPoints(frame)
+        base:SetColorTexture(.065, .065, .065, 1)
+        frame.tint = frame:CreateTexture(nil, "BORDER")
+        frame.tint:SetAllPoints(frame)
+        Tint(frame, index)
+    end
+
+    local modes = {
+        run = { label = "Running", setting = "travelRun", keys = { "clasp", "speed", "minor", "spry" },
+            hint = "Use your fastest running gear. Trinkets follow their own rules." },
+        swim = { label = "Swimming", setting = "travelSwim", keys = { "clasp", "belt", "cloak", "spry" },
+            hint = "Use your fastest swim gear. Trinkets follow their own rules." },
+        mounted = { label = "Riding", setting = "travelMount", keys = { "carrot", "rose", "boots", "ridingSkill", "outrider", "gift" },
+            hint = "Use your fastest riding gear. Trinkets follow their own rules." },
+    }
+    for _, ring in ipairs(Trink.TRAVEL_RINGS) do table.insert(modes.run.keys, ring.key) end
+    for index, mode in ipairs({ "run", "swim", "mounted" }) do
+        local info = modes[mode]
+        local tab = Trink.CreateOptionsTab(page, info.label, function()
+            controls.selected = mode
+            window:LayoutTravel()
+        end)
+        tab:SetSize(154, 22)
+        tab:SetPoint("TOPLEFT", page, "TOPLEFT", (index - 1) * 157, 0)
+        controls.tabs[mode] = tab
+
+        local header = CreateFrame("Frame", nil, page)
+        header:SetSize(300, 30)
+        header:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -28)
+        MakeText(header, "Auto-equip gear", "GameFontNormal", 2, -9)
+        local toggle = Trink:CreateSwitch(header)
+        toggle:SetPoint("TOPLEFT", header, "TOPLEFT", 119, -4)
+        toggle:SetScript("OnClick", function(self)
+            if InCombatLockdown() or not window.draft or not self:IsEnabled() then return end
+            window.draft[info.setting] = self:GetChecked() == true
+            window:Sync()
+        end)
+        Hint(toggle, info.label, info.hint)
+        controls.checks[info.setting] = toggle
+    end
+
+    local list, content = TravelList(page, 468, 32)
+    controls.list = list
+    local function Item(key, label, icon, tip, ring, extra)
+        local bonus = bonuses[key]
+        local box = CreateFrame("Frame", nil, content)
+        box:SetHeight(32)
+        box:EnableMouse(true)
+        Shade(box, 1)
+        local art = box:CreateTexture(nil, "ARTWORK")
+        art:SetSize(24, 24)
+        art:SetPoint("LEFT", box, "LEFT", 8, 0)
+        art:SetTexCoord(.06, .94, .06, .94)
+        local title = MakeText(box, label, "GameFontHighlightSmall", 41, -10, 186)
+        title:SetWordWrap(false)
+        local percent = MakeText(box, "+" .. bonus .. "%", "GameFontNormalSmall", 417, -10, 41)
+        percent:ClearAllPoints()
+        percent:SetPoint("RIGHT", box, "RIGHT", -9, 0)
+        percent:SetJustifyH("RIGHT")
+        local name = MakeText(box, "", "GameFontHighlightSmall", 230, -10, 182)
+        name:SetWordWrap(false)
+        local display = { box = box, icon = art, name = name, title = title, bonus = percent,
+            fallback = icon, ring = ring, extra = extra, label = label, tip = tip }
+        controls.items[key] = display
+        Hint(box, label .. " (+" .. bonus .. "%)", function()
+            local item = display.item
+            if not item or key == "gift" then return tip or label end
+            if item.unusable then return item.unusable end
+            if item.count then return tip .. " See the gear guide for pieces." end
+            local prefix = item.name and item.name ~= label and (item.name .. "\n") or ""
+            if item.unbound then return prefix .. "Equip this item once to bind it." end
+            if item.pending then return prefix .. "Waiting for item information." end
+            return prefix .. (item.equipped and "Equipped." or "In your bags.") .. (tip and " " .. tip or "")
+        end)
+    end
+
+    Item("clasp", "Hyjal Postal Clasp", 260308, "Set the Clasp's delay in My trinkets.")
+    Item("spry", "Spry Boots", 18411, "These boots help with both running and swimming.")
+    Item("speed", "Boots - Speed", "Interface\\Icons\\Spell_Holy_GreaterHeal")
+    Item("minor", "Boots - Minor Speed", "Interface\\Icons\\Spell_Holy_GreaterHeal")
+    for _, ring in ipairs(Trink.TRAVEL_RINGS) do
+        Item(ring.key, ring.name, ring.id, "Works in " .. ring.area .. ".", ring)
+    end
+    Item("belt", "Azure Silk Belt", 7052)
+    Item("cloak", "Cloak of Hermitic Bliss", 273084,
+        "Slows running by 25%. Trink restores your usual cloak on land as soon as combat allows.")
+    Item("carrot", "Carrot on a Stick", 11122)
+    Item("rose", "The Desert Rose", 274648, "Only applies in deserts.")
+    Item("boots", "Mithril Spurs", 7969)
+    Item("ridingSkill", "Gloves - Riding Skill", "Interface\\Icons\\Spell_Holy_GreaterHeal")
+    Item("outrider", "Outrider's Gloves", 287010, "The gloves' built-in bonus doesn't stack with other riding bonuses.")
+    Item("gift", "Gift of Galloping", 271871, "Temporary riding buff.")
+
+    for _, extra in ipairs(Trink.TRAVEL_EXTRA) do
+        table.insert(modes[extra.mode].keys, extra.key)
+        local tip = (extra.area or extra.pieces) and extra.tip or nil
+        Item(extra.key, extra.name, extra.id, tip, nil, extra)
+    end
+    CreateTravelGuide(page, controls, modes)
+    Shade(controls.empty, 2)
+
+    local delay = CreateFrame("Frame", nil, page)
+    delay:SetSize(468, 40)
+    local slider = CreateFrame("Slider", "TrinkTravelDelay", delay, "OptionsSliderTemplate")
+    controls.delay = slider
+    slider:SetPoint("TOPLEFT", delay, "TOPLEFT", 253, -9)
+    slider:SetSize(195, 16)
+    slider:SetMinMaxValues(1, Trink.MAX_MOVEMENT_DELAY)
+    slider:SetValueStep(1)
+    slider:SetObeyStepOnDrag(true)
+    if TrinkTravelDelayLow then TrinkTravelDelayLow:SetText("1s") end
+    if TrinkTravelDelayHigh then TrinkTravelDelayHigh:SetText(Trink.MAX_MOVEMENT_DELAY .. "s") end
+    if TrinkTravelDelayText then TrinkTravelDelayText:Hide() end
+    slider.caption = MakeText(delay, "", "GameFontNormal", 9, -5, 225)
+    slider.help = MakeText(delay, "Excludes trinkets.", "GameFontHighlightSmall", 9, -22, 225)
+    slider:SetScript("OnValueChanged", function(_, value)
+        if window.syncing or InCombatLockdown() or not window.draft then return end
+        window.draft.travelDelay = Trink:MovementDelay(value)
+        window:Sync()
+    end)
+    Hint(slider, "Gear delay", "How long to run or swim before changing gear. Set trinket delays in My trinkets.")
+
+    local heading = CreateFrame("Frame", nil, page)
+    heading:SetSize(468, 23)
+    heading.label = MakeText(heading, "Speed bonuses", "GameFontNormal", 2, 0)
+    MakeText(heading, "Total", "GameFontNormalSmall", 417, -1, 41):SetJustifyH("RIGHT")
+    Divider(heading, -18, 0)
+    controls.bonusHeading = heading
+
+    local function BonusHint(row, key, counted)
+        local item = controls.gear[key]
+        if not item then return "Missing" end
+        if item.unusable then return item.unusable end
+        if item.pending then return "Waiting for item information." end
+        if item.unbound then return "Equip this item once to bind it." end
+        if key == "rose" and row.mode == "mounted" then return "Only applies in deserts." end
+        local reason = controls.inactive[key]
+        if reason == "disabled" then return "Enable this trinket in My trinkets." end
+        if reason == "manual" then return "Set to Manual. Equip it or choose an automatic rule." end
+        if reason == "unconfigured" then return "Add this item to My trinkets to use its bonus." end
+        local display = controls.items[key]
+        local gear = display.ring or display.extra
+        if reason == "location" and gear and gear.area then return "Works in " .. gear.area .. "." end
+        if reason == "set" and item.count < 2 then return "You need two pieces for this bonus." end
+        if counted then
+            if row.parts[key].paired then return "Both rings count toward your running speed here." end
+            if row.best == key then return "Your fastest available bonus." end
+            return "Counts toward your " .. row.activity:lower() .. " speed bonus."
+        end
+        if key ~= "clasp" and key ~= "rose" and key ~= "carrot" and not window.draft[row.setting] then
+            return "Turn on " .. row.activity .. " to use this gear."
+        end
+        if reason == "set" then return "Trink needs two usable pieces for this bonus." end
+        if reason == "slot" then return "Trink found a faster combination for this slot." end
+        if display.ring then return "Trink uses the fastest rings it can swap back." end
+        if row.best then
+            return "Doesn't stack with " .. controls.items[row.best].title:GetText()
+                .. " (+" .. bonuses[row.best] .. "%)."
+        end
+        if key == "outrider" or key == "footwraps" then
+            return "The built-in 5% doesn't stack with your other riding bonuses."
+        end
+        if row.parts.outrider and row.parts.outrider.counted then return "Doesn't stack with Outrider's Gloves." end
+        if row.parts.footwraps and row.parts.footwraps.counted then return "Doesn't stack with Xorothian Footwraps." end
+        return "Trink found a faster combination for this slot."
+    end
+
+    local function Total(index, mode, label, setting, keys)
+        local row = CreateFrame("Frame", nil, page)
+        row:SetSize(468, 26)
+        Shade(row, index)
+        row.mode, row.setting, row.keys, row.parts = mode, setting, keys, {}
+        row.activity = setting == "travelMount" and "Riding" or label
+        row.caption = MakeText(row, label, "GameFontHighlightSmall", 9, -7, 112)
+        row.empty = MakeText(row, "None", "GameFontDisableSmall", 124, -7)
+        row.amount = MakeText(row, "", "GameFontHighlightSmall", 417, -7, 41)
+        row.amount:SetJustifyH("RIGHT")
+        for _, key in ipairs(keys) do
+            local part = CreateFrame("Frame", nil, row)
+            part:SetSize(56, 24)
+            part.icon = part:CreateTexture(nil, "ARTWORK")
+            part.icon:SetSize(17, 17)
+            part.icon:SetPoint("LEFT", part, "LEFT", 0, 0)
+            part.icon:SetTexCoord(.06, .94, .06, .94)
+            part.value = MakeText(part, "+" .. bonuses[key] .. "%", "GameFontHighlightSmall", 20, -6, 36)
+            part:EnableMouse(true)
+            local name = controls.items[key].title:GetText()
+            Hint(part, name .. " (+" .. bonuses[key] .. "%)", function()
+                if part.paired then GameTooltip:SetText(name .. " (" .. part.value:GetText() .. ")", 1, .82, 0) end
+                return BonusHint(row, key, part.counted)
+            end)
+            row.parts[key] = part
+        end
+        controls.totals[mode] = row
+        return row
+    end
+
+    local rows = {
+        Total(1, "run", "Running", "travelRun", modes.run.keys),
+        Total(1, "swim", "Swimming", "travelSwim", modes.swim.keys),
+        Total(1, "mounted", "Mounted", "travelMount", modes.mounted.keys),
+        Total(2, "desert", "Mounted (deserts)", "travelMount", modes.mounted.keys),
+    }
+
+    local function Colour(text, counted)
+        if counted then text:SetTextColor(.47, .93, .46)
+        else text:SetTextColor(.6, .6, .6) end
+    end
+
+    function window:RefreshTravelTotals()
+        if not self.watchingTravel or not controls.gear or not self.draft then return end
+        local preview = Trink:TravelBonusPreview(controls.gear, window.draft)
+        controls.inactive = preview.inactive
+        for _, row in ipairs(rows) do
+            local result = preview[row.mode]
+            local riding = row.setting == "travelMount" and (result or preview.mounted)
+            row.best = not riding and result or nil
+            local total = riding and riding.total or row.mode == "run" and preview.runTotal or bonuses[row.best] or 0
+            local count = 0
+            for _, key in ipairs(row.keys) do
+                local part, item = row.parts[key], controls.gear[key]
+                part.counted = false
+                part:SetShown(item ~= nil)
+                if item then
+                    part:ClearAllPoints()
+                    part:SetPoint("TOPLEFT", row, "TOPLEFT", 124 + (count % 5) * 57, -1 - math.floor(count / 5) * 24)
+                    local ring = row.mode == "run" and preview.rings[key]
+                    local extra = row.mode == "run" and preview.extra[key]
+                    part.paired = ring and ring > bonuses[key]
+                    part.value:SetText("+" .. (ring or bonuses[key]) .. "%")
+                    part.counted = row.best == key or (ring or extra or 0) > 0
+                        or (riding and (riding[key] or 0) > 0) or false
+                    part.icon:SetTexture(controls.items[key].icon:GetTexture())
+                    part.icon:SetDesaturated(not part.counted)
+                    part.icon:SetAlpha(part.counted and 1 or .55)
+                    Colour(part.value, part.counted)
+                    count = count + 1
+                end
+            end
+            row:SetHeight(2 + 24 * math.max(1, math.ceil(count / 5)))
+            row.empty:SetShown(count == 0)
+            row.amount:SetText("+" .. total .. "%")
+            Colour(row.amount, total > 0)
+        end
+        if controls.guidePanel:IsShown() then controls.guidePanel:Refresh() end
+    end
+
+    function window:SyncTravel()
+        for key, check in pairs(controls.checks) do check:SetState(self.draft[key]) end
+        slider:SetValue(self.draft.travelDelay)
+        slider.caption:SetText("Run and swim gear delay (" .. self.draft.travelDelay .. "s)")
+        self:RefreshTravelTotals()
+    end
+
+    function window:LayoutTravel()
+        local info = modes[controls.selected]
+        for mode, tab in pairs(controls.tabs) do
+            local selected = mode == controls.selected
+            tab.selected:SetShown(selected)
+            tab:SetEnabled(not selected)
+            tab.label:SetTextColor(1, selected and .82 or 1, selected and 0 or 1)
+            controls.checks[modes[mode].setting]:GetParent():SetShown(selected)
+        end
+        local y, count = 62, 0
+        local function Place(frame, gap)
+            frame:ClearAllPoints()
+            frame:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -y)
+            y = y + frame:GetHeight() + gap
+        end
+        for _, display in pairs(controls.items) do display.box:Hide() end
+        for _, key in ipairs(info.keys) do
+            local display = controls.items[key]
+            if display.item then
+                count = count + 1
+                Tint(display.box, count)
+                display.box:ClearAllPoints()
+                display.box:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(count - 1) * 32)
+                display.box:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -(count - 1) * 32)
+                display.box:Show()
+            end
+        end
+        list:FitRows(count, 7, controls.listMode ~= controls.selected)
+        controls.listMode = controls.selected
+        for _, key in ipairs(info.keys) do
+            controls.items[key].name:SetWidth(list:GetWidth() - 286)
+        end
+        controls.empty:SetShown(count == 0)
+        Place(count == 0 and controls.empty or list, 0)
+        delay:SetShown(controls.selected ~= "mounted")
+        if controls.selected ~= "mounted" then
+            y = y + 10
+            Place(delay, 0)
+        end
+        y = y + 15
+        Place(heading, 0)
+        for _, row in ipairs(rows) do
+            local visible = info.setting == row.setting
+            row:SetShown(visible)
+            if visible then Place(row, 0) end
+        end
+        page:SetHeight(y + 10)
+        self:FitPage()
+    end
+
+    function window:RefreshTravelGear(gear)
+        gear = gear or Trink:TravelGearStatus()
+        controls.gear, controls.waiting = gear, gear.waiting
+        self:WatchItemData()
+        for key, display in pairs(controls.items) do
+            local item = gear[key]
+            display.item = item
+            if item then
+                display.icon:SetTexture(item.icon or TravelIcon(display.fallback))
+                local status = display.name
+                if item.unusable then
+                    status:SetText("Unavailable")
+                    status:SetTextColor(1, .72, .45)
+                elseif item.unbound or item.pending then
+                    status:SetText(item.pending and "Checking item..." or "Equip once to bind")
+                    status:SetTextColor(1, .72, .45)
+                else
+                    local enchant = key == "minor" or key == "speed" or key == "boots" or key == "ridingSkill"
+                    local value = enchant and item.name or (item.equipped and "Equipped" or "In bags")
+                    if key == "gift" then value = "Active buff" end
+                    if key == "rose" then value = value .. " (deserts only)" end
+                    local entry = display.ring or display.extra
+                    if item.count then
+                        value = item.count == 1 and "1 of 2 pieces" or (item.count .. " pieces")
+                    elseif entry and entry.area then
+                        value = entry.area
+                        if entry.zones and #value > 25 then value = "Works in " .. #entry.zones .. " areas" end
+                    end
+                    if display.ring then
+                        display.title:SetText(display.ring.name .. (item.second and " (2)" or ""))
+                    end
+                    status:SetText(value)
+                    status:SetTextColor(1, 1, 1)
+                end
+            end
+        end
+        self:RefreshTravelTotals()
+        self:LayoutTravel()
+    end
+end
+
 local function SetupEquipmentPreview()
     local buttons = window.controls.keybinds
     function window:WatchEquipment()
+        local travel = self:IsShown() and self.draft and self.selectedPage == 4
         local active = self:IsShown() and self.draft and (self.selectedPage == 2
             or (self.selectedPage == 1 and self.draft.barLayout ~= "separate"))
-        if self.watchingEquipment == active then return end
-        self.watchingEquipment = active
-        if active then
+        if self.watchingEquipment == active and self.watchingTravel == travel then return end
+        self.watchingEquipment, self.watchingTravel = active, travel
+        if active or travel then
             self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-            for _, slot in ipairs(SLOTS) do RefreshEquippedItem(slot) end
-            self:WatchItemData()
         else
             self:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
+        end
+        if travel then
+            self:RegisterEvent("BAG_UPDATE_DELAYED")
+            self:RegisterEvent("UNIT_AURA")
+            self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+            self:RegisterEvent("ZONE_CHANGED")
+            self:RegisterEvent("ZONE_CHANGED_INDOORS")
+            self:RefreshTravelGear()
+        else
+            self:UnregisterEvent("BAG_UPDATE_DELAYED")
+            self:UnregisterEvent("UNIT_AURA")
+            self:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
+            self:UnregisterEvent("ZONE_CHANGED")
+            self:UnregisterEvent("ZONE_CHANGED_INDOORS")
+        end
+        if active then
+            for _, slot in ipairs(SLOTS) do RefreshEquippedItem(slot) end
+            self:WatchItemData()
+        elseif not travel then
             self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
         end
     end
     function window:WatchItemData()
-        if buttons[13].waitingFor or buttons[14].waitingFor then
+        local waiting = self.controls.travel.waiting
+        if (self.watchingTravel and waiting and next(waiting))
+            or (self.watchingEquipment and (buttons[13].waitingFor or buttons[14].waitingFor)) then
             self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
         else
             self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
         end
     end
     window:SetScript("OnEvent", function(_, event, arg, success)
-        if InCombatLockdown() or not Public(arg) then return end
+        if InCombatLockdown() then return end
+        if window.watchingTravel then
+            if event:find("^ZONE_CHANGED") then window:RefreshTravelTotals(); return end
+            if event == "UNIT_AURA" then
+                if arg ~= "player" then return end
+                local gear = window.controls.travel.gear
+                local active = Trink:HasGalloping()
+                if active ~= (gear.gift ~= nil) then
+                    gear.gift = active and {} or nil
+                    window:RefreshTravelGear(gear)
+                end
+                return
+            end
+            if event == "GET_ITEM_INFO_RECEIVED" and not (Public(success)
+                and window.controls.travel.waiting[Public(arg)]) then return end
+            window:RefreshTravelGear()
+            return
+        end
+        if not Public(arg) then return end
         if event == "PLAYER_EQUIPMENT_CHANGED" then
             if not buttons[arg] then return end
             RefreshEquippedItem(arg)
@@ -1008,18 +1660,7 @@ local function CreateSettingsWindow()
     end)
     window:SetScript("OnShow", function(self)
         if InCombatLockdown() then self:Hide(); return end
-        if not self.draft then
-            self.draft = SavedSettings()
-            self.draft.keys = {}
-            self.draft.confirmed = {}
-            self.baseKeys = {}
-            for _, slot in ipairs(SLOTS) do
-                self.baseKeys[slot] = BindingKeys(slot)
-                self.draft.keys[slot] = CopyKeys(self.baseKeys[slot])
-            end
-            self.bindingSet = CurrentBindingSet()
-            self:BindingStatus()
-        end
+        if not self.draft then LoadDraft() end
         self:Sync()
     end)
     local tabs, pages = {}, {}
@@ -1041,25 +1682,10 @@ local function CreateSettingsWindow()
         window:FitPage()
     end
     function window:SelectPage(index) SelectPage(index) end
-    for index, label in ipairs({ "Button Bar", "Keybindings", "Fishing" }) do
-        local tab = CreateFrame("Button", nil, window)
-        tab:SetSize(153, 22)
-        tab:SetPoint("TOPLEFT", window, "TOPLEFT", 12 + (index - 1) * 157, -39)
-        tab.background = tab:CreateTexture(nil, "BACKGROUND")
-        tab.background:SetAllPoints(tab)
-        tab.background:SetColorTexture(.22, .21, .18, 1)
-        tab.selected = tab:CreateTexture(nil, "ARTWORK")
-        tab.selected:SetAllPoints(tab)
-        tab.selected:SetColorTexture(.42, .04, .025, 1)
-        tab.label = tab:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        tab.label:SetPoint("CENTER", tab, "CENTER", 0, 0)
-        tab:SetFontString(tab.label)
-        tab:SetText(label)
-        local highlight = tab:CreateTexture(nil, "HIGHLIGHT")
-        highlight:SetAllPoints(tab)
-        highlight:SetColorTexture(1, 1, 1, .07)
-        tab:SetHighlightTexture(highlight)
-        tab:SetScript("OnClick", function() SelectPage(index) end)
+    for index, label in ipairs({ "Button Bar", "Keybindings", "Fishing", "Travel Gear" }) do
+        local tab = Trink.CreateOptionsTab(window, label, function() SelectPage(index) end)
+        tab:SetSize(114, 22)
+        tab:SetPoint("TOPLEFT", window, "TOPLEFT", 12 + (index - 1) * 118, -39)
         tabs[index] = tab
         local page = CreateFrame("Frame", nil, window)
         page:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -PAGE_TOP)
@@ -1071,6 +1697,7 @@ local function CreateSettingsWindow()
     CreateBarPage(pages[1])
     CreateKeyPage(pages[2])
     CreateFishingPage(pages[3])
+    CreateTravelPage(pages[4])
     SetupEquipmentPreview()
 
     local line = Divider(window, 0)
@@ -1091,6 +1718,7 @@ local function CreateSettingsWindow()
         self.syncing = true
         self:SyncFishing()
         self:SyncBar()
+        self:SyncTravel()
         for _, slot in ipairs(SLOTS) do
             local controls = self.controls.keybinds[slot]
             local keys = self.draft.keys[slot]

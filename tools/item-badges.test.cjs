@@ -31,7 +31,10 @@ Widget.__index = Widget
 function Widget:IsShown() return self.shown ~= false end
 function Widget:SetShown(value) self.shown = value end
 function Widget:SetSize(width, height) self.width, self.height = width, height end
-function Widget:SetPoint(...) self.point = { ... } end
+function Widget:SetPoint(point, host, relative, x, y)
+  self.points = self.points or {}
+  self.points[point] = { host = host, relative = relative, x = x, y = y }
+end
 function Widget:SetTexture(value) self.texture = value end
 function Widget:SetTexCoord(...) self.texCoord = { ... } end
 function Widget:CreateTexture()
@@ -113,16 +116,22 @@ function Trink:RidingGearCandidates(slot)
   local result = {}
   local worn = equipment[slot]
   if worn and worn.enchant == required then
-    result[#result + 1] = { id = worn.id, equipped = true }
+    result[#result + 1] = { id = worn.id, slot = slot, equipped = true }
   end
   for bag = 0, 1 do
     for bagSlot, carried in pairs(bags[bag]) do
       if carried.enchant == required then
-        result[#result + 1] = { id = carried.id, bag = bag, bagSlot = bagSlot }
+        result[#result + 1] = { id = carried.id, slot = slot, bag = bag, bagSlot = bagSlot }
       end
     end
   end
   return result
+end
+
+footScans, footGear = 0, {}
+function Trink:FootGearStatus()
+  footScans = footScans + 1
+  return footGear
 end
 
 ContainerFrame1 = setmetatable({ name = "ContainerFrame1", id = 0 }, Widget)
@@ -138,7 +147,9 @@ function ContainerFrameCombinedBags:EnumerateValidItems()
     if self.Items[index] then return index, self.Items[index] end
   end
 end
-for _, name in ipairs({ "CharacterFeetSlot", "CharacterHandsSlot",
+for _, name in ipairs({ "CharacterFeetSlot", "CharacterHandsSlot", "CharacterWaistSlot", "CharacterBackSlot",
+  "CharacterFinger0Slot", "CharacterFinger1Slot", "CharacterHeadSlot", "CharacterNeckSlot", "CharacterChestSlot",
+  "CharacterLegsSlot", "CharacterMainHandSlot",
   "CharacterTrinket0Slot", "CharacterTrinket1Slot" }) do
   _G[name] = setmetatable({}, Widget)
 end
@@ -170,10 +181,7 @@ assert(marked(CharacterFeetSlot), "equipped spurred boots lack badge")
 assert(not marked(CharacterHandsSlot), "plain equipped gloves incorrectly badged")
 assert(marked(CharacterTrinket0Slot), "equipped configured trinket lacks badge")
 assert(not marked(CharacterTrinket1Slot), "unconfigured equipped trinket incorrectly badged")
-assert(ContainerFrame1Item1.trinkItemBadge.width == 22
-  and ContainerFrame1Item1.trinkItemBadge.height == 22
-  and ContainerFrame1Item1.trinkItemBadge.texture:find("BagBadge.tga", 1, true),
-  "bag badge has incorrect size")
+assert(ContainerFrame1Item1.trinkItemBadge.texture:find("BagBadge.tga", 1, true))
 
 bags[0][1] = { id = 300, enchant = 0 }
 bags[0][2] = { id = 100, enchant = 0 }
@@ -197,6 +205,12 @@ flush()
 assert(marked(disabled) and marked(default) and marked(active), "configured bank trinkets need badges")
 assert(not marked(unrelated) and not marked(empty), "unconfigured and empty bank slots must stay clear")
 assert(disabled.trinkItemBadge.texture == ContainerFrame1Item2.trinkItemBadge.texture)
+for _, button in ipairs({ ContainerFrame1Item2, disabled, CharacterTrinket0Slot }) do
+  local badge = button.trinkItemBadge
+  local anchor = badge.points.TOPLEFT
+  assert(badge.width == 22 and badge.height == 22 and anchor and anchor.host == button
+    and anchor.relative == "TOPLEFT", "Blizzard badges should stay 22x22 at the top left")
+end
 local icon = disabled.trinkItemBadge
 disabled.tab, disabled.slot = 7, 3
 panel:GenerateItemSlotsForSelectedTab()
@@ -367,6 +381,79 @@ flush()
 assert(marked(unrelated), "a rule's chosen backup is also marked")
 `, 'badge scenarios');
 
+run(`
+local function refresh()
+  Trink:RefreshItemBadges()
+  flush()
+end
+assert(footScans == 0, "inactive travel options should never scan for foot gear")
+TrinkDB.travelMount = false
+equipment[13] = { id = 11122 }
+refresh()
+assert(marked(CharacterTrinket0Slot) and not marked(CharacterFeetSlot) and not marked(ContainerFrame1Item6),
+  "disabling Mounted should clear riding gear even with a configured and equipped Carrot")
+TrinkDB.items, TrinkDB.defaults, equipment[13] = {}, {}, nil
+TrinkDB.travelMount = true
+refresh()
+assert(marked(CharacterFeetSlot) and marked(ContainerFrame1Item6), "riding gear should work without a trinket")
+assert(footScans == 1, "scan for additional riding gear once when Riding is enabled")
+footScans = 0
+
+TrinkDB.travelMount, TrinkDB.travelRun = false, true
+bags[0][1], bags[0][2], bags[0][5] = { id = 7052 }, { id = 273084 }, { id = 5001, enchant = 8737 }
+footGear = {
+  run = { slot = 8, bag = 0, bagSlot = 5, id = 5001 },
+  swim = { slot = 6, bag = 0, bagSlot = 1, id = 7052 },
+  cloak = { slot = 15, bag = 0, bagSlot = 2, id = 273084 },
+}
+refresh()
+assert(marked(ContainerFrame1Item5) and not marked(ContainerFrame1Item4),
+  "running should mark the speed boots without the spurred copy")
+assert(not marked(ContainerFrame1Item1) and not marked(ContainerFrame1Item2), "swim gear needs opt-in")
+TrinkDB.travelSwim = true
+refresh()
+assert(marked(ContainerFrame1Item1) and marked(ContainerFrame1Item2), "Swimming covers the belt and cloak")
+assert(footScans == 2, "one gear lookup per refresh across all travel options")
+for _, gear in pairs(footGear) do
+  equipment[gear.slot], bags[gear.bag][gear.bagSlot] = bags[gear.bag][gear.bagSlot], equipment[gear.slot]
+  gear.bag, gear.bagSlot, gear.equipped = nil, nil, true
+end
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_EQUIPMENT_CHANGED")
+flush()
+assert(marked(CharacterFeetSlot) and marked(CharacterWaistSlot) and marked(CharacterBackSlot),
+  "travel badges should follow equipment to the character sheet")
+assert(not marked(ContainerFrame1Item1) and not marked(ContainerFrame1Item2) and not marked(ContainerFrame1Item5))
+TrinkDB.travelSwim = false
+refresh()
+assert(marked(CharacterFeetSlot) and not marked(CharacterWaistSlot) and not marked(CharacterBackSlot),
+  "turning off Swimming must also clear its cloak")
+TrinkDB.showItemBadges = false
+refresh()
+assert(not marked(CharacterFeetSlot) and footScans == 4, "hidden badges must not scan for travel gear")
+TrinkDB.showItemBadges = true
+bags[0][1], equipment[11], equipment[12] = { id = 6321 }, { id = 273820 }, { id = 287043 }
+footGear.rings = {
+  { bag = 0, bagSlot = 1, id = 6321 }, { slot = 11, id = 273820 }, { slot = 12, id = 287043 }
+}
+refresh()
+assert(marked(ContainerFrame1Item1) and marked(CharacterFinger0Slot) and marked(CharacterFinger1Slot),
+  "Running marks eligible rings in bags and on both fingers")
+TrinkDB.travelRun = false
+refresh()
+assert(not marked(ContainerFrame1Item1) and not marked(CharacterFinger0Slot) and not marked(CharacterFinger1Slot))
+Trink.TRAVEL_ITEMS = { [13388] = { mode = "run" }, [284101] = { mode = "mounted" }, [281598] = { mode = "run" } }
+footGear.extra = {
+  { slot = 5, id = 13388 }, { slot = 16, id = 284101 }, { bag = 0, bagSlot = 3, id = 281598 }
+}
+equipment[5], equipment[16], bags[0][3] = { id = 13388 }, { id = 284101 }, { id = 281598 }
+TrinkDB.travelRun = true
+refresh()
+assert(marked(CharacterChestSlot) and marked(ContainerFrame1Item3) and not marked(CharacterMainHandSlot))
+TrinkDB.travelRun, TrinkDB.travelMount = false, true
+refresh()
+assert(not marked(CharacterChestSlot) and not marked(ContainerFrame1Item3) and marked(CharacterMainHandSlot))
+`, 'travel gear badges');
+
 for (const order of ['before Trink', 'after Trink', 'without overlay API']) {
   const runEUI = newFixture();
   const label = `EllesmereUI ${order}`;
@@ -425,6 +512,14 @@ paint(grid, 0, 1, 100)
 paint(list, 1, 2, 400)
 paint(bank, 6, 1, 200)
 assert(hasBadge(grid) and hasBadge(list) and hasBadge(bank), "default, Manual or disabled badge missing")
+for _, button in ipairs({ grid, list, bank }) do
+  local host = button._textOverlay
+  local points = host.textures[1].points
+  local corner, inner = points.BOTTOMRIGHT, points.TOPLEFT
+  assert(corner and corner.host == host and corner.relative == "BOTTOMRIGHT"
+    and inner and inner.host == host and inner.relative == "CENTER",
+    "EllesmereUI badges should scale from the bottom right, clear of the item level")
+end
 paint(grid, 0, 5, 5001)
 paint(list, 1, 3, 500)
 paint(bank, 7, 2, 600)
@@ -466,6 +561,19 @@ assert(not fresh._textOverlay.textures, "created a badge during combat")
 combat = false
 send("PLAYER_REGEN_ENABLED")
 assert(hasBadge(fresh) and not hasBadge(bank), "combat recovery lost the latest pooled item")
+TrinkDB.travelRun, TrinkDB.travelSwim, TrinkDB.travelMount = true, true, false
+footGear.run = { id = 5001, bag = 0, bagSlot = 5, slot = 8 }
+footGear.swim = { id = 7052, bag = 0, bagSlot = 2, slot = 6 }
+refresh()
+paint(grid, 0, 5, 5001)
+paint(list, 0, 2, 7052)
+paint(bank, 6, 2, 7052)
+assert(hasBadge(grid) and hasBadge(list) and not hasBadge(bank), "travel badges must match the detected item location")
+paint(grid, 0, 4, 5001)
+assert(not hasBadge(grid) and footScans == 1, "pooled slots should reuse the travel lookup without marking copies")
+TrinkDB.travelSwim = false
+refresh()
+assert(not hasBadge(list), "EllesmereUI retained disabled swim gear")
 `, label);
 }
 

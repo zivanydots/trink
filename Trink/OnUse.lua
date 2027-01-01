@@ -61,7 +61,7 @@ end
 -- Cleanse and the Stopwatch's Movement rule already decide exactly when
 -- the item is useful. An alternate rule on the same item can still opt in.
 function Trink:SupportsCooldownSwap(entry)
-    if entry.environment == "cleanse" or (entry.id == 2820 and entry.environment == "movement") then
+    if entry.environment == "cleanse" or (self.STOPWATCH_DURATIONS[entry.id] and entry.environment == "movement") then
         return false
     end
     return self:HasUseEffect(entry.id)
@@ -131,6 +131,7 @@ end
 
 local function EffectDuration(id, slot)
     if id == 270226 then return 30 end -- Golden Banana doubles in Forest & Grassland.
+    if Trink.STOPWATCH_DURATIONS[id] then return Trink.STOPWATCH_DURATIONS[id] end
     local seconds = 0
     if C_TooltipInfo then
         if C_TooltipInfo.GetItemByID then seconds = TooltipDuration(C_TooltipInfo.GetItemByID(id)) end

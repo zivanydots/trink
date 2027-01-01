@@ -210,6 +210,8 @@ function Trink:ShowFishingTooltip(owner, modifier)
 end
 
 local function Remember(main, off)
+    local travel = TrinkDB.ridingGearState
+    if travel and travel.managed and travel.managed[MAIN] then return end
     if not Fits(main, MAIN) or not (main.guid or main.key) or off == nil then return end
     if off and (main.equip == TWO_HAND or not Fits(off, OFF) or not (off.guid or off.key)) then return end
     if not off and Same(TrinkDB.interruptedFishingMain, main) then return end
@@ -286,11 +288,165 @@ local function Blocked(plan)
     end
 end
 
+-- A class may use a weapon type without having trained it yet. Show the type
+-- in the guide, but only use a learned proficiency when choosing from bags.
+local travelSkills = {
+    [13505] = 202, [251533] = 197, [284101] = 201, [2042] = 227, [251534] = 227,
+}
+local weaponClasses = {
+    [202] = { WARRIOR=true, HUNTER=true, PALADIN=true }, -- two-handed swords
+    [197] = { WARRIOR=true, HUNTER=true, PALADIN=true, SHAMAN=true }, -- two-handed axes
+    [201] = { WARRIOR=true, HUNTER=true, PALADIN=true, MAGE=true, ROGUE=true, WARLOCK=true }, -- swords
+    [227] = { WARRIOR=true, HUNTER=true, MAGE=true, WARLOCK=true, PRIEST=true, SHAMAN=true, DRUID=true }, -- staves
+}
+
+function Trink:CanWearTravelWeapon(id)
+    local classes = weaponClasses[travelSkills[id]]
+    if not classes or not UnitClass then return false end
+    local _, class = UnitClass("player")
+    return classes[Public(class)] == true
+end
+
+function Trink:TravelWeaponTrained(id)
+    return self:CanWearTravelWeapon(id) and IsPlayerSpell ~= nil and Public(IsPlayerSpell(travelSkills[id])) == true
+end
+
+local function TravelWeapon(candidate, main, off)
+    if not Fits(main, MAIN) or not (main.guid or main.key) or off == nil
+        or (off and (main.equip == TWO_HAND or not Fits(off, OFF) or not (off.guid or off.key))) then return end
+    if candidate.equipped then
+        if main.id == candidate.id then return main end
+        return
+    end
+    if candidate.pending or candidate.unbound or not candidate.bag or not candidate.bagSlot
+        or not Trink:TravelWeaponTrained(candidate.id) then return end
+    local bag, slot = candidate.bag, candidate.bagSlot
+    local item = BagWeapon(bag, slot, candidate.id)
+    if not Fits(item, MAIN) or item.key ~= LinkKey(candidate.link)
+        or (item.equip == TWO_HAND and off and not Trink:HasTravelBagSpace()) then return end
+    local info = C_Container.GetContainerItemInfo and Public(C_Container.GetContainerItemInfo(bag, slot))
+    if (info and Public(info.isLocked)) or Trink.TravelItemBound(bag, slot, info) ~= true then return end
+    -- If the API can't identify a particular copy, don't stow it among
+    -- indistinguishable duplicates and leave the player unable to restore.
+    local displaced = item.equip == TWO_HAND and off
+    if not main.guid or (displaced and not displaced.guid) then
+        if displaced and (Same(main, displaced) or Same(displaced, main)) then return end
+        for _, other in ipairs(BagWeapons(main.id, displaced and displaced.id)) do
+            if Same(main, other) or Same(displaced, other) then return end
+        end
+    end
+    return item
+end
+
+function Trink:CanUseTravelWeapon(candidate)
+    return TravelWeapon(candidate, Equipped(MAIN), Equipped(OFF)) ~= nil
+end
+
+-- A two-hander stows the off hand in a different bag slot. Keep both
+-- originals across reloads and changes between travel weapons.
+local function ConfirmTravelMain(saved, main)
+    saved.current, saved.request = main, nil
+    if main.equip == TWO_HAND and saved.off then saved.restoreOff = true end
+end
+
+local function VerifyTravel(plan, timedOut)
+    local item = Equipped(plan.hand)
+    local confirmed = Same(plan.item, item) and (item.equip ~= TWO_HAND or Equipped(OFF) == false)
+    if not confirmed and not timedOut then return end
+    Trink.weaponPending = nil
+    if confirmed then
+        if plan.hand == MAIN then ConfirmTravelMain(plan.saved, item)
+        else plan.saved.restoreOff = nil end
+        Trink:QueueSwapReport(plan.action, plan.hand, item.id, item.link)
+    else
+        Trink.ridingGearRetryAt = GetTime() + 4
+    end
+    Trink:Schedule(0)
+end
+
+local function SwapTravelHand(saved, hand, item, action)
+    local plan = { travel = true, equipping = true, saved = saved, hand = hand, item = item, action = action }
+    if hand == MAIN then saved.request = item end
+    Trink.weaponPending = plan
+    local ok = Trink:EquipFromBag(hand, item)
+    plan.equipping = nil
+    VerifyTravel(plan, not ok)
+    if Trink.weaponPending == plan then
+        C_Timer.After(2, function()
+            if Trink.weaponPending == plan then VerifyTravel(plan, true) end
+        end)
+    end
+    return true, action
+end
+
+function Trink:UpdateTravelWeapon(candidate, activeKey, state)
+    local saved = state.managed[MAIN]
+    if not saved and (not candidate or candidate.equipped) then return end
+    if Blocked() then return true end
+    local main, off = Equipped(MAIN), Equipped(OFF)
+    if main == nil or off == nil or (main and not (main.guid or main.key))
+        or (off and not (off.guid or off.key)) then return true end
+    if saved then
+        if main and not main.guid and (saved.current.guid or (saved.request and saved.request.guid)) then return true end
+        if off and not off.guid and saved.off and saved.off.guid then return true end
+        if Same(saved.request, main) then
+            ConfirmTravelMain(saved, main)
+        elseif not Same(saved.current, main) then
+            -- A manual change (including a fishing pole) takes ownership.
+            state.managed[MAIN], state.suspended[MAIN] = nil, activeKey
+            return
+        end
+        if off and Same(saved.off, off) then saved.restoreOff = nil
+        elseif off or (saved.off and not saved.restoreOff) then
+            -- Never displace a manually changed off hand to restore a two-hander.
+            state.suspended[MAIN] = activeKey
+            if saved.main.equip == TWO_HAND and off then state.managed[MAIN] = nil; return end
+            saved.off, saved.restoreOff = off, nil
+        end
+    end
+    local choice = candidate and activeKey and state.suspended[MAIN] ~= activeKey
+        and TravelWeapon(candidate, main, off)
+    if choice and not Same(choice, main) and not (saved and Same(choice, saved.main)) then
+        if not saved then
+            Remember(main, off)
+            saved = { main = main, off = off, current = main }
+            state.managed[MAIN] = saved
+        end
+        return SwapTravelHand(saved, MAIN, choice, "equip")
+    end
+    if not saved then return end
+    if not Same(saved.main, main) and (not choice or Same(choice, saved.main)) then
+        local restore = Plan(saved.main, saved.restoreOff and saved.off)
+        if not restore then return true end
+        return SwapTravelHand(saved, MAIN, restore[MAIN], "restore")
+    end
+    if saved.restoreOff and main.equip ~= TWO_HAND then
+        local item = FindWeapon(saved.off, OFF, BagWeapons(saved.off.id))
+        if not item or Locked(item) then return true end
+        return SwapTravelHand(saved, OFF, item, "restore")
+    end
+    if Same(saved.main, main) then
+        state.managed[MAIN] = nil
+        Remember(main, off)
+    end
+end
+
+-- On an enemy target, give weapon restoration first chance before trinkets.
+-- An unavailable original must not hold up any other equipment changes.
+function Trink:RestoreTravelWeapon()
+    local state = TrinkDB and TrinkDB.ridingGearState
+    if not (state and state.managed and state.managed[MAIN]) then return end
+    if self.ridingGearRetryAt and GetTime() < self.ridingGearRetryAt then return end
+    local _, action = self:UpdateTravelWeapon(nil, state.activeKey, state)
+    return action == "restore"
+end
+
 -- Only a click starts a transaction. Recheck the exact main hand, bag slot and
 -- all swap guards before continuing a delayed main-hand confirmation.
 local function Verify(timedOut)
     local plan = Trink.weaponPending
     if not plan or plan.equipping then return end
+    if plan.travel then VerifyTravel(plan, timedOut); return end
     local main, off = Equipped(MAIN), Equipped(OFF)
     if Same(plan[MAIN], main) then
         if not plan[OFF] or Same(plan[OFF], off) then Finish(); return end
@@ -400,7 +556,9 @@ events:SetScript("OnEvent", function(_, event, arg)
         if Trink.fishingPole then Trink:UpdateFishingFlash() end
     elseif event == "PLAYER_REGEN_DISABLED" and not inCombat then
         inCombat = true
-        if Trink.weaponPending then Finish("Combat interrupted weapon restoration. Check your equipment.") end
+        if Trink.weaponPending and not Trink.weaponPending.travel then
+            Finish("Combat interrupted weapon restoration. Check your equipment.")
+        end
         if Trink.fishingPicker then Trink.fishingPicker:Hide() end
         CombatWarning()
     elseif event == "PLAYER_REGEN_ENABLED" then

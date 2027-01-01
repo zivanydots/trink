@@ -1,4 +1,4 @@
-# Trink v0.2.60
+# Trink v0.2.61
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -67,7 +67,7 @@ On the **Active** tab and in the default slots, trinkets you aren't carrying app
 
 A gold **TR** badge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet. This includes defaults, Manual and disabled rows, cooldown replacements and favourites. With a mount-speed trinket configured or equipped, Trink also marks boots with Mithril Spurs, gloves with Riding Skill and usable, bound Outrider's Gloves.
 
-**EllesmereUI Bags** automatically shows the same badges on bag and bank icons in grid and list views when its item overlay API is available. Badges follow items as you move them or change bank pages. Clear **Show TR item badges** under **Button Bar → General** to hide them everywhere. Badges leave item clicks alone and cannot prevent selling or disenchanting an item.
+**EllesmereUI Bags** shows the badge in the bottom-right corner of bag and bank icons, leaving the item level visible at the top left. This works in grid and list views when EllesmereUI supports item overlays. Badges follow items as you move them or change bank pages. Clear **Show TR item badges** under **Button Bar → General** to hide them everywhere. Badges leave item clicks alone and cannot prevent selling or disenchanting an item.
 
 The default panels sit next to each other and show each item's tooltip information. Hovering a panel previews the default pair and shows its click controls. Hover a rule's trinket icon to see just that item's stats, effects and status, without equipped-item comparisons. Hovering an override's icon or name highlights its configured pair, including a default trinket that fills the other slot. The matching icons pulse at their actual size, while the Trink bar shows solid preview pictures with a pulsing gold border. The bar preview is labelled **PREVIEW** and disappears when you move away; its buttons and cooldowns continue to use the gear actually equipped.
 
@@ -80,7 +80,7 @@ Hover **RG** on Carrot on a Stick or The Desert Rose to see which gloves and boo
 - **Gloves** count as one slot. Trink compares the 5% bonus from [Outrider's Gloves](https://www.wowhead.com/forever/item=287010/outriders-gloves) with your combined bonus from riding trinkets, Spurs and the 2% [Riding Skill](https://www.wowhead.com/forever/spell=13927/minor-mount-speed) enchant. The 5% bonus doesn't stack. With Carrot alone, both pairs give 5% and Trink keeps whichever you're wearing. With Carrot and Spurs, Riding Skill brings the total to 9%. Trink checks again when your gear changes or The Desert Rose becomes active or inactive. RG only shows Outrider's Gloves to characters who can wear leather at level 39 or above. Equip them manually once to bind them. The speed total comes from WoW.
 - **Boots** need [Mithril Spurs](https://www.wowhead.com/forever/item=7969/mithril-spurs) already attached. A loose set of spurs in your bags doesn't count.
 
-With Auto on and a supported speed trinket equipped, Trink swaps in riding gear when you mount. It restores your original gear when the trigger ends or you turn Auto off, provided the originals are in your bags. Manual changes take priority until your mount status or speed trinket changes. Gear swaps wait through combat, casting, looting, flight paths and a busy cursor.
+Choose **Settings → Travel Gear → Riding** to use riding gear with or without a riding trinket. When you upgrade, this starts enabled if Carrot on a Stick or The Desert Rose is active, equipped or set as a default.
 
 Use the bottom-right grip to resize the Trink window. The new default and minimum width is 766px, with 240px for **Equip when**. Widening the window gives about two thirds of the extra space to trinket names and the rest to rule summaries. The controls on the right stay aligned. Characters using the previous 820px default switch to the new width once. Other saved widths, heights and positions are preserved. Water rules read **While swimming** in that column. The **Active** checkbox sits beside the row number. The **+** column appears only on **Active** when a trinket has an **RG** (riding gear) or **BR** (Buff Rag) badge. Hover over a badge for details. Window size and position are saved for the character. The title bar displays the installed addon version. Hover the **Default trinkets** and **My trinkets** headings for their help text. The **Auto-equip** switch turns automatic swaps on or off. With swaps off, you can still edit defaults and manage items on the **Disabled** tab. **Where am I?** is at the bottom left. The cog at the lower right of the title banner opens Trink Settings.
 
@@ -90,7 +90,7 @@ The cog opens **Trink Settings**. The window adjusts its height to the selected 
 
 **Button Bar** previews layout and icon size changes as you make them. Choose Horizontal, Vertical or Separate and set the icon size from 24 to 64 pixels. Under **Bar frame**, click either picture to preview your equipped icons with or without the shared frame and Trink title. Separate icons keep their individual borders and remember your frame preference for grouped layouts.
 
-Right-click a default trinket or click **Equip when** on a rule to toggle **Show movement speed**. Hyjal Postal Clasp, Nifty Stopwatch, Carrot on a Stick and The Desert Rose each remember their own setting, even when moved between defaults and rules. The mount tooltip still shows the full breakdown. Click **Done** if editing a rule, then **Save**.
+Right-click a default trinket or click **Equip when** on a rule to toggle **Show movement speed**. Hyjal Postal Clasp, Nifty Stopwatch, Inverted Stopwatch, Carrot on a Stick and The Desert Rose each remember their own setting, even when moved between defaults and rules. The mount tooltip still shows the full breakdown. Click **Done** if editing a rule, then **Save**.
 
 Outside combat, hold **Ctrl** and drag an icon to move the bar. In Separate mode each icon moves independently. Choose **Ctrl**, **Shift** or **Alt** under **Drag modifier**. The narrow space above each icon is also draggable.
 
@@ -102,7 +102,7 @@ Changes made in the window take effect while you edit. Click **Save** at the bot
 
 Trink starts with automatic swapping on, but an empty rule list. It checks the environment when entering an area, dungeon or battleground and equips matching trinkets before combat. Water and mount state are checked once a second; player aura changes also prompt a check. Entering swimming water equips a matching trinket promptly. Leaving water holds Water rules for 1.2 seconds, so a brief jump does not swap your trinkets back and forth. Luffa's Poison and Disease cleanse availability still follows the actual swimming state. Automatic swaps pause throughout a flight path, ignoring the zones crossed, and resume at the destination within the next one-second check. It restores your configured defaults or the displaced items when the rule stops matching. A trinket must be in your bags, or already equipped, to be selected. Trink never activates an on-use effect. If combat prevents a swap, it reevaluates as soon as combat ends.
 
-Trink leaves trinkets and riding gear in place while you are dead or a ghost, then checks the loadout again after resurrection.
+Trink leaves trinkets and travel gear in place while you are dead or a ghost, then checks the loadout again after resurrection.
 
 If gathering or using a quest object dismounts you, Trink waits until you finish looting before restoring your trinkets and riding gear. You can leave the loot window open as long as you need.
 
@@ -184,14 +184,46 @@ WoW often identifies Murlocs, Trolls, Naga and Furbolgs as Humanoids and Satyrs 
 
 The Brooch also works as a targeting rule for [Blackmaw Behemoth](https://warcraft.wiki.gg/wiki/Blackmaw_Behemoth) and [Elder Shaman Bloodmane](https://warcraft.wiki.gg/wiki/Elder_Shaman_Bloodmane), two Furbolgs classified as Beasts. The Brooch's passive damage can help against a Furbolg already fighting. To charm an eligible Furbolg, activate the Brooch yourself before the target enters combat.
 
+## Travel Gear
+
+Open **Settings → Travel Gear** and choose **Running**, **Swimming** or **Riding**. Trink automatically finds supported gear in your bags and on your character. Hover over **Gear guide** to browse upgrades, or click to keep it open. Hover over an item to see where to get it, where it works and how it compares with your gear. A tick marks gear you own. See the [speed gear checklist](../docs/travel-speed-gear.md) for all 30 options.
+
+Turn on **Auto-equip gear** for the activities you want, then click **Save**. Settings stays open on the same tab. **Cancel** discards changes since your last save. Each activity works independently, even with empty trinket slots. Keep **Auto-equip** on in the main window.
+
+**Speed bonuses** previews Running, Swimming, Mounted and Mounted (deserts). Green bonuses count toward the total. Hover over a grey bonus to see why it was skipped. Change a switch to preview the effect before saving. The preview includes worn trinkets, defaults and enabled rules for trinkets you carry. Location, priority and other conditions still determine what equips.
+
+Carrot on a Stick (3%), Mithril Spurs (4%) and Riding Skill (2%) give 9% together. The Desert Rose adds 7% in a desert for 16% total. An active [Gift of Galloping](https://www.wowhead.com/forever/spell=1289654/gift-of-galloping) adds another 10%. The riding tooltip lists it separately and uses WoW’s measured total.
+
+Trink can use enchanted boots that never bind. If you see **Equip once to bind**, put the item on yourself before Trink can use it. Closing the main window also closes Settings and cancels unsaved previews.
+
+- **Running** compares speed enchants, Spry Boots, Arathi Basin boots, Runeblade and The Postmaster. Trink adds eligible local gear such as Grovewalker Treads or Rusthowl's Worn Collar and checks whether two pieces of Blessing of Kalimdor would be faster.
+- **Swimming** automatically chooses the fastest available option among [Cloak of Hermitic Bliss](https://www.wowhead.com/forever/item=273084/cloak-of-hermitic-bliss) (+33%), [Azure Silk Belt](https://www.wowhead.com/forever/item=7052/azure-silk-belt) (+15%) and Spry Boots (+8%). The cloak slows running by 25%, so Trink restores your usual cloak first when you leave the water. Combat can delay the swap.
+- **Riding** compares boots and gloves, including Xorothian Footwraps and the Wintersaber gloves in Winterspring. In the Plaguelands, Trink also checks for two pieces of Rider of the Plaguelands.
+
+Trink changes back when a bonus stops applying. It borrows occupied slots with identifiable originals, respects manual changes and leaves fishing poles alone. Weapon swaps require proficiency and enough bag space to stow the off hand. Trink remembers both hands across reloads.
+
+**Running rings** stack with boots or the Clasp. Trink chooses up to two eligible rings for your current area and restores each original to its own finger. It leaves empty fingers alone and respects manual changes. In Duskwood, for example, Nightskulker Ring and Predaceous Band can give you an extra 4%.
+
+| Ring | Bonus | Where it works |
+| --- | ---: | --- |
+| Nightskulker Ring | +2% | Duskwood |
+| Silverlaine's Family Seal | +2% | Tirisfal Glades, Silverpine Forest, Shadowfang Keep |
+| Agamaggan's Clutch | +3% | The Barrens, Thousand Needles, Razorfen Kraul, Razorfen Downs |
+| Swamp Roamer's Band | +3% each | Dustwallow Marsh, Swamp of Sorrows |
+| Predaceous Band | +2% each | Forest & Grassland |
+
+Running and Swimming start off. Both tabs share **Gear delay** (1–10 seconds, initially 2 seconds). Set Hyjal Postal Clasp's delay separately in **My trinkets → Movement**. Trink skips its automatic Movement rule when faster gear covers the same activity. For example, the Clasp beats Minor Speed, while Speed boots let you keep both combat trinkets equipped.
+
+Target a living hostile or neutral unit to bring your usual gear back before combat. Existing riding trinket target preferences still apply. Running and swimming gear also comes off after 1 second at rest. Trink respects manual changes and waits for combat, casting, looting and flight paths to finish before swapping. Keep your usual gear in your bags so Trink can restore it.
+
 ## Movement
 
-**Hyjal Postal Clasp** starts with **While running or swimming**. **Nifty Stopwatch** starts in **Manual** so short runs won't repeatedly trigger its equip cooldown. Right-click a Trink bar button to equip it when you need it. Existing rules are preserved. To change an existing Stopwatch rule, click its **Equip when** text and choose **Reset to Manual** or select **While running** under **Activity** to opt in. Click **Done**, then **Save**.
+**Hyjal Postal Clasp** starts with **While running or swimming**. **Nifty Stopwatch** and **Inverted Stopwatch** start in **Manual** so short runs won't repeatedly trigger their equip cooldowns. Right-click a Trink bar button to equip either when you need it. Existing rules are preserved. To change a Stopwatch rule, click its **Equip when** text and choose **Reset to Manual** or select **While running** under **Activity** to opt in. Click **Done**, then **Save**.
 
 - The delay starts when you begin moving. After **2 seconds** by default, Trink checks that you’re still running or swimming and requests the swap if it’s safe. To change one trinket, adjust **Movement delay** (1–10 seconds) under **Equip when**, then click **Done** and **Save**. The other trinket keeps its own delay.
 - The Clasp counts continuous running and swimming.
 - The bar updates as soon as Trink confirms the equipped item. If a swap seems slow, type `/trink timing` to see when the timer started, when Trink requested the swap, when WoW showed the item equipped and when the bar updated. Times are relative to the start of movement. Only the latest Movement swap is kept until you log out or reload.
-- With **While running** selected, the Stopwatch counts running on land only. Trink skips it while it is on cooldown in your bags. Click it yourself after the equip cooldown. Trink frees the slot when the 10-second boost ends, even if you keep running.
+- With **While running** selected, each Stopwatch counts running on land only. Trink skips a Stopwatch on cooldown in your bags. Click it yourself after the equip cooldown. Nifty boosts running for 10 seconds and [Inverted](https://www.wowhead.com/forever/item=278975/inverted-stopwatch) boosts backpedalling for 12 seconds. If you keep running, Trink frees the slot when the boost ends.
 - Keep running into or out of the Deeprun Tram and your Movement trinkets stay equipped. Loading screens pause the delay. Walking, flight paths, vehicles and detected transport speeds do not count.
 - A stop before the delay expires resets the timer. Once equipped, the trinkets stay on through brief pauses. After **1 second** at rest, Trink restores the usual rules or defaults. Mounting ends Movement immediately.
 - Selecting a **living hostile or neutral target** ends Movement immediately and starts restoring your usual rules or defaults. Target before you attack so both swaps can finish before combat. Clearing the target, switching to a friendly unit or leaving a dead enemy selected lets the movement timer start again. Friendly and dead targets do not interrupt an active run or swim.
@@ -225,7 +257,7 @@ The red border pulses when you target an enemy. Entering combat with the pole eq
 
 ## Chat and commands
 
-Confirmed trinket and riding gear swaps appear together in one chat line with clickable item links. Clear **Report swaps in chat** under **Button Bar → General** to hide these reports.
+Confirmed trinket and travel gear swaps appear together in one chat line with clickable item links. Clear **Report swaps in chat** under **Button Bar → General** to hide these reports.
 
 - `/trink`: open or close the list, asking about unsaved changes when closing.
 - **Where am I?** and `/trink where` show your current area and matching biomes and activities.

@@ -1,7 +1,7 @@
 -- Uses the planner suite's simulated clock and the addon's actual speed ticker.
-local CLASP, WATCH = 260308, 2820
+local CLASP, WATCH, INVERTED = 260308, 2820, 278975
 local speed, vehicle, dead, ghost, feign, fighting, casting, cooldown, reads
-local target
+local target, invertedCooldown
 function GetUnitSpeed(unit)
     assert(unit == "player")
     reads = reads + 1
@@ -26,12 +26,12 @@ function UnitIsFeignDeath() return feign end
 function UnitAffectingCombat() return fighting end
 function UnitCastingInfo() return casting end
 function C_Item.GetItemCooldown(id)
-    assert(id == WATCH)
-    return cooldown.start, cooldown.duration, cooldown.enabled
+    assert(id == WATCH or id == INVERTED)
+    local clock = id == WATCH and cooldown or invertedCooldown
+    return clock.start, clock.duration, clock.enabled
 end
 function GetInventoryItemCooldown(_, slot)
-    assert(inventory[slot] == WATCH)
-    return C_Item.GetItemCooldown(WATCH)
+    return C_Item.GetItemCooldown(inventory[slot])
 end
 local function fire(event, arg)
     frames[1].OnEvent(frames[1], event, arg or (event == "ADDON_LOADED" and "Trink" or "player"))
@@ -42,6 +42,7 @@ local function setup(delay, watchDelay, legacyDelay)
     target = nil
     vehicle, dead, ghost, feign, fighting, casting = false, false, false, false, false, nil
     speed, reads, cooldown = 0, 0, { start = 0, duration = 0, enabled = true }
+    invertedCooldown = { start = 0, duration = 0, enabled = true }
     bag, tickers = { CLASP, WATCH }, {}
     TrinkDB = { movementDelay = legacyDelay, items = { row(CLASP, "movement"), row(WATCH, "movement") } }
     TrinkDB.items[1].movementDelay = delay
@@ -260,19 +261,24 @@ check(inventory[14], CLASP, "Clasp qualifies after a fresh five seconds")
 
 setup()
 Trink.db.items = {}
+bag[3] = INVERTED
 check(Trink:AddItem(CLASP), true, "add Clasp")
 check(Trink:AddItem(WATCH), true, "add Stopwatch")
+check(Trink:AddItem(INVERTED), true, "add Inverted Stopwatch")
 advance(.25)
 local items = Trink:NormalizeItems(Trink.db.items)
 check(items[1].environment, "movement", "Clasp suggests Movement")
 check(items[2].environment, "off", "Stopwatch starts in Manual")
+check(items[3].environment, "off", "Inverted Stopwatch starts in Manual")
 check(items[1].movementDelay, 2, "new Clasp starts at two seconds")
 check(items[2].movementDelay, 2, "Stopwatch keeps the two-second delay available for opt-in")
+check(items[3].movementDelay, 2, "Inverted Stopwatch supports a per-item delay")
 move(7)
 tick(35)
 check(Trink.movementState.watchDelay, nil, "Manual Stopwatch has no running timer")
 check(inventory[13] == CLASP or inventory[14] == CLASP, true, "Clasp still equips by default")
 check(inventory[13] == WATCH or inventory[14] == WATCH, false, "running never equips a Manual Stopwatch")
+check(inventory[13] == INVERTED or inventory[14] == INVERTED, false, "Inverted Stopwatch also waits for opt-in")
 move(0)
 tick(3)
 check(inventory[13], 900, "stopping restores the original first slot")
@@ -471,6 +477,70 @@ check(inventory[14], WATCH, "hold through boost")
 tick(2.25)
 check(inventory[14], 901, "restore slot for remaining cooldown")
 check(inventory[13], CLASP, "Clasp stays equipped while running")
+
+-- Each optional stopwatch rule has its own threshold, cooldown and boost.
+do
+    setup()
+    bag = { WATCH, INVERTED }
+    local nifty = row(WATCH, "movement", "fixed", 13)
+    local inverted = row(INVERTED, "movement", "fixed", 14)
+    nifty.movementDelay, inverted.movementDelay = 5, 2
+    Trink.db.items = { nifty, inverted }
+    Trink:Evaluate()
+    move(7)
+    tick(1.75)
+    check(inventory[14], 901, "Inverted Stopwatch waits for its own threshold")
+    tick(.25)
+    check(inventory[14], INVERTED, "Inverted Stopwatch qualifies at two seconds")
+    tick(2.75)
+    check(inventory[13], 900, "Nifty Stopwatch still waits for five seconds")
+    tick(.25)
+    check(inventory[13], WATCH, "Nifty Stopwatch qualifies separately")
+    tick(2)
+    cooldown = { start = now, duration = 360, enabled = true }
+    invertedCooldown = { start = now, duration = 360, enabled = true }
+    tick(9.75)
+    check(inventory[13], WATCH, "Nifty Stopwatch remains during its ten-second boost")
+    tick(.25)
+    check(inventory[13], 900, "Nifty Stopwatch leaves at ten seconds")
+    tick(1.75)
+    check(inventory[14], INVERTED, "Inverted Stopwatch keeps its full twelve-second boost")
+    tick(.25)
+    check(inventory[14], 901, "Inverted Stopwatch leaves at twelve seconds")
+    invertedCooldown.duration = 0
+    tick(3)
+    check(inventory[14], INVERTED, "Inverted Stopwatch can return while Nifty is cooling down")
+    check(inventory[13], 900, "Nifty Stopwatch stays in the bag on cooldown")
+    swimming, speed = true, 4.72
+    tick(3)
+    check(inventory[14], 901, "Inverted Stopwatch only applies on land")
+end
+
+-- Backpedalling with Inverted Stopwatch can exceed the usual speed filter.
+do
+    setup()
+    local previous, aura = C_UnitAuras.GetPlayerAuraBySpellID, { spellId = 1309283 }
+    C_UnitAuras.GetPlayerAuraBySpellID = function(id)
+        if id == 1309283 then return aura end
+    end
+    speed = 13.5
+    check(Trink:TravelSpeed(), nil, "an aura alone cannot bypass the transport filter")
+    inventory[13] = INVERTED
+    local current, run = Trink:TravelSpeed()
+    check(current, 193, "show actual boosted backpedal speed")
+    check(run, 100, "normal forward speed stays at 100 percent")
+    inventory[13], inventory[14] = 900, INVERTED
+    check(Trink:TravelSpeed(), 193, "the boost also works from slot 2")
+    taxi = true
+    check(Trink:TravelSpeed(), nil, "hide flight path speed even with the boost")
+    taxi, vehicle = false, true
+    check(Trink:TravelSpeed(), nil, "hide vehicle speed even with the boost")
+    vehicle, aura = false, "secret"
+    check(Trink:TravelSpeed(), nil, "a hidden aura cannot authorise abnormal speed")
+    aura = nil
+    check(Trink:TravelSpeed(), nil, "an equipped Inverted Stopwatch alone does not bypass the filter")
+    C_UnitAuras.GetPlayerAuraBySpellID = previous
+end
 
 -- A hunter can use the watch in combat, then Feign Death to drop combat.
 setup(5)

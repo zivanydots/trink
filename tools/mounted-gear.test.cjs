@@ -21,6 +21,8 @@ function run(sourceText, label) {
 }
 
 function loadModule() {
+  const travel = fs.readFileSync(path.join(addon, 'TravelOptions.lua'), 'utf8');
+  run(`assert(load(${JSON.stringify(travel)}, '@TravelOptions.lua'))('Trink', Trink)`, 'TravelOptions.lua');
   run(`assert(load(${JSON.stringify(source)}, '@MountedGear.lua'))('Trink', Trink)`, 'MountedGear.lua');
   run('gearFrame.scripts.OnEvent(gearFrame, "ADDON_LOADED", "Trink")', 'addon load');
 }
@@ -680,5 +682,6 @@ assert(equipment[14] == rose)
 checkLoadout(true)
 `, 'Mounted rule target and riding gear transitions');
 
+run(fs.readFileSync(path.join(__dirname, 'travel-gear.test.lua'), 'utf8'), 'travel-gear.test.lua');
 lua.lua_close(state);
-console.log("Mounted gear: Outrider's Gloves, enchant detection, safe swaps, target changes, reload and manual override passed.");
+console.log("Travel gear: running, swimming, riding, speed priority, restoration, safe swaps, reload and manual override passed.");

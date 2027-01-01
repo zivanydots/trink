@@ -456,6 +456,26 @@ do
     C_TooltipInfo.GetItemByID, C_UnitAuras = tooltip, auras
 end
 
+-- The Inverted Stopwatch is selected manually. Its buff lasts two seconds
+-- longer than Nifty's, even when the tooltip doesn't include the duration.
+do
+    local inverted, spell = 278975, 1309283
+    local previous = C_Item.GetItemSpell
+    C_Item.GetItemSpell = function(id)
+        if id == inverted then return "!deepS", spell end
+        return previous(id)
+    end
+    setup()
+    bag = { inverted, two }
+    choose(first, inverted)
+    frame.script(frame, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast", spell)
+    advance(11.9)
+    assert(inventory[13] == inverted and Trink:OnUsePick(13), "keep the full backpedal boost")
+    advance(1.5)
+    assert(inventory[13] == 200 and not Trink:OnUsePick(13), "release the Inverted Stopwatch after use")
+    C_Item.GetItemSpell = previous
+end
+
 -- Mirage Mirror's tooltip can be private. Keep the entire effect even after a
 -- zone change, then respect combat. A longer, visible buff extends the hold.
 do
