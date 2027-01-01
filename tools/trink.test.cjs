@@ -9,7 +9,7 @@ const addonArgument = process.argv.find(arg => arg.startsWith('--addon-dir='));
 const root = addonArgument ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '../Trink');
 const toc = fs.readFileSync(path.join(root, 'Trink.toc'), 'utf8');
-if (!/^## Version: 0\.2\.59\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.59');
+if (!/^## Version: 0\.2\.60\s*$/m.test(toc)) throw new Error('Trink version must be 0.2.60');
 if (/^Bindings\.xml\s*$/m.test(toc)) throw new Error('Forever loads root Bindings.xml automatically; do not list it in Trink.toc');
 const bindings = fs.readFileSync(path.join(root, 'Bindings.xml'), 'utf8');
 for (const slot of [1, 2]) {
@@ -3053,7 +3053,7 @@ local itemLevelLine, bindingLine
 for _, widget in ipairs(widgets) do
   if widget.itemID == 200 and widget.scripts.OnMouseUp then filledDefault = widget end
   if rawget(widget, "emptyButton") and rawget(widget, "itemID") == nil then otherDefault = widget end
-  if widget.text == "Trink v0.2.59" then title = widget end
+  if widget.text == "Trink v0.2.60" then title = widget end
   if widget.text == "Use: Test effect 200" then preview1 = widget end
   if widget.text == "Item Level 47" then itemLevelLine = widget end
   if widget.text == "Binds when picked up" then bindingLine = widget end
@@ -3591,7 +3591,7 @@ roseRow.ride.scripts.OnLeave(roseRow.ride)
 do
   local gloves = { name = "Outrider's Gloves", id = 287010, icon = 123456, outrider = true }
   Trink.RidingGearStatus = function() return "some", 1, 2, {
-    [10] = gloves, showOutrider = true, outrider = gloves, ridingSkill = gloves.enchanted and gloves or nil } end
+    [10] = gloves, showOutrider = true, outrider = gloves } end
   for _, enchanted in ipairs({ false, true }) do
     gloves.enchanted, gloves.equipped = enchanted, enchanted
     capturedGearLines = {}
@@ -3599,11 +3599,17 @@ do
     assert(GameTooltip.text == "Riding gear (1/2 slots ready)" and capturedGearLines[1]:find("|T123456:", 1, true)
       and capturedGearLines[1]:find("Outrider's Gloves (+5%)", 1, true)
       and capturedGearLines[1]:find(enchanted and "Equipped" or "In bags", 1, true)
-      and capturedGearLines[3]:find(enchanted and "Outrider's Gloves|r (equipped)" or "Not found", 1, true)
-      and capturedGearLines[5]:find("Mithril Spurs", 1, true)
-      and capturedGearLines[8]:find("doesn't stack", 1, true))
+      and not table.concat(capturedGearLines):find("Riding Skill", 1, true)
+      and capturedGearLines[3]:find("Mithril Spurs", 1, true)
+      and capturedGearLines[7]:find("doesn't stack", 1, true))
     roseRow.ride.scripts.OnLeave(roseRow.ride)
   end
+  Trink.RidingGearStatus = function() return "none", 0, 2, { showOutrider = true } end
+  capturedGearLines = {}
+  roseRow.ride.scripts.OnEnter(roseRow.ride)
+  assert(capturedGearLines[1]:find("Outrider's Gloves or Riding Skill\\n          Not found", 1, true)
+    and capturedGearLines[3]:find("Mithril Spurs", 1, true), "one missing glove slot")
+  roseRow.ride.scripts.OnLeave(roseRow.ride)
   Trink.RidingGearStatus = function() return "none", 0, 2, { showOutrider = true, unboundOutrider = true } end
   capturedGearLines = {}
   roseRow.ride.scripts.OnEnter(roseRow.ride)
@@ -3613,8 +3619,17 @@ do
       showOutrider = true, ridingSkill = { name = "Mystical Gloves", equipped = true } } end
   capturedGearLines = {}
   roseRow.ride.scripts.OnEnter(roseRow.ride)
-  assert(capturedGearLines[1]:find("Outrider's Gloves (+5%)\\n          Not found", 1, true)
-    and capturedGearLines[3]:find("Mystical Gloves|r (equipped)", 1, true))
+  assert(capturedGearLines[1]:find("Mystical Gloves|r (equipped)", 1, true)
+    and not table.concat(capturedGearLines):find("Outrider", 1, true), "no missing alternative")
+  roseRow.ride.scripts.OnLeave(roseRow.ride)
+  Trink.RidingGearStatus = function() return "some", 1, 2, {
+    showOutrider = true, outrider = gloves, ridingSkill = { name = "Mystical Gloves" } } end
+  capturedGearLines = {}
+  roseRow.ride.scripts.OnEnter(roseRow.ride)
+  assert(capturedGearLines[1]:find("Outrider's Gloves", 1, true)
+    and capturedGearLines[3]:find("or Riding Skill (+2%)", 1, true)
+    and capturedGearLines[3]:find("Mystical Gloves|r (in bags)", 1, true)
+    and table.concat(capturedGearLines):find("keeps your gloves on a tie", 1, true))
   roseRow.ride.scripts.OnLeave(roseRow.ride)
 end
 Trink.RidingGearStatus = function()

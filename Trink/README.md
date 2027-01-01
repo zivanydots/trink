@@ -1,4 +1,4 @@
-# Trink v0.2.59
+# Trink v0.2.60
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -65,7 +65,9 @@ Click **X** beside an active trinket and choose **Disable** to keep its settings
 
 On the **Active** tab and in the default slots, trinkets you aren't carrying appear dimmed. Trink skips them until you equip them or return them to your bags. You can still disable their rules. When a preferred item is unavailable, its carried backup appears at full brightness.
 
-A small gold **TR** badge with a soft dark edge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet, including defaults, Manual and disabled rows, cooldown replacements and favourites. The bank updates as you change pages, deposit items or retrieve them. With a mount-speed trinket configured or equipped, Trink also marks boots with Mithril Spurs, gloves with Riding Skill and usable, bound Outrider's Gloves. The badge updates as items move or Trink settings change and does not block normal item clicks. Clear **Show TR item badges** under **Button Bar → General** to hide all badges. The badge is a reminder. It cannot prevent selling or disenchanting an item.
+A gold **TR** badge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet. This includes defaults, Manual and disabled rows, cooldown replacements and favourites. With a mount-speed trinket configured or equipped, Trink also marks boots with Mithril Spurs, gloves with Riding Skill and usable, bound Outrider's Gloves.
+
+**EllesmereUI Bags** automatically shows the same badges on bag and bank icons in grid and list views when its item overlay API is available. Badges follow items as you move them or change bank pages. Clear **Show TR item badges** under **Button Bar → General** to hide them everywhere. Badges leave item clicks alone and cannot prevent selling or disenchanting an item.
 
 The default panels sit next to each other and show each item's tooltip information. Hovering a panel previews the default pair and shows its click controls. Hover a rule's trinket icon to see just that item's stats, effects and status, without equipped-item comparisons. Hovering an override's icon or name highlights its configured pair, including a default trinket that fills the other slot. The matching icons pulse at their actual size, while the Trink bar shows solid preview pictures with a pulsing gold border. The bar preview is labelled **PREVIEW** and disappears when you move away; its buttons and cooldowns continue to use the gear actually equipped.
 
@@ -75,7 +77,7 @@ Trink checks on-use trinkets for self-cleansing and control-breaking effects. It
 
 Hover **RG** on Carrot on a Stick or The Desert Rose to see which gloves and boots Trink can equip. Grey means neither slot has riding gear, amber means one and gold means both.
 
-- **Gloves** count as one slot. Trink prefers bound [Outrider's Gloves](https://www.wowhead.com/forever/item=287010/outriders-gloves) (+5%) over another pair with [Riding Skill](https://www.wowhead.com/forever/spell=13927/minor-mount-speed) (+2%). Equip Outrider's Gloves manually once to bind them. RG shows the gloves and the enchant separately, even on the same pair. The leather option appears only for characters who can wear it at level 39 or above. The built-in 5% doesn't stack with similar effects. The speed total comes from WoW.
+- **Gloves** count as one slot. Trink compares the 5% bonus from [Outrider's Gloves](https://www.wowhead.com/forever/item=287010/outriders-gloves) with your combined bonus from riding trinkets, Spurs and the 2% [Riding Skill](https://www.wowhead.com/forever/spell=13927/minor-mount-speed) enchant. The 5% bonus doesn't stack. With Carrot alone, both pairs give 5% and Trink keeps whichever you're wearing. With Carrot and Spurs, Riding Skill brings the total to 9%. Trink checks again when your gear changes or The Desert Rose becomes active or inactive. RG only shows Outrider's Gloves to characters who can wear leather at level 39 or above. Equip them manually once to bind them. The speed total comes from WoW.
 - **Boots** need [Mithril Spurs](https://www.wowhead.com/forever/item=7969/mithril-spurs) already attached. A loose set of spurs in your bags doesn't count.
 
 With Auto on and a supported speed trinket equipped, Trink swaps in riding gear when you mount. It restores your original gear when the trigger ends or you turn Auto off, provided the originals are in your bags. Manual changes take priority until your mount status or speed trinket changes. Gear swaps wait through combat, casting, looting, flight paths and a busy cursor.

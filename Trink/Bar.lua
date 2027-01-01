@@ -81,19 +81,12 @@ local function SpeedDetails(first, second, zone, subzone, instance)
     local mounted = Public(IsMounted and IsMounted()) == true
     local bonuses = {}
     local known = 0
-    local biome = mounted and (first == 274648 or second == 274648)
-        and Trink.Environment and Trink:Environment(zone, subzone, instance)
-    if mounted and (first == 274648 or second == 274648) and biome and biome.desert then
-        bonuses[#bonuses + 1] = { "Desert Rose", 7 }
-        known = known + 7
-    end
-    if mounted and (first == 11122 or second == 11122) then
-        bonuses[#bonuses + 1] = { "Carrot on a Stick", 3 }
-        known = known + 3
-    end
-    if mounted and HasRidingEnchant(8) then
-        bonuses[#bonuses + 1] = { "Mithril Spurs", 4 }
-        known = known + 4
+    if mounted then
+        local rose, carrot, boots
+        known, rose, carrot, boots = Trink:RidingBonuses(first, second, HasRidingEnchant(8), zone, subzone, instance)
+        if rose > 0 then bonuses[#bonuses + 1] = { "Desert Rose", rose } end
+        if carrot > 0 then bonuses[#bonuses + 1] = { "Carrot on a Stick", carrot } end
+        if boots > 0 then bonuses[#bonuses + 1] = { "Mithril Spurs", boots } end
     end
     local outrider = mounted and Public(GetInventoryItemID("player", 10)) == Trink.OUTRIDER_GLOVES
     local ridingSkill = mounted and HasRidingEnchant(10)

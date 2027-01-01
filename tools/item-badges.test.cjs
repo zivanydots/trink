@@ -9,17 +9,22 @@ const addon = addonArgument
   ? path.resolve(addonArgument.slice('--addon-dir='.length))
   : path.resolve(__dirname, '..', 'Trink');
 const source = fs.readFileSync(path.join(addon, 'ItemBadges.lua'), 'utf8');
-const state = lauxlib.luaL_newstate();
-lualib.luaL_openlibs(state);
+const loadBadges = `assert(load(${JSON.stringify(source)}, '@ItemBadges.lua'))('Trink', Trink)`;
 
-function run(sourceText, label) {
-  let result = lauxlib.luaL_loadbuffer(state, to_luastring(sourceText), null, to_luastring(label));
-  if (result !== lua.LUA_OK) throw new Error(`${label}: ${to_jsstring(lua.lua_tostring(state, -1))}`);
-  result = lua.lua_pcall(state, 0, 0, 0);
-  if (result !== lua.LUA_OK) throw new Error(`${label}: ${to_jsstring(lua.lua_tostring(state, -1))}`);
+function newFixture() {
+  const state = lauxlib.luaL_newstate();
+  lualib.luaL_openlibs(state);
+  function run(sourceText, label) {
+    let result = lauxlib.luaL_loadbuffer(state, to_luastring(sourceText), null, to_luastring(label));
+    if (result !== lua.LUA_OK) throw new Error(`${label}: ${to_jsstring(lua.lua_tostring(state, -1))}`);
+    result = lua.lua_pcall(state, 0, 0, 0);
+    if (result !== lua.LUA_OK) throw new Error(`${label}: ${to_jsstring(lua.lua_tostring(state, -1))}`);
+  }
+  run(fixture, 'fixture');
+  return run;
 }
 
-run(`
+const fixture = `
 NUM_BAG_SLOTS = 4
 local Widget = {}
 Widget.__index = Widget
@@ -30,7 +35,10 @@ function Widget:SetPoint(...) self.point = { ... } end
 function Widget:SetTexture(value) self.texture = value end
 function Widget:SetTexCoord(...) self.texCoord = { ... } end
 function Widget:CreateTexture()
-  return setmetatable({ shown = true }, Widget)
+  local icon = setmetatable({ shown = true }, Widget)
+  self.textures = self.textures or {}
+  table.insert(self.textures, icon)
+  return icon
 end
 function Widget:GetParent() return self.parent end
 function Widget:GetID() return self.id end
@@ -144,9 +152,10 @@ function InCombatLockdown() return combat end
 function marked(button)
   return button.trinkItemBadge and button.trinkItemBadge:IsShown() or false
 end
-`, 'fixture');
+`;
 
-run(`assert(load(${JSON.stringify(source)}, '@ItemBadges.lua'))('Trink', Trink)`, 'ItemBadges.lua');
+const run = newFixture();
+run(loadBadges, 'ItemBadges.lua');
 run(`
 badgeEvents.scripts.OnEvent(badgeEvents, "ADDON_LOADED", "Trink")
 flush()
@@ -358,4 +367,106 @@ flush()
 assert(marked(unrelated), "a rule's chosen backup is also marked")
 `, 'badge scenarios');
 
-process.stdout.write('Item badges: Manual rows, favourites, bags, equipment, bank pages, transfers, deferred updates and settings passed.\n');
+for (const order of ['before Trink', 'after Trink', 'without overlay API']) {
+  const runEUI = newFixture();
+  const label = `EllesmereUI ${order}`;
+  const register = `
+EUI_Bags = {}
+function EUI_Bags.RegisterItemOverlayIcon(name, callback)
+  assert(type(name) == "string" and type(callback) == "function", "bad overlay registration")
+  assert(not paintOverlay, "registered the overlay twice")
+  paintOverlay = callback
+end`;
+  if (order !== 'after Trink') runEUI(order === 'before Trink' ? register : 'EUI_Bags = {}', label);
+  runEUI(loadBadges, 'ItemBadges.lua');
+  runEUI(`
+local function send(event, addon)
+  badgeEvents.scripts.OnEvent(badgeEvents, event, addon)
+  flush()
+end
+table.insert(TrinkDB.items, { id = 400, environment = "off", enabled = true })
+TrinkDB.favourites = { [500] = true }
+TrinkDB.defaultCooldowns, TrinkDB.cooldownReplacements = { [100] = true }, { [100] = 600 }
+send("ADDON_LOADED", "Trink")
+${order === 'after Trink' ? register + '\nsend("ADDON_LOADED", "EllesmereUIBags")' : ''}
+send("ADDON_LOADED", "Blizzard_BankUI")
+send("PLAYER_ENTERING_WORLD")
+assert(marked(ContainerFrame1Item1), "EllesmereUI broke Blizzard badges")
+if not EUI_Bags.RegisterItemOverlayIcon then return end
+assert(paintOverlay, "missing EllesmereUI overlay")
+
+local function newButton()
+  local secure = CreateFrame()
+  secure._textOverlay = CreateFrame()
+  return setmetatable({}, { __index = secure,
+    __newindex = function() error("wrote to a secure item button") end })
+end
+local function hasBadge(button)
+  local textures = button._textOverlay.textures or {}
+  assert(#textures <= 1, "allocated another texture on a pooled slot")
+  return textures[1] and textures[1]:IsShown()
+    and textures[1].texture == ContainerFrame1Item1.trinkItemBadge.texture or false
+end
+
+-- The bank reuses its data table. The grid and list also recycle buttons.
+local data = {}
+local scans, candidates = 0, Trink.RidingGearCandidates
+function Trink:RidingGearCandidates(slot)
+  scans = scans + 1
+  return candidates(self, slot)
+end
+local function paint(button, bag, slot, id, link)
+  data.bag, data.slot, data.itemLink = bag, slot, link
+  data.info = id and { itemID = id } or nil
+  paintOverlay(button, data)
+end
+local grid, list, bank = newButton(), newButton(), newButton()
+paint(grid, 0, 1, 100)
+paint(list, 1, 2, 400)
+paint(bank, 6, 1, 200)
+assert(hasBadge(grid) and hasBadge(list) and hasBadge(bank), "default, Manual or disabled badge missing")
+paint(grid, 0, 5, 5001)
+paint(list, 1, 3, 500)
+paint(bank, 7, 2, 600)
+assert(not hasBadge(grid) and hasBadge(list) and hasBadge(bank), "plain copy, favourite or backup mismatch")
+paint(grid, 0, 4, 5001)
+paint(list, 0, 0)
+paint(bank, 6, 1, nil, "|cffffffff|Hitem:200:0|h[Disabled]|h|r")
+assert(hasBadge(grid) and not hasBadge(list) and hasBadge(bank), "riding gear, placeholder or item link mismatch")
+paint(grid, 0, 4, 900)
+assert(not hasBadge(grid), "replacement item inherited the previous occupant's riding badge")
+paint(list, 1, 4, 300)
+paint(grid, 0, 1, 100)
+assert(scans == 0, "painting slots must reuse the existing gear scan")
+
+-- Settings and draft changes must update existing icons without another paint.
+local function refresh()
+  Trink:RefreshItemBadges()
+  flush()
+end
+Trink.itemBadgesPreviewEnabled = false
+refresh()
+assert(not hasBadge(grid) and not hasBadge(bank), "badge preview left EllesmereUI icons visible")
+Trink.itemBadgesPreviewEnabled = nil
+refresh()
+assert(hasBadge(grid) and hasBadge(bank) and not hasBadge(list), "preview lost per-slot data")
+TrinkDB.showItemBadges = false
+refresh()
+assert(not hasBadge(grid) and not hasBadge(bank), "disabled badges still visible")
+TrinkDB.showItemBadges, TrinkDB.favourites[300] = true, true
+refresh()
+assert(hasBadge(grid) and hasBadge(bank) and hasBadge(list), "enabling badges or starring a visible item failed")
+
+local fresh = newButton()
+combat = true
+paint(fresh, 0, 3, 11122)
+paint(bank, 7, 3, 900)
+flush()
+assert(not fresh._textOverlay.textures, "created a badge during combat")
+combat = false
+send("PLAYER_REGEN_ENABLED")
+assert(hasBadge(fresh) and not hasBadge(bank), "combat recovery lost the latest pooled item")
+`, label);
+}
+
+process.stdout.write('Item badges: Blizzard and EllesmereUI bags and bank, equipment, transfers, deferred updates and settings passed.\n');

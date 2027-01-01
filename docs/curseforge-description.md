@@ -79,9 +79,9 @@ Equipping a pole adds a temporary button. Left-click it to restore your weapons 
 
 ## Riding gear and optional Buff Rag support
 
-While mounted with Carrot on a Stick or The Desert Rose, Trink can equip boots with **Mithril Spurs** and gloves with **Riding Skill**. If you can wear them, Trink prefers bound **Outrider's Gloves** over gloves with just the enchant. Hover over **RG** to check which pieces are equipped, in your bags or missing. Trink restores your usual gear when you dismount.
+While mounted with Carrot on a Stick or The Desert Rose, Trink can equip boots with **Mithril Spurs** and choose between **Riding Skill** and bound **Outrider's Gloves**. It picks the faster combination and keeps your gloves on a tie. Hover **RG** to see your gear options. Trink restores your usual gear when you dismount.
 
-The gold **TR** badge marks every trinket in **My trinkets**, including Manual and disabled items, plus defaults, favourites and chosen cooldown backups. Look for it in Blizzard's bags, bank and character sheet.
+The gold **TR** badge marks every trinket in **My trinkets**, including Manual and disabled items, plus defaults, favourites and chosen cooldown backups. Look for it in Blizzard's bags, bank and character sheet. **EllesmereUI Bags** also shows it on bag and bank icons in grid and list views.
 
 On **Active**, the **+** column appears only when a trinket has an **RG** or **BR** badge. Hover over the badge for details.
 
@@ -93,7 +93,7 @@ Trink works on its own. If a compatible [Buff Rag](https://www.curseforge.com/wo
 
 ## Install and start
 
-1. Install Trink through CurseForge, or extract the [v0.2.59 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.59/Trink-0.2.59-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
+1. Install Trink through CurseForge, or extract the [v0.2.60 release ZIP](https://github.com/zivanydots/trink/releases/download/v0.2.60/Trink-0.2.60-Forever.zip) into `World of Warcraft/_forever_/Interface/AddOns/`.
 2. Restart the game or type `/reload`.
 3. Type `/trink`, check your defaults, add items to **My trinkets** and click **Save**.
 
@@ -112,7 +112,7 @@ Trink pauses equipment swaps during combat, while looting and while you are dead
 
 ## Compatibility
 
-Trink v0.2.59 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
+Trink v0.2.60 targets **World of Warcraft: Forever 1.60.1**. Place and biome names currently use English client names. Other WoW editions are unsupported. Trink includes all required libraries.
 
 The detailed [addon guide](https://github.com/zivanydots/trink/blob/main/Trink/README.md) explains matching, recovery, and settings.
 

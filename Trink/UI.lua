@@ -305,18 +305,24 @@ local function ShowRidingGearTooltip(owner)
         local name = tostring(item.name or "Riding item"):gsub("|", "||")
         return "|cff1eff00" .. name .. "|r" .. (item.equipped and " (equipped)" or " (in bags)")
     end
-    local gloves = details.outrider
-    if details.showOutrider then
+    local gloves = details.showOutrider and details.outrider
+    local showLeather = gloves or (details.showOutrider and details.unboundOutrider)
+    if showLeather then
         local icon = gloves and gloves.icon or "Interface\\Icons\\INV_Gauntlets_19"
         local state = gloves and (gloves.equipped and "Equipped" or "In bags")
-            or details.unboundOutrider and "In bags (equip once to bind)" or "Not found"
+            or "In bags (equip once to bind)"
         line(icon, "Outrider's Gloves (+5%)", gloves and "|cff1eff00" .. state .. "|r" or state)
     end
-    line("Interface\\Icons\\spell_holy_greaterheal", "Enchant Gloves - Riding Skill", status(details.ridingSkill))
+    if details.ridingSkill or not showLeather then
+        local label = showLeather and "or Riding Skill (+2%)" or "Enchant Gloves - Riding Skill"
+        if details.showOutrider and not details.ridingSkill then label = "Outrider's Gloves or Riding Skill" end
+        line("Interface\\Icons\\spell_holy_greaterheal", label, status(details.ridingSkill))
+    end
     line("Interface\\Icons\\ability_rogue_sprint", "Mithril Spurs", status(details[8]))
     GameTooltip:AddLine("Riding gear equips with this trinket while mounted.", 1, 1, 1, true)
-    if gloves and details.showOutrider then
-        GameTooltip:AddLine("The gloves' 5% bonus doesn't stack with similar effects.", 1, 1, 1, true)
+    if gloves then
+        GameTooltip:AddLine("Trink picks the faster combination and keeps your gloves on a tie.", 1, 1, 1, true)
+        GameTooltip:AddLine("The 5% bonus doesn't stack with other riding bonuses.", 1, 1, 1, true)
     end
     GameTooltip:Show()
 end
@@ -3808,7 +3814,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.59"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.60"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)

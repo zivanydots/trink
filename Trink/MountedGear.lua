@@ -103,15 +103,40 @@ local function Candidate(slot, link, bag, bagSlot)
     }
 end
 
-local function GlovePriority(item)
-    -- Prefer the built-in 5% over a 2% enchant alone. Keep a worn pair on ties.
-    if not item.outrider then return 1 end
-    return (item.equipped or item.enchanted) and 3 or 2
+-- Keep the swap decision and the speed tooltip on the same bonus rules.
+function Trink:RidingBonuses(first, second, spurs, zone, subzone, instance)
+    local carrot = (first == 11122 or second == 11122) and 3 or 0
+    local desert = (first == 274648 or second == 274648) and self.Environment
+        and self:Environment(zone, subzone, instance).desert
+    local rose, boots = desert and 7 or 0, spurs and 4 or 0
+    return carrot + rose + boots, rose, carrot, boots
 end
 
-function Trink:RidingGearCandidates(slot)
+local function BonusBeforeGloves(spurs)
+    local first = GetInventoryItemID and Public(GetInventoryItemID("player", 13))
+    local second = GetInventoryItemID and Public(GetInventoryItemID("player", 14))
+    local zone, subzone, instance
+    if first == 274648 or second == 274648 then
+        zone = GetZoneText and Public(GetZoneText())
+        subzone = GetSubZoneText and Public(GetSubZoneText())
+        instance = GetInstanceInfo and Public(GetInstanceInfo())
+    end
+    if spurs == nil then
+        local _, _, enchant = LinkParts(CurrentLink(8))
+        spurs = enchant == GEAR[8].enchant
+    end
+    return Trink:RidingBonuses(first, second, spurs, zone, subzone, instance)
+end
+
+local function GloveSpeed(base, outrider, enchanted)
+    -- A Riding Skill enchant can only contribute to the conventional bonus.
+    return math.max(outrider and 5 or 0, base + (enchanted and 2 or 0))
+end
+
+function Trink:RidingGearCandidates(slot, base)
     local found, unbound = {}, false
     if not GEAR[slot] then return found end
+    if slot == 10 and not base then base = BonusBeforeGloves() end
     local equipped = Candidate(slot, CurrentLink(slot))
     if equipped then found[#found + 1] = equipped end
     for bag = 0, NUM_BAG_SLOTS or 4 do
@@ -119,7 +144,9 @@ function Trink:RidingGearCandidates(slot)
             local item, needsBinding = Candidate(slot, BagLink(bag, bagSlot), bag, bagSlot)
             if needsBinding then unbound = true end
             if item then
-                if slot == 10 and found[1] and GlovePriority(item) > GlovePriority(found[1]) then
+                local best = found[1]
+                if slot == 10 and best and GloveSpeed(base, item.outrider, item.enchanted)
+                    > GloveSpeed(base, best.outrider, best.enchanted) then
                     table.insert(found, 1, item)
                 else
                     found[#found + 1] = item
@@ -133,16 +160,16 @@ end
 function Trink:RidingGearStatus()
     local count, details = 0, {}
     for _, slot in ipairs(GEAR_SLOTS) do
-        local candidates, unbound = self:RidingGearCandidates(slot)
+        local base = slot == 10 and BonusBeforeGloves(details[8] ~= nil)
+        local candidates, unbound = self:RidingGearCandidates(slot, base)
         details[slot] = candidates[1]
         if details[slot] then count = count + 1 end
         if slot == 10 then
-            -- Two glove effects can be on the same pair. Report them separately
-            -- while still counting one usable hand slot towards the badge.
+            -- Show each usable pair once, even when Outrider's are enchanted.
             details.showOutrider = CanWearOutriders()
             for _, item in ipairs(candidates) do
                 if item.outrider and not details.outrider then details.outrider = item end
-                if item.enchanted and (item.equipped or not details.ridingSkill) then
+                if not item.outrider and item.enchanted and not details.ridingSkill then
                     details.ridingSkill = item
                 end
             end
@@ -157,8 +184,14 @@ local function FindBagKey(key)
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for bagSlot = 1, BagSlots(bag) do
             local link = BagLink(bag, bagSlot)
-            if LinkParts(link) == key then
-                return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+            local itemKey, id = LinkParts(link)
+            if itemKey == key then
+                if id ~= Trink.OUTRIDER_GLOVES then
+                    return { link = link, key = key, bag = bag, bagSlot = bagSlot }
+                end
+                -- An identical unbound pair can appear before the original.
+                local gloves = Candidate(10, link, bag, bagSlot)
+                if gloves then return gloves end
             end
         end
     end
@@ -298,6 +331,18 @@ local function TrySwap(slot, candidate, action, baselineLink)
     return true
 end
 
+local function RidingUpgrade(slot, id, enchant)
+    if slot ~= 10 then return Trink:RidingGearCandidates(slot)[1] end
+
+    -- Compare against the actual boots after any swap or manual override.
+    -- Skip scanning bags on every aura update when already at maximum speed.
+    local base = BonusBeforeGloves()
+    local worn = GloveSpeed(base, id == Trink.OUTRIDER_GLOVES, enchant == GEAR[10].enchant)
+    if worn == GloveSpeed(base, true, true) then return end
+    local gloves = Trink:RidingGearCandidates(10, base)[1]
+    if gloves and GloveSpeed(base, gloves.outrider, gloves.enchanted) > worn then return gloves end
+end
+
 function Trink:EvaluateRidingGear(continueSwap)
     local state = State()
     if not state or self.ridingGearPending or self.pending or (self.scheduled and not continueSwap)
@@ -312,7 +357,7 @@ function Trink:EvaluateRidingGear(continueSwap)
     end
     for _, slot in ipairs(GEAR_SLOTS) do
         local currentLink = CurrentLink(slot)
-        local currentKey = LinkParts(currentLink)
+        local currentKey, id, enchant = LinkParts(currentLink)
         local managed = state.managed[slot]
         if managed and EquippedLinkUnknown(slot, currentKey) then return end
         if managed and currentKey ~= managed.targetKey then
@@ -322,9 +367,14 @@ function Trink:EvaluateRidingGear(continueSwap)
             if activeKey then state.suspended[slot] = activeKey end
         end
         if activeKey then
-            if not managed and state.suspended[slot] ~= activeKey and currentKey then
-                local chosen = self:RidingGearCandidates(slot)[1]
-                if chosen and not chosen.equipped and TrySwap(slot, chosen, "equip", currentLink) then return end
+            if state.suspended[slot] ~= activeKey and currentKey and (not managed or slot == 10) then
+                local chosen = RidingUpgrade(slot, id, enchant)
+                if chosen and not chosen.equipped then
+                    -- Re-evaluating gloves mid-ride must preserve the pre-mount pair.
+                    local baseline = managed and managed.baselineLink or currentLink
+                    local action = managed and chosen.key == managed.baselineKey and "restore" or "equip"
+                    if TrySwap(slot, chosen, action, baseline) then return end
+                end
             end
         elseif managed then
             local original = FindBagKey(managed.baselineKey)

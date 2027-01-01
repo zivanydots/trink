@@ -19,17 +19,25 @@ local function Public(value)
     return value
 end
 
+local function CreateBadge(host, fitIcon)
+    local icon = host:CreateTexture(nil, "OVERLAY", nil, 7)
+    icon:SetPoint("TOPLEFT", host, "TOPLEFT", 0, 0)
+    if fitIcon then
+        -- Follow EllesmereUI's icon size, including the smaller List view.
+        icon:SetPoint("BOTTOMRIGHT", host, "CENTER", 2, -2)
+    else
+        icon:SetSize(22, 22)
+    end
+    icon:SetTexture(ICON)
+    return icon
+end
+
 local function Badge(button, trinketID, ridingGear)
     if not button then return end
     local show = trinketID ~= nil or ridingGear == true
     local icon = button.trinkItemBadge
     if not icon and show then
-        icon = button:CreateTexture(nil, "OVERLAY", nil, 7)
-        icon:SetSize(22, 22)
-        icon:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
-        icon:SetTexture(ICON)
-        -- The badge texture has a soft alpha edge. Drawing it square keeps
-        -- the TR lettering in its original proportions.
+        icon = CreateBadge(button)
         button.trinkItemBadge = icon
     end
     if icon then
@@ -78,7 +86,7 @@ local function TrackedItems()
             for _, candidate in ipairs(Trink:RidingGearCandidates(slot)) do
                 if candidate.bag ~= nil then
                     ridingBags[candidate.bag] = ridingBags[candidate.bag] or {}
-                    ridingBags[candidate.bag][candidate.bagSlot] = true
+                    ridingBags[candidate.bag][candidate.bagSlot] = candidate.id
                 else
                     ridingEquipped[slot] = true
                 end
@@ -86,6 +94,55 @@ local function TrackedItems()
         end
     end
     return ids, ridingBags, ridingEquipped
+end
+
+local function IsRidingItem(ridingBags, bag, slot, id)
+    return id ~= nil and ridingBags[bag] and ridingBags[bag][slot] == id
+end
+
+-- Keep state off EllesmereUI's secure buttons. The bank reuses its data table
+-- between calls, so retain only the values needed to refresh after a Trink edit.
+local overlaySlots, overlayIDs, overlayGear
+
+local function PaintOverlay(host, item, locked)
+    local show = overlayIDs[item.id] or IsRidingItem(overlayGear, item.bag, item.slot, item.id) or false
+    -- A recycled slot can lose its badge immediately. Defer adding one until combat ends.
+    if locked then
+        refreshAfterCombat = true
+        if show then return end
+    end
+    if show and not item.icon then item.icon = CreateBadge(host, true) end
+    if item.icon then item.icon:SetShown(show) end
+end
+
+local function UpdateOverlay(button, data)
+    local host = button and button._textOverlay
+    if not host then return end
+    local bag, slot = data and Public(data.bag), data and Public(data.slot)
+    local id
+    if type(bag) == "number" and type(slot) == "number" and slot > 0 then
+        local info = Public(data.info)
+        if type(info) == "table" then id = Public(info.itemID) end
+        if not id then
+            local link = Public(data.itemLink)
+            if type(link) == "string" then id = tonumber(link:match("item:(%d+)")) end
+        end
+    end
+    local item = overlaySlots[host]
+    if not item then
+        if not id then return end
+        item = {}
+        overlaySlots[host] = item
+    end
+    item.bag, item.slot, item.id = bag, slot, id
+    PaintOverlay(host, item, InCombatLockdown and InCombatLockdown())
+end
+
+local function RegisterEllesmereOverlays()
+    if overlaySlots or type(EUI_Bags) ~= "table" or type(EUI_Bags.RegisterItemOverlayIcon) ~= "function" then return end
+    overlaySlots = setmetatable({}, { __mode = "k" })
+    overlayIDs, overlayGear = {}, {}
+    EUI_Bags.RegisterItemOverlayIcon(addonName, UpdateOverlay)
 end
 
 local function BagAndSlot(button)
@@ -113,7 +170,7 @@ local function PaintBagButton(button, ids, ridingBags)
     end
     local id = C_Container and C_Container.GetContainerItemID
         and Public(C_Container.GetContainerItemID(bag, slot))
-    Badge(button, ids[id] and id, ridingBags[bag] and ridingBags[bag][slot])
+    Badge(button, ids[id] and id, IsRidingItem(ridingBags, bag, slot, id))
 end
 
 local function PaintFrame(frame, ids, ridingBags)
@@ -177,6 +234,10 @@ local function Refresh()
     end
     refreshAfterCombat = false
     local ids, ridingBags, ridingEquipped = TrackedItems()
+    if overlaySlots then
+        overlayIDs, overlayGear = ids, ridingBags
+        for host, item in pairs(overlaySlots) do PaintOverlay(host, item) end
+    end
     for _, frame in ipairs(BagFrames()) do
         WatchFrame(frame, "UpdateItems")
         PaintFrame(frame, ids, ridingBags)
@@ -227,9 +288,9 @@ for _, name in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DEL
     events:RegisterEvent(name)
 end
 events:SetScript("OnEvent", function(_, event, loaded)
-    if event == "ADDON_LOADED" then
+    if event == "ADDON_LOADED" or event == "PLAYER_ENTERING_WORLD" then
         if loaded == addonName then HookBagActions() end
-        -- The character sheet, bank and bag frames can be loaded after Trink.
+        RegisterEllesmereOverlays()
     elseif event == "PLAYER_REGEN_ENABLED" and not refreshAfterCombat then
         return
     end

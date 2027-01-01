@@ -325,30 +325,123 @@ advance(2)
 assert(equipment[10] == ordinaryGloves and bags[3] == plain and #swaps == 2,
   "restore ordinary gloves after riding with Outrider's Gloves")
 assert(Trink:RidingGearCandidates(10)[1].link == plain.link,
-  "prefer Outrider's built-in 5% over a 2% enchant on another pair")
+  "two bagged pairs tie with Carrot alone, so keep the first")
 equipment[10], bags[4] = ridingGloves, ordinaryGloves
 status, count, total, details = Trink:RidingGearStatus()
 assert(details.ridingSkill.equipped and details.outrider.bagSlot == 3 and count == 1,
-  "report the worn enchant separately from the better gloves in the bags")
+  "report both glove options in a single slot")
+local beforeTie = #swaps
 mounted = true
 Trink:EvaluateRidingGear()
 advance(2)
-assert(equipment[10] == plain and bags[3] == ridingGloves)
+assert(equipment[10] == ridingGloves and bags[3] == plain and #swaps == beforeTie,
+  "Carrot + Riding Skill ties the built-in 5%, so keep the worn enchant")
 mounted = false
 Trink:EvaluateRidingGear()
 advance(2)
-assert(equipment[10] == ridingGloves and bags[3] == plain, "restore the player's enchanted gloves")
-equipment[10], bags[4] = ordinaryGloves, ridingGloves
-bags[5], bags[6] = enchanted, spurredBoots
+assert(#swaps == beforeTie and not TrinkDB.ridingGearState.managed[10])
+equipment[10] = ordinaryGloves
+bags[4], bags[5] = enchanted, spurredBoots
 status, count, total, details = Trink:RidingGearStatus()
-assert(status == "all" and count == 2 and total == 2 and details[10].bagSlot == 5
-  and details.outrider == details[10] and details.ridingSkill == details[10],
-  "count a single hand slot and prefer bound enchanted Outrider's Gloves")
+assert(status == "all" and count == 2 and total == 2 and details[10].bagSlot == 4
+  and details.outrider == details[10] and not details.ridingSkill,
+  "enchanted Outriders are one pair, with the better of +5 or the conventional stack")
 mounted = true
 Trink:EvaluateRidingGear()
 advance(2)
 assert(equipment[10] == enchanted and equipment[8] == spurredBoots and bags[1] == saleable,
   "equip the exact bound copy even when an unbound copy has the same link")
+mounted = false
+Trink:EvaluateRidingGear()
+advance(2)
+
+-- Start with the original pair in the hand slot. Only the bound copy may
+-- be restored, even if a tradeable copy has an identical link.
+local tradeable = { id = 287010, link = plain.link, bound = false }
+equipment = { [8] = spurredBoots, [10] = plain, [14] = carrot }
+bags, mounted, swaps = { tradeable, ridingGloves }, true, {}
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and bags[2] == plain and #swaps == 1,
+  "Carrot + Spurs + Riding Skill gives 9 rather than 7 with plain Outriders")
+mounted = false
+plain.bound = nil
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and #swaps == 1 and TrinkDB.ridingGearState.managed[10],
+  "defer restoration if the original binding is unknown")
+plain.bound = true
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and bags[1] == tradeable and #swaps == 2,
+  "restore the bound original and leave the tradeable copy untouched")
+
+equipment = { [8] = spurredBoots, [10] = ordinaryGloves, [13] = carrot }
+bags, mounted, swaps = { plain }, true, {}
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ordinaryGloves and #swaps == 0,
+  "avoid swapping ordinary gloves for a 5% bonus when Carrot and Spurs already give 7%")
+mounted = false
+Trink:EvaluateRidingGear()
+
+-- Re-evaluate already managed gloves after a boot upgrade during the ride.
+equipment = { [8] = ordinaryBoots, [10] = ordinaryGloves, [13] = carrot }
+bags, mounted, swaps = { plain }, true, {}
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain)
+bags[2], bags[3] = ridingGloves, spurredBoots
+gearFrame.scripts.OnEvent(gearFrame, "BAG_UPDATE_DELAYED")
+advance(2)
+assert(equipment[10] == ridingGloves and equipment[8] == spurredBoots and #swaps == 3
+  and TrinkDB.ridingGearState.managed[10].baselineKey == ordinaryGloves.link,
+  "choose the faster enchant after equipping Spurs without losing the original gloves")
+mounted = false
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ordinaryGloves and equipment[8] == ordinaryBoots and #swaps == 5)
+
+local area = "Elwynn Forest"
+GetZoneText = function() return area end
+Trink.Environment = function(_, zone) return { desert = zone == "Tanaris" } end
+local rose = { id = 274648, link = "item:274648:0" }
+equipment = { [8] = ordinaryBoots, [10] = plain, [14] = rose }
+bags, mounted, swaps = { ridingGloves }, true, {}
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and #swaps == 0, "outside a desert, 5 beats 2")
+area = "Tanaris"
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and #swaps == 1, "Rose and Riding Skill give 9 in a desert")
+area = "Elwynn Forest"
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and #swaps == 2 and not TrinkDB.ridingGearState.managed[10],
+  "choosing the original pair mid-ride clears management")
+equipment[10], bags[1] = ridingGloves, plain
+gearFrame.scripts.OnEvent(gearFrame, "PLAYER_EQUIPMENT_CHANGED", 10)
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and #swaps == 2, "respect manual glove swaps")
+equipment[13], equipment[14] = rose, otherTrinket
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and #swaps == 3, "a trinket change re-enables automatic choice")
+equipment[14] = carrot
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == plain and #swaps == 3, "keep the worn pair on a new tie")
+area = "Tanaris"
+assert(Trink:RidingBonuses(rose.id, carrot.id, true, area) == 14)
+Trink:EvaluateRidingGear()
+advance(2)
+assert(equipment[10] == ridingGloves and #swaps == 4,
+  "the active Rose in the other slot breaks the tie")
+mounted = false
+Trink:EvaluateRidingGear()
+Trink.Environment, GetZoneText = nil, nil
 UnitClass, UnitLevel = oldClass, oldLevel
 issecretvalue = oldSecret
 `, "Outrider's Gloves selection and restoration");
