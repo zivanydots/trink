@@ -279,7 +279,8 @@ end
 
 local function Choice(bag, index)
     local id = Public(C_Container.GetContainerItemID(bag, index))
-    if not id or not Trink:IsTrinket(id) or id == Public(GetInventoryItemID("player", 13))
+    if not id or not Trink:IsTrinket(id) or not Trink:CanUseBagTrinket(bag, index, id)
+        or id == Public(GetInventoryItemID("player", 13))
         or id == Public(GetInventoryItemID("player", 14)) then return end
     local spell = UseSpell(id, true)
     if not spell then return end

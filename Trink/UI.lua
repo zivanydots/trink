@@ -103,7 +103,7 @@ local EXTRA_LABELS = { raid = "Raids", dungeon = "Dungeons",
 local BIOME_LABELS = {}
 for _, biome in ipairs(Trink.BIOMES) do BIOME_LABELS[biome.key] = biome.label end
 
-local panel, scroll, content, message, autoToggle, saveButton, emptyLabel, setupSeparator
+local panel, scroll, content, message, autoToggle, saveButton, emptyLabel
 local ruleEditor
 local savePrompt
 local overrideHeading, overrideDivider, overrideBlocker, defaultDivider, listBacking
@@ -115,7 +115,7 @@ local MIN_WINDOW_WIDTH = 766
 local BASE_ROW_WIDTH = MIN_WINDOW_WIDTH - 94
 local ROW_HEIGHT, ROW_STEP = 40, 42
 local DROP_HINT_HEIGHT = 30
-local HEADER_SHIFT = 64
+local TABS_TOP = 108
 local GENERIC_TRINKET_ICON = "Interface\\Icons\\INV_Jewelry_Trinket_01"
 local scanTooltip
 local SetDefaultFromCursor, ShowMessage, FinishRowDrag, dragSource
@@ -184,6 +184,15 @@ local function AddActionHint(widget, title, action)
 end
 Trink.AddActionHint = AddActionHint
 
+-- Let scrollable children handle the wheel first. The window catches the
+-- remaining input so scrolling over a gap cannot trigger a WoW binding.
+function Trink:CaptureOptionsWheel(window)
+    window:EnableMouseWheel(true)
+    if not window:GetScript("OnMouseWheel") then
+        window:SetScript("OnMouseWheel", function() end)
+    end
+end
+
 local function MakeHeaderPortrait(parent)
     local frame = CreateFrame("Frame", nil, parent)
     frame:SetSize(76, 76)
@@ -218,7 +227,7 @@ local function CleanseInfo(id)
 end
 
 local function SavedBuffRagRuleEnabled(id)
-    if not TrinkDB or TrinkDB.enabled == false then return false end
+    if not TrinkDB or not Trink:AutoTrinketsEnabled(TrinkDB) then return false end
     for _, saved in ipairs(TrinkDB.items or {}) do
         if saved.id == id and saved.enabled ~= false then return true end
     end
@@ -235,7 +244,7 @@ local function BuffRagBadgeState(entry, defaultSlot)
     end
     if not BuffRag.db or not BuffRag.db.enabled then return "disabled" end
     if not defaultSlot and not entry.enabled then return "row-off" end
-    if not Trink.db.enabled then return "auto-off" end
+    if not Trink:AutoTrinketsEnabled() then return "auto-off" end
     if not Trink:ItemAvailable(entry.id) then return "not-carried" end
     if defaultSlot then
         if not TrinkDB or not TrinkDB.defaults or TrinkDB.defaults[defaultSlot] ~= entry.id then
@@ -267,65 +276,85 @@ local function ShowBuffRagBadgeTooltip(owner, entry, defaultSlot)
             or state == "incompatible" and "Update Buff Rag to enable this integration."
             or state == "disabled" and "Enable Buff Rag to use this feature."
             or state == "row-off" and "Enable this trinket and save to activate this link."
-            or state == "auto-off" and "Turn on auto-equip rules and save to activate this link."
+            or state == "auto-off" and (Trink.db.enabled and "Turn on Auto-equip trinkets and save."
+                or "Resume auto-equip to activate this link.")
             or state == "not-carried" and "Equip this trinket or keep it in your bags."
             or "Save your Trink changes to activate this link.")
     end
     GameTooltip:Show()
 end
 
-local function PaintRidingGearBadge(badge, id, sourceEnabled)
-    badge.sourceID = id
-    badge.sourceEnabled = sourceEnabled ~= false
-    local show = badge.sourceEnabled and Trink:IsRidingTrinket(id)
-    badge:SetShown(show)
-    if not show then return end
-    local state = Trink.RidingGearStatus and Trink:RidingGearStatus() or "none"
-    local r, g, b = .55, .55, .55
-    if state == "some" then r, g, b = 1, .7, .15
-    elseif state == "all" then r, g, b = 1, .82, 0 end
-    badge.text:SetTextColor(r, g, b, 1)
-    badge.gearState = state
-end
-
-local function ShowRidingGearTooltip(owner)
-    local _, count, total, details
-    if Trink.RidingGearStatus then
-        _, count, total, details = Trink:RidingGearStatus()
-    end
-    count, total, details = count or 0, total or 2, details or {}
+local function ShowLinkedItems(owner)
+    local gear = owner.gear
+    if not gear or dragSource then return end
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Riding gear (" .. count .. "/" .. total .. " slots ready)", 1, .82, 0)
-    local function line(icon, label, status)
-        GameTooltip:AddLine("|T" .. icon .. ":28:28:0:-6|t  " .. label .. "\n          " .. status, 1, 1, 1, true)
-        GameTooltip:AddLine(" ", 1, 1, 1)
+    GameTooltip:SetText(owner.heading, 1, .82, 0)
+    local summary = gear.hint
+    if not summary then
+        if gear.state == "ready" then
+            local count = 0
+            for _, item in ipairs(gear) do
+                if item.active then count = count + 1 end
+            end
+            local subject = owner.gearLink and "this gear" or count == 1 and "this trinket" or "these trinkets"
+            if count < #gear then
+                subject = count == 1 and "the highlighted item" or "the highlighted items"
+            end
+            summary = "Trink will equip " .. subject .. " with " .. gear.partner:gsub("|", "||") .. "."
+        else
+            summary = "Trink picks the fastest available combination."
+        end
     end
-    local function status(item)
-        if not item then return "Not found" end
-        local name = tostring(item.name or "Riding item"):gsub("|", "||")
-        return "|cff1eff00" .. name .. "|r" .. (item.equipped and " (equipped)" or " (in bags)")
-    end
-    local gloves = details.showOutrider and details.outrider
-    local showLeather = gloves or (details.showOutrider and details.unboundOutrider)
-    if showLeather then
-        local icon = gloves and gloves.icon or "Interface\\Icons\\INV_Gauntlets_19"
-        local state = gloves and (gloves.equipped and "Equipped" or "In bags")
-            or "In bags (equip once to bind)"
-        line(icon, "Outrider's Gloves (+5%)", gloves and "|cff1eff00" .. state .. "|r" or state)
-    end
-    if details.ridingSkill or not showLeather then
-        local label = showLeather and "or Riding Skill (+2%)" or "Enchant Gloves - Riding Skill"
-        if details.showOutrider and not details.ridingSkill then label = "Outrider's Gloves or Riding Skill" end
-        line("Interface\\Icons\\spell_holy_greaterheal", label, status(details.ridingSkill))
-    end
-    line("Interface\\Icons\\ability_rogue_sprint", "Mithril Spurs", status(details[8]))
-    GameTooltip:AddLine(Trink.db.travelMount == false and "Enable Riding in Settings > Travel Gear."
-        or "Trink equips riding gear when you mount.", 1, 1, 1, true)
-    if gloves then
-        GameTooltip:AddLine("Trink picks the faster combination and keeps your gloves on a tie.", 1, 1, 1, true)
-        GameTooltip:AddLine("The 5% bonus doesn't stack with other riding bonuses.", 1, 1, 1, true)
+    GameTooltip:AddLine(summary, 1, 1, 1, true)
+    for _, item in ipairs(gear) do
+        local icon = item.icon
+        if issecretvalue and issecretvalue(icon) then icon = nil end
+        local label = "|T" .. (icon or 134400) .. ":18:18|t " .. item.name:gsub("|", "||")
+        if item.enchant then label = label .. " (" .. item.enchant .. ")" end
+        if item.active then
+            GameTooltip:AddDoubleLine(label, item.status, 1, 1, 1, .47, .93, .46)
+        else
+            GameTooltip:AddDoubleLine(label, item.status, .65, .65, .65, .65, .65, .65)
+        end
     end
     GameTooltip:Show()
+end
+
+local function SetLinkedItems(badge, info)
+    badge.gear, badge.gearState = info, info and info.state
+    if not info then badge:Hide(); return end
+    local ready = info.state == "ready"
+    badge.icon:SetDesaturated(not ready)
+    badge.icon:SetAlpha(ready and 1 or .6)
+    badge:Show()
+    if GameTooltip:GetOwner() == badge and GameTooltip:IsShown() then ShowLinkedItems(badge) end
+end
+
+local function LinkedBadge(parent, kind)
+    local badge = CreateFrame("Frame", nil, parent)
+    badge:SetSize(18, 18)
+    badge:SetFrameLevel(parent:GetFrameLevel() + 2)
+    badge:EnableMouse(true)
+    badge.gearLink = kind == "gear"
+    -- INV_Boots_02 and Spell_Shadow_UnstableAfllictions.
+    local iconID = badge.gearLink and 132536 or 136229
+    -- The tooltip header enlarges inline textures. 22 here matches the rule editor's 28-unit icon.
+    badge.heading = "|T" .. iconID .. ":22:22|t  " .. (badge.gearLink and "Travel Gear" or "Travel trinkets")
+    badge.SetLinkedItems = SetLinkedItems
+    badge.icon = badge:CreateTexture(nil, "ARTWORK")
+    badge.icon:SetTexture(iconID)
+    badge.icon:SetSize(16, 16)
+    badge.icon:SetPoint("CENTER", badge, "CENTER")
+    badge.icon:SetTexCoord(.055, .945, .055, .945)
+    badge:SetScript("OnEnter", ShowLinkedItems)
+    badge:SetScript("OnLeave", HideOwnedTooltip)
+    badge:SetScript("OnHide", HideOwnedTooltip)
+    badge:Hide()
+    return badge
+end
+
+local function PaintTravelGearBadge(badge, id, travel, rule)
+    badge:SetLinkedItems(travel and Trink:TravelBadgeStatus(travel, id, rule) or nil)
 end
 
 local function MakeHoverGlow(parent, icon, size)
@@ -534,11 +563,10 @@ local function ReplacementChoices(db, id, other)
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for index = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local item = C_Container.GetContainerItemID(bag, index)
-            if not (issecretvalue and issecretvalue(item)) and item and not seen[item] then
+            if not (issecretvalue and issecretvalue(item)) and item and not seen[item]
+                and Trink:IsTrinket(item) and Trink:CanUseBagTrinket(bag, index, item) then
                 seen[item] = true
-                if Trink:IsTrinket(item) then
-                    choices[#choices + 1] = { value = item, label = ReplacementName(item) }
-                end
+                choices[#choices + 1] = { value = item, label = ReplacementName(item) }
             end
         end
     end
@@ -546,7 +574,8 @@ local function ReplacementChoices(db, id, other)
     local saved = db.cooldownReplacements[id]
     if saved and not seen[saved] then
         -- Keep the saved choice visible while it is worn or stored elsewhere.
-        local suffix = Trink:ItemAvailable(saved) and " (equipped)" or " (not carried)"
+        local suffix = Trink:ItemAvailable(saved) and " (equipped)"
+            or Trink:UnboundTrinket(saved) and " (unbound)" or " (not carried)"
         table.insert(choices, 1, { value = saved, label = ReplacementName(saved) .. suffix })
     end
     for _, choice in ipairs(choices) do
@@ -693,7 +722,7 @@ end
 -- While a backup is worn, edit the original trinket's choice for this slot.
 local function BarCooldownSource(slot)
     local db = Trink.db
-    if not db or not db.enabled or not db.cooldownReplacements or Trink:OnUsePick(slot)
+    if not db or not Trink:AutoTrinketsEnabled(db) or not db.cooldownReplacements or Trink:OnUsePick(slot)
         or (db.suspend and db.suspend[slot]) then return end
     local id = GetInventoryItemID("player", slot)
     if (issecretvalue and issecretvalue(id)) or not id then return end
@@ -797,6 +826,40 @@ local function MakeDropOutline(target)
     target.dropOutline = outline
 end
 
+local function BindButton(parent, onClick)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(128, 16)
+    button:RegisterForClicks("LeftButtonUp")
+    local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    label:SetAllPoints(button)
+    label:SetJustifyH("LEFT")
+    label:SetText("Equip once to bind")
+    local function reset() label:SetTextColor(.45, .8, 1) end
+    reset()
+    button:SetScript("OnEnter", function() label:SetTextColor(1, .82, 0) end)
+    button:SetScript("OnLeave", reset)
+    button:SetScript("OnHide", reset)
+    AddActionHint(button, "Equip once to bind",
+        "Click to equip this item. Confirm the bind in WoW and Trink will put your original item back on.")
+    button:SetScript("OnClick", function(self)
+        if not self:IsShown() or dragSource or GetCursorInfo() then return end
+        HideOwnedTooltip(self)
+        onClick(self)
+    end)
+    button:Hide()
+    return button
+end
+
+local function BindTrinket(id, slot)
+    local item = id and Trink:UnboundTrinket(id)
+    if not item then
+        Trink:RefreshPanel()
+        return
+    end
+    local _, reason = Trink:BindOnce(item, slot)
+    ShowMessage(reason)
+end
+
 local function MakeDefaultPreview(parent, slot)
     local preview = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     preview.slot = slot
@@ -809,6 +872,8 @@ local function MakeDefaultPreview(parent, slot)
     })
     preview:SetBackdropColor(.05, .05, .09, .98)
     preview:SetBackdropBorderColor(.55, .55, .6, 1)
+    preview.bindButton = BindButton(preview, function() BindTrinket(preview.itemID, slot) end)
+    preview.bindButton:SetPoint("BOTTOMLEFT", preview, "TOPLEFT", 52, 1)
     preview:EnableMouse(true)
     preview:SetScript("OnEnter", function(self)
         if dragSource or not self.itemID then return end
@@ -819,7 +884,7 @@ local function MakeDefaultPreview(parent, slot)
         TooltipAction(BagsOnly() and "Left-click to toggle bags only."
             or "Left-click to toggle character sheet and bags.", hasSwap)
         TooltipAction("Right-click for trinket options.")
-        TooltipAction("Drag to My trinkets or the other default slot.")
+        TooltipAction("Drag to Active Trinkets or the other default slot.")
         GameTooltip:Show()
     end)
     preview:SetScript("OnLeave", function(self)
@@ -868,17 +933,7 @@ local function MakeDefaultPreview(parent, slot)
     end)
     preview.link:SetScript("OnLeave", function() GameTooltip:Hide() end)
     preview.link:Hide()
-    preview.ride = CreateFrame("Frame", nil, preview)
-    preview.ride:SetSize(18, 18)
-    preview.ride:SetPoint("TOPRIGHT", preview.icon, "TOPLEFT", -6, -6)
-    preview.ride:SetFrameLevel(preview:GetFrameLevel() + 2)
-    preview.ride:EnableMouse(true)
-    preview.ride.text = preview.ride:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    preview.ride.text:SetAllPoints(preview.ride)
-    preview.ride.text:SetText("RG")
-    preview.ride:SetScript("OnEnter", ShowRidingGearTooltip)
-    preview.ride:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    preview.ride:Hide()
+    preview.ride = LinkedBadge(preview, "gear")
     preview.emptyLabel = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     preview.emptyLabel:SetPoint("TOP", preview, "TOP", 0, -31)
     preview.emptyLabel:SetText("Drop a trinket here")
@@ -923,10 +978,13 @@ local function MakeDefaultPreview(parent, slot)
     return preview
 end
 
-local function RefreshDefaultPreview(preview, id)
+local function RefreshDefaultPreview(preview, id, travel)
     local changed = preview.itemID ~= id
     preview.itemID = id
-    preview.available = not id or Trink:ItemAvailable(id)
+    local unbound = id and Trink:UnboundTrinket(id) ~= nil
+    preview.bindButton:SetShown(unbound or false)
+    preview.available = not id or unbound or Trink:ItemAvailable(id)
+    defaultLabels[preview.slot]:SetText("Slot " .. (preview.slot - 12) .. (preview.available and "" or " - Not carried"))
     preview:SetAlpha(preview.available and 1 or .55)
     preview.emptyLabel:SetShown(not id)
     preview.emptyButton:SetShown(not id)
@@ -934,7 +992,7 @@ local function RefreshDefaultPreview(preview, id)
     preview.icon:SetTexture(id and (C_Item.GetItemIconByID(id) or GENERIC_TRINKET_ICON) or GENERIC_TRINKET_ICON)
     PaintBuffRagBadge(preview.link,
         id and BuffRagBadgeState({ id = id, enabled = true }, preview.slot) or nil)
-    PaintRidingGearBadge(preview.ride, id, true)
+    PaintTravelGearBadge(preview.ride, id, travel)
     preview.ride:ClearAllPoints()
     if preview.link:IsShown() then
         preview.ride:SetPoint("TOPRIGHT", preview.link, "TOPLEFT", -2, 0)
@@ -1141,12 +1199,7 @@ function Trink:BankFeedback(value)
     ShowMessage(value)
 end
 
-local function CopyTable(source)
-    if type(source) ~= "table" then return source end
-    local result = {}
-    for key, value in pairs(source) do result[key] = CopyTable(value) end
-    return result
-end
+local CopyTable = Trink.CopyConfig
 
 local function SameValue(left, right)
     if type(left) ~= type(right) then return false end
@@ -1160,7 +1213,24 @@ local function SameValue(left, right)
     return true
 end
 
-local CONFIG_KEYS = { "enabled", "defaults", "defaultRules", "items", "hiddenSpeedItems", "defaultCooldowns", "cooldownReplacements", "favourites" }
+local CONFIG_KEYS = { "autoTrinkets", "defaults", "defaultRules", "items", "ignoredTrinkets", "bindingTrinkets",
+    "hiddenSpeedItems", "defaultCooldowns",
+    "cooldownReplacements", "favourites", "travelRun", "travelSwim", "travelMount", "travelDelay", "travelItems" }
+
+function Trink:TravelChanged(controlsOnly)
+    if not controlsOnly then
+        self:InvalidateTravelGear()
+        self:InvalidateTravelBank()
+    end
+    self:RefreshPanel()
+    self:Schedule(0)
+end
+
+function Trink:RefreshTravelPanel()
+    if panel and panel:IsShown() and self.editingOptions and not InCombatLockdown() then
+        self:RefreshPanel()
+    end
+end
 
 function Trink:OptionsDirty()
     if not self.editingOptions then return false end
@@ -1182,18 +1252,25 @@ function Trink:BeginOptions()
     -- Seed the saved state before copying the editable draft. Reopening an
     -- intentionally empty slot (including after an upgrade) must stay empty.
     local defaults = TrinkDB.defaults
-    self.firstSetup = TrinkDB.firstOpenPending == true and not next(defaults) and not next(TrinkDB.items)
-    TrinkDB.firstOpenPending = nil
-    if self.firstSetup then
+    local firstSetup = TrinkDB.firstOpenPending == true and not next(defaults)
+        and (not next(TrinkDB.items) or TrinkDB.bankBeforeSetup)
+    TrinkDB.firstOpenPending, TrinkDB.bankBeforeSetup = nil, nil
+    if firstSetup then
+        local listed = {}
+        for _, entry in ipairs(TrinkDB.items) do listed[entry.id] = true end
         for _, slot in ipairs({ 13, 14 }) do
             local id = GetInventoryItemID("player", slot)
             if not (issecretvalue and issecretvalue(id)) and type(id) == "number"
-                and id > 0 and (slot == 13 or id ~= defaults[13]) then
+                and id > 0 and not listed[id] and (slot == 13 or id ~= defaults[13]) then
                 defaults[slot] = id
             end
         end
     end
+    self:DiscoverTrinkets()
     local draft = {}
+    TrinkDB.travelItems = TrinkDB.travelItems or {}
+    TrinkDB.travelRun, TrinkDB.travelSwim = TrinkDB.travelRun == true, TrinkDB.travelSwim == true
+    TrinkDB.travelDelay = self:MovementDelay(TrinkDB.travelDelay)
     for key, value in pairs(TrinkDB) do draft[key] = value end
     for _, key in ipairs(CONFIG_KEYS) do draft[key] = CopyTable(TrinkDB[key]) end
     draft.windowPosition = CopyTable(TrinkDB.windowPosition)
@@ -1221,13 +1298,14 @@ end
 function Trink:FinishOptions(save)
     if InCombatLockdown() then return false end
     if save and not self:SaveOptions() then return false end
-    self.firstSetup = nil
     if self.editingOptions then
         -- Window placement persists even when rule edits are discarded, as in Buff Rag.
         TrinkDB.windowWidth, TrinkDB.windowHeight = self.db.windowWidth, self.db.windowHeight
         TrinkDB.windowPosition = CopyTable(self.db.windowPosition)
         self.db = TrinkDB
         self.editingOptions = false
+        if self.InvalidateTravelGear then self:InvalidateTravelGear() end
+        if self.InvalidateTravelBank then self:InvalidateTravelBank() end
         if self.UpdateBarSpeed then self:UpdateBarSpeed() end
     end
     self.resumePanelAfterCombat = nil
@@ -1330,40 +1408,75 @@ local function RevealLastActive()
     end
 end
 
-local function AddToActive(id)
-    local ok, reason = Trink:AddItem(id)
+local function AddToActive(id, link, guid)
+    local ok, reason = Trink:AddItem(id, link, guid)
     ShowMessage(reason or "Trinket added. Click Save to keep it.")
     if ok then RevealLastActive() end
     return ok
 end
 
-local function AddFromCursor()
-    local kind, id = GetCursorInfo()
-    if kind == "item" and AddToActive(id) then ClearCursor() end
+local function CursorItem(gear)
+    local kind, id, link = GetCursorInfo()
+    if (issecretvalue and (issecretvalue(kind) or issecretvalue(id))) or kind ~= "item" or not id then return end
+    local location = C_Cursor and C_Cursor.GetCursorItem and C_Cursor.GetCursorItem()
+    if issecretvalue and issecretvalue(location) then location = nil end
+    local guid
+    if location and C_Item.GetItemGUID and (not location.IsValid or location:IsValid()) then
+        guid = C_Item.GetItemGUID(location)
+    end
+    if issecretvalue and issecretvalue(link) then link = nil end
+    if issecretvalue and issecretvalue(guid) then guid = nil end
+    -- Keep the physical identity, then return the item to its bag before
+    -- checking its binding or rescanning gear. Leave invalid trinket drops alone.
+    local returned = gear or ((link or guid) and Trink:IsTrinket(id))
+    if returned then ClearCursor() end
+    return id, link, guid, returned
 end
 
-local function AssignDefault(slot, id)
-    local ok, reason, displaced = Trink:SetDefault(slot, id)
+local function AddFromCursor()
+    local id, link, guid, returned = CursorItem(listView == "gear")
+    if not id then return end
+    if listView ~= "gear" then
+        if AddToActive(id, link, guid) and not returned then ClearCursor() end
+        return
+    end
+    local ok, reason, key = Trink:AddTravelGear(id, link, guid)
+    ShowMessage(reason or (ok and "Gear added. Click Save to keep it."))
+    if not ok or not key then return end
+    for i, row in ipairs(panel.gearRows) do
+        if row:IsShown() and row.gear.gearKey == key then
+            local top = (i - 1) * ROW_STEP
+            local bottom = top + ROW_STEP - panel.listViewportHeight
+            if scroll.UpdateScrollChildRect then scroll:UpdateScrollChildRect() end
+            scroll:SetVerticalScroll(math.max(bottom, math.min(top, scroll:GetVerticalScroll())))
+            break
+        end
+    end
+end
+
+local function AssignDefault(slot, id, link, guid)
+    local ok, reason, displaced = Trink:SetDefault(slot, id, link, guid)
     if displaced then
         if listView == "enabled" then RevealLastActive() end
-        reason = ReplacementName(displaced) .. " moved to the bottom of Active."
+        reason = ReplacementName(displaced) .. " moved to the bottom of Active Trinkets."
     end
     ShowMessage(reason or "")
     return ok
 end
 
 SetDefaultFromCursor = function(slot, captureEquipped)
-    local kind, id = GetCursorInfo()
-    if kind == "item" then
-        if AssignDefault(slot, id) then ClearCursor() end
-    elseif captureEquipped then
+    local id, link, guid, returned = CursorItem()
+    if id then
+        if AssignDefault(slot, id, link, guid) and not returned then ClearCursor() end
+    elseif captureEquipped and not GetCursorInfo() then
         local equipped = GetInventoryItemID("player", slot)
         if issecretvalue and issecretvalue(equipped) then return end
         -- An equipped item may be a temporary override. Only an explicit drag
         -- should move a saved rule into a default slot.
         for _, entry in ipairs(Trink.db.items) do
             if entry.id == equipped then
-                ShowMessage("Already in My trinkets. Drag its row here to move it to this slot.")
+                ShowMessage(entry.enabled and "Already in Active Trinkets. Drag its row here to move it to this slot."
+                    or "Enable this trinket on the Disabled tab first.")
                 return
             end
         end
@@ -1410,12 +1523,12 @@ local function LocationChoices(entry, mode, parkedPlaces)
     local limits = placesOnly or PlacesRestrictRule(entry)
     local options = {}
     if not placesOnly then
-        options[1] = { value = "any", label = player and "All zones" or limits and "Anywhere" or "No extra locations" }
+        options[1] = { value = "any", label = "No extra locations" }
     end
     options[#options + 1] = { value = "include",
         label = player and "Only in selected zones" or limits and "Only in selected locations" or "Also in selected locations" }
     options[#options + 1] = { value = "exclude",
-        label = player and "All except selected zones" or limits and "Everywhere except selected locations" or "Except in selected locations" }
+        label = player and "Except in selected zones" or "Except in selected locations" }
     if mode == "mixed" or #(parkedPlaces or entry.extraPlaces or {}) > 0 then
         options[#options + 1] = { value = "mixed", label = player and "Include and exclude zones" or "Include and exclude locations" }
     end
@@ -1777,6 +1890,12 @@ local function PaintRule(row)
     end
 end
 
+-- Keep the rule's full layout width, but leave the space after its text draggable.
+local function UpdateRuleHitArea(row)
+    local textWidth = math.max(row.condition:GetUnboundedStringWidth(), row.detail:GetUnboundedStringWidth())
+    row.rule:SetHitRectInsets(0, math.max(0, row.rule:GetWidth() - math.ceil(textWidth) - 4), 0, 0)
+end
+
 local function UpdateRuleSummary(row, entry)
     local title, detail = ConditionSummary(entry)
     if entry.recoverOnBankOpen and Trink:ItemLocation(entry.id) == "In bank" then
@@ -1873,7 +1992,11 @@ local function CreateMovementSlider(editor)
         editor:RefreshSummary()
         -- Update only the edited row while dragging, without rescanning the bags.
         for _, row in ipairs(rows) do
-            if row.index == editor.index then UpdateRuleSummary(row, entry); break end
+            if row.index == editor.index then
+                UpdateRuleSummary(row, entry)
+                UpdateRuleHitArea(row)
+                break
+            end
         end
         Trink:UpdateSaveButton()
         Trink:Schedule()
@@ -2052,6 +2175,7 @@ end
 local function OpenRuleEditor(row)
     local entry = Trink.db.items[row.index]
     if not entry then return end
+    if panel.gearRows and panel.gearRows.editor then panel.gearRows.editor:Hide() end
     if not ruleEditor then
         local editor = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
         editor:SetSize(492, 330)
@@ -2065,6 +2189,7 @@ local function OpenRuleEditor(row)
         editor:SetBackdropColor(.07, .07, .07, 1)
         editor:SetBackdropBorderColor(.44, .37, .23, 1)
         editor:EnableMouse(true)
+        Trink:CaptureOptionsWheel(editor)
         editor:SetMovable(true)
         editor:RegisterForDrag("LeftButton")
         editor:SetScript("OnDragStart", function(self)
@@ -2308,7 +2433,7 @@ local function OpenRuleEditor(row)
             ChooseFromMenu(self, "Where", LocationChoices(current, mode, editor.parkedPlaces), mode, function(value)
                 if not CanEditRule(editor, current) or environment ~= current.environment
                     or editor.mode ~= mode or value == mode then return end
-                -- Anywhere clears the draft limits. Keep them available if the
+                -- No extra locations clears the draft list. Keep it available if the
                 -- player switches back before leaving this editor.
                 local places = editor.parkedPlaces or current.extraPlaces or {}
                 if #places > 0 then
@@ -2450,6 +2575,7 @@ local function OpenRuleEditor(row)
         editor.extraNegativeLabel:SetText("Exclude")
         AddActionHint(editor.extraNegative, "Exclude", "Prevent this trinket from equipping in the selected location.")
         local suggestions = CreateFrame("Frame", nil, editor, "BackdropTemplate")
+        Trink:CaptureOptionsWheel(suggestions)
         suggestions:SetSize(298, 8)
         suggestions:SetFrameLevel(editor:GetFrameLevel() + 15)
         suggestions:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
@@ -2915,6 +3041,21 @@ local function OpenRuleEditor(row)
     ruleEditor:Raise()
 end
 
+function Trink:OpenTravelTrinket(id)
+    if not panel or not panel:IsShown() or InCombatLockdown() or self.bankTransfer then return end
+    for index, entry in ipairs(self.db.items) do
+        if id == entry.id then OpenRuleEditor({ index = index }); return end
+    end
+    for _, slot in ipairs({13, 14}) do
+        if id == self.db.defaults[slot] then
+            overrideTabs.enabled:GetScript("OnClick")(overrideTabs.enabled)
+            OpenDefaultMenu(defaultPreviews[slot])
+            return
+        end
+    end
+    ShowMessage("Add " .. ReplacementName(id) .. " to Active Trinkets to edit its rule.")
+end
+
 local dragPreview, dragMarker, dragDestination
 
 local function ContainsCursor(frame, cursorX, cursorY)
@@ -2926,7 +3067,7 @@ local function ContainsCursor(frame, cursorX, cursorY)
 end
 
 local function DefaultDragTarget(cursorX, cursorY)
-    if ContainsCursor(scroll, cursorX, cursorY) then return nil end
+    if listView ~= "enabled" or ContainsCursor(scroll, cursorX, cursorY) then return nil end
     for _, slot in ipairs({ 13, 14 }) do
         if ContainsCursor(defaultPreviews[slot], cursorX, cursorY) then return slot end
     end
@@ -2979,7 +3120,7 @@ local function UpdateRowDrag(_, elapsed)
     end
     if dragSource.slot then
         -- Defaults always append, including drops on the footer or empty list.
-        dragDestination = not targetSlot and Trink.db.enabled and ContainsCursor(listBacking, cursorX, cursorY)
+        dragDestination = not targetSlot and Trink:AutoTrinketsEnabled() and ContainsCursor(listBacking, cursorX, cursorY)
         listBacking.dropOutline:SetShown(dragDestination)
         return
     end
@@ -2994,11 +3135,11 @@ local function UpdateRowDrag(_, elapsed)
     end
     local count = #VisibleIndices()
     local boundary = math.max(0, math.min(count,
-        math.floor((content:GetTop() - y) / ROW_STEP + .5)))
+        math.floor((content:GetTop() - y - (panel.trinketOffset or 0)) / ROW_STEP + .5)))
     local before = boundary + 1
     dragDestination = math.max(1, math.min(count, before - (dragSource.display < before and 1 or 0)))
     dragMarker:ClearAllPoints()
-    dragMarker:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -boundary * ROW_STEP)
+    dragMarker:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -boundary * ROW_STEP - (panel.trinketOffset or 0))
     dragMarker:SetWidth(content:GetWidth())
     dragMarker:Show()
 end
@@ -3110,7 +3251,9 @@ local function LayoutRow(row, delta, nameExtra, itemWidth)
     row.rule:SetWidth(ruleWidth)
     row.condition:SetWidth(ruleWidth - 8)
     row.detail:SetWidth(ruleWidth - 8)
+    UpdateRuleHitArea(row)
     local slotLeft = SLOT_LEFT + delta
+    row.dragGap:SetWidth(slotLeft - (listView == "disabled" and 8 or 0) - ITEM_LEFT - itemWidth)
     MoveRowControl(row.slot, row, slotLeft, -8)
     row.bankLocation:ClearAllPoints()
     row.bankLocation:SetPoint("LEFT", row, "LEFT", slotLeft - 8, 0)
@@ -3171,8 +3314,10 @@ local function CreatePanelPrompt(name, title)
     shield:SetFrameStrata("FULLSCREEN_DIALOG")
     shield:SetFrameLevel(panel:GetFrameLevel() + 60)
     shield:EnableMouse(true)
+    Trink:CaptureOptionsWheel(shield)
     shield:Hide()
     local prompt = CreateFrame("Frame", name, panel, "BasicFrameTemplateWithInset")
+    Trink:CaptureOptionsWheel(prompt)
     prompt:SetSize(420, 150)
     prompt:SetPoint("CENTER", panel, "CENTER")
     prompt:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -3198,18 +3343,19 @@ local function CreatePanelPrompt(name, title)
     return prompt
 end
 
-local function RequestRemoval(index)
+local function RequestRemoval(index, gear, gearName, gearEnabled, gearAction)
     if InCombatLockdown() or not Trink.editingOptions or not panel:IsShown()
         or (savePrompt and savePrompt:IsShown()) then return end
     if Trink.bankTransfer then ShowMessage("Wait for the bank transfer to finish."); return end
-    local entry = Trink.db.items[index]
+    local entry = gear or Trink.db.items[index]
     if not entry then return end
     if not Trink.removePrompt then
         local prompt = CreatePanelPrompt("TrinkRemovePrompt", "Remove from Trink")
         local function confirm(disable)
             if not prompt:IsShown() then return end
-            local target, position = prompt.entry, prompt.index
+            local target, position, action = prompt.entry, prompt.index, prompt.gearAction
             prompt:Hide()
+            if action then action(disable); return end
             if InCombatLockdown() or not Trink.editingOptions or not panel:IsShown()
                 or not target or Trink.db.items[position] ~= target then return end
             if Trink.bankTransfer then ShowMessage("Wait for the bank transfer to finish."); return end
@@ -3225,19 +3371,28 @@ local function RequestRemoval(index)
         end
         prompt.remove = prompt:Action("Remove", 20, function() confirm(false) end)
         prompt.disable = prompt:Action("Disable", 152, function() confirm(true) end)
-        prompt:HookScript("OnHide", function(self) self.entry, self.index = nil, nil end)
+        prompt:HookScript("OnHide", function(self) self.entry, self.index, self.gearAction = nil, nil, nil end)
         Trink.removePrompt = prompt
     end
     local prompt = Trink.removePrompt
     if prompt:IsShown() then return end
-    prompt.entry, prompt.index = entry, index
-    prompt.help:SetText("Remove " .. ReplacementName(entry.id) .. " from Trink"
-        .. (entry.enabled and " or disable it and keep its settings?" or "?"))
-    prompt.disable:SetShown(entry.enabled)
-    prompt:SetWidth(entry.enabled and 420 or 288)
+    prompt.entry, prompt.index, prompt.gearAction = entry, index, gearAction
+    local enabled = gear and gearEnabled or not gear and entry.enabled
+    prompt.help:SetText("Remove " .. (gearName or ReplacementName(entry.id)) .. " from Trink"
+        .. (enabled and " or disable it and keep its settings?" or "?"))
+    prompt.disable:SetShown(enabled)
+    prompt:SetWidth(enabled and 420 or 288)
     prompt.cancel:ClearAllPoints()
-    prompt.cancel:SetPoint("BOTTOMLEFT", prompt, "BOTTOMLEFT", entry.enabled and 284 or 152, 18)
+    prompt.cancel:SetPoint("BOTTOMLEFT", prompt, "BOTTOMLEFT", enabled and 284 or 152, 18)
     prompt:Show()
+end
+
+local function ShowRowDragHint(owner)
+    if dragSource or InCombatLockdown() or GetCursorInfo() then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR_RIGHT", 6, 10)
+    GameTooltip:SetText(listView == "disabled" and "Drag to reorder."
+        or "Drag to reorder or move to a default slot.", 1, 1, 1)
+    GameTooltip:Show()
 end
 
 local function MakeRow(index)
@@ -3265,22 +3420,31 @@ local function MakeRow(index)
     row.item:SetPoint("LEFT", row, "LEFT", ITEM_LEFT, 0)
     row.item:EnableMouse(true)
     row.item:SetScript("OnEnter", function(self)
-        if row.link and row.link:IsShown() and row.link:IsMouseOver() then return end
+        if dragSource or (row.link and row.link:IsShown() and row.link:IsMouseOver())
+            or (row.ride and row.ride:IsShown() and row.ride:IsMouseOver()) then return end
         local entry = Trink.db.items[row.index]
         if entry and entry.enabled then PreviewConditionalPair(row, entry) end
+        ShowRowDragHint(self)
     end)
-    row.item:SetScript("OnLeave", function()
+    row.item:SetScript("OnLeave", function(self)
+        HideOwnedTooltip(self)
         if row.item:IsMouseOver() or row.iconHit and row.iconHit:IsMouseOver() then return end
         ClearHoverPreview()
-        if row.link and row.link:IsShown() and row.link:IsMouseOver() then return end
-        GameTooltip:Hide()
     end)
-    row.item:RegisterForDrag("LeftButton")
-    row.item:SetScript("OnDragStart", function() BeginRowDrag(row) end)
-    row.item:SetScript("OnDragStop", FinishRowDrag)
-    row.item:SetScript("OnMouseUp", function(_, button)
-        if button == "LeftButton" then FinishRowDrag() end
-    end)
+    -- The space past the name sits behind badges and the rule's text.
+    row.dragGap = CreateFrame("Frame", nil, row)
+    row.dragGap:SetPoint("TOPLEFT", row.item, "TOPRIGHT")
+    row.dragGap:SetHeight(ROW_HEIGHT)
+    row.dragGap:EnableMouse(true)
+    row.dragGap:SetScript("OnEnter", ShowRowDragHint)
+    row.dragGap:SetScript("OnLeave", HideOwnedTooltip)
+    for _, area in ipairs({ row.item, row.dragGap }) do
+        area:SetScript("OnHide", HideOwnedTooltip)
+        area:RegisterForDrag("LeftButton")
+        area:SetScript("OnDragStart", row:GetScript("OnDragStart"))
+        area:SetScript("OnDragStop", FinishRowDrag)
+        area:SetScript("OnMouseUp", row:GetScript("OnMouseUp"))
+    end
     row:SetScript("OnHide", function()
         if dragSource and dragSource.frame == row then ClearRowDrag() end
         if hoverSource == row then ClearHoverPreview() end
@@ -3292,6 +3456,7 @@ local function MakeRow(index)
     row.icon = row.item:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(28, 28)
     row.icon:SetPoint("LEFT", row.item, "LEFT", 0, 0)
+    row.item:SetHitRectInsets(row.icon:GetWidth(), 0, 0, 0)
     row.hoverGlow = MakeHoverGlow(row.item, row.icon, 28)
     row.iconHit = CreateFrame("Frame", nil, row.item)
     row.iconHit:SetSize(28, 28)
@@ -3299,6 +3464,7 @@ local function MakeRow(index)
     row.iconHit:SetFrameLevel(row.item:GetFrameLevel() + 1)
     row.iconHit:EnableMouse(true)
     row.iconHit:SetScript("OnEnter", function(self)
+        if dragSource then return end
         local entry = Trink.db.items[row.index]
         if not entry then return end
         if entry.enabled and hoverSource ~= row then PreviewConditionalPair(row, entry) end
@@ -3310,6 +3476,8 @@ local function MakeRow(index)
             GameTooltip:AddLine("Disabled — " .. row.bankLocation:GetText(), 1, 1, 1, true)
         elseif entry.recoverOnBankOpen then
             GameTooltip:AddLine("Pickup queued for your next bank visit.", 1, 1, 1, true)
+        elseif row.unbound then
+            GameTooltip:AddLine("Bind this trinket to start using it.", 1, 1, 1, true)
         elseif not row.available then
             GameTooltip:AddLine("Not carried. Equip this trinket or keep it in your bags.", 1, 1, 1, true)
         end
@@ -3337,6 +3505,13 @@ local function MakeRow(index)
     row.name = row.item:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     row.name:SetPoint("LEFT", row.item, "LEFT", 33, 0)
     row.name:SetJustifyH("LEFT")
+    row.bindButton = BindButton(row.item, function()
+        local entry = Trink.db.items[row.index]
+        if entry and entry.enabled then
+            BindTrinket(entry.id, entry.slotMode == "fixed" and entry.slot or nil)
+        end
+    end)
+    row.bindButton:SetPoint("TOPLEFT", row.item, "TOPLEFT", 33, -19)
     row.link = CreateFrame("Frame", nil, row)
     row.link:SetSize(18, 18)
     row.link:SetFrameLevel(row.item:GetFrameLevel() + 2)
@@ -3350,19 +3525,9 @@ local function MakeRow(index)
     end)
     row.link:SetScript("OnLeave", HideOwnedTooltip)
     row.link:SetScript("OnHide", HideOwnedTooltip)
-    row.ride = CreateFrame("Frame", nil, row)
-    row.ride:SetSize(18, 18)
+    row.ride = LinkedBadge(row, "gear")
     row.ride:SetPoint("TOPLEFT", row.item, "TOPRIGHT", 6, -11)
     row.ride:SetFrameLevel(row.item:GetFrameLevel() + 2)
-    row.ride:EnableMouse(true)
-    row.ride.text = row.ride:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.ride.text:SetAllPoints(row.ride)
-    row.ride.text:SetText("RG")
-    row.ride.text:SetJustifyH("LEFT")
-    row.ride:SetScript("OnEnter", ShowRidingGearTooltip)
-    row.ride:SetScript("OnLeave", HideOwnedTooltip)
-    row.ride:SetScript("OnHide", HideOwnedTooltip)
-    row.ride:Hide()
 
     row.enabled = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
     row.enabled:SetSize(22, 22)
@@ -3438,6 +3603,7 @@ local function MakeRow(index)
     -- Both lines share a click target. Dragging must not open the editor on release.
     local rule = CreateFrame("Button", nil, row)
     row.rule = rule
+    rule:SetFrameLevel(row.dragGap:GetFrameLevel() + 1)
     rule:SetHeight(ROW_HEIGHT)
     rule:RegisterForClicks("LeftButtonUp")
     rule:RegisterForDrag("LeftButton")
@@ -3499,6 +3665,8 @@ local function MakeRow(index)
         end
         if row.plannedSlot then
             GameTooltip:AddLine("Planned for Slot " .. (row.plannedSlot - 12) .. ".", 1, 1, 1, true)
+        elseif row.unbound then
+            GameTooltip:AddLine("Bind this trinket to activate its rule.", 1, 1, 1, true)
         elseif not row.available then
             GameTooltip:AddLine("Not carried. This rule is inactive.", 1, 1, 1, true)
         end
@@ -3531,35 +3699,36 @@ end
 local function LayoutPanel()
     local width = panel:GetWidth()
     panel.banner:SetWidth(width - 8)
+    local tabWidth = (width - 48 - 8) / 3
+    for index, view in ipairs({ "enabled", "gear", "disabled" }) do
+        local tab = overrideTabs[view]
+        tab:ClearAllPoints()
+        tab:SetSize(tabWidth, 24)
+        tab:SetPoint("TOPLEFT", panel, "TOPLEFT", 24 + (index - 1) * (tabWidth + 4), -TABS_TOP)
+    end
     local cardWidth = (width - 60) / 2
     for slot, preview in pairs(defaultPreviews) do
         preview:SetWidth(cardWidth)
         preview:ClearAllPoints()
-        preview:SetPoint("TOPLEFT", panel, "TOPLEFT", slot == 13 and 24 or 36 + cardWidth, -100 - HEADER_SHIFT)
+        preview:SetPoint("TOPLEFT", panel, "TOPLEFT", slot == 13 and 24 or 36 + cardWidth, -TABS_TOP - 76)
         local label = defaultLabels[slot]
         if label then
             label:ClearAllPoints()
-            label:SetPoint("TOPLEFT", panel, "TOPLEFT", slot == 13 and 24 or 36 + cardWidth, -84 - HEADER_SHIFT)
+            label:SetPoint("TOPLEFT", panel, "TOPLEFT", slot == 13 and 24 or 36 + cardWidth, -TABS_TOP - 60)
         end
     end
     defaultDivider:SetWidth(width - 48)
     overrideDivider:SetWidth(width - 48)
-    PositionSectionDivider(defaultDivider, 24, -65 - HEADER_SHIFT)
+    PositionSectionDivider(defaultDivider, 24, -TABS_TOP - 52)
     Trink:RefreshPanel()
 end
 
 local function UpdateListHint(itemCount, viewportHeight, hint)
-    local setup = listView == "enabled" and itemCount == 0 and Trink:CanLoadBagTrinkets()
-    panel.loadBags:SetShown(setup)
-    setupSeparator:SetShown(setup)
     emptyLabel:SetShown(hint ~= nil)
     if not hint then return end
     emptyLabel:SetText(hint)
     emptyLabel:ClearAllPoints()
-    if setup then
-        emptyLabel:SetPoint("TOP", setupSeparator, "BOTTOM", 0, -6)
-        emptyLabel:SetSize(content:GetWidth(), 18)
-    elseif itemCount == 0 then
+    if itemCount == 0 then
         emptyLabel:SetPoint("CENTER", listBacking, "CENTER", 0, 0)
         emptyLabel:SetSize(content:GetWidth(), viewportHeight)
     else
@@ -3568,21 +3737,45 @@ local function UpdateListHint(itemCount, viewportHeight, hint)
     end
 end
 
-local function LayoutLowerSection(itemCount, hint, showFeatures)
-    local saved = 175 - (panel.defaultHeight or 175)
-    local function move(region, x, y, anchor)
-        region:ClearAllPoints()
-        region:SetPoint(anchor or "TOPLEFT", panel, "TOPLEFT", x, y + saved)
+local function LayoutLowerSection(itemCount, hint, showFeatures, gearRows, ignored)
+    local gear = listView == "gear"
+    local disabled = listView == "disabled"
+    local totalsHeight = 0
+    local dividerY = -TABS_TOP - 29
+    if gear then
+        if not panel.travel then
+            panel.travel = Trink:CreateLoadoutTravel(panel)
+            panel.travel.header:SetPoint("TOPLEFT", panel, "TOPLEFT", 24, -TABS_TOP - 29)
+            panel.travel.footer:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 24, 64)
+        end
+        panel.travel.header:Show()
+        panel.travel.footer:Show()
+        totalsHeight = panel.travel:Refresh(panel:GetWidth() - 48) + 8
+        showFeatures = Trink:LinkTravelTrinkets(gearRows, panel.travel.gear, panel.travel.preview)
+        dividerY = dividerY - panel.travel.header:GetHeight()
+    elseif panel.travel then
+        panel.travel.header:Hide()
+        panel.travel.footer:Hide()
     end
-    move(overrideHeading, 24, -298 - HEADER_SHIFT)
-    PositionSectionDivider(overrideDivider, 24, -326 - HEADER_SHIFT + saved)
+    if not gear and not disabled then
+        dividerY = -TABS_TOP - 110 - panel.defaultHeight
+        overrideHeading:ClearAllPoints()
+        overrideHeading:SetPoint("TOPLEFT", panel, "TOPLEFT", 24, dividerY + 23)
+    end
+    overrideDivider:SetShown(not disabled)
+    PositionSectionDivider(overrideDivider, 24, dividerY)
     overrideBlocker:ClearAllPoints()
-    overrideBlocker:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -328 - HEADER_SHIFT + saved)
+    overrideBlocker:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, dividerY - 2)
     overrideBlocker:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -20, 64)
-    local top = -364 - HEADER_SHIFT + saved
-    local footer = hint and itemCount > 0 and DROP_HINT_HEIGHT or 0
-    local viewportHeight = math.max(1, panel:GetHeight() + top - 70 - footer)
-    local needsScroll = itemCount * ROW_STEP > viewportHeight + .5
+    local top = dividerY - 35
+    local rowCount = itemCount + #gearRows
+    local footer = hint and rowCount > 0 and DROP_HINT_HEIGHT or 0
+    local viewportHeight = math.max(1, panel:GetHeight() + top - 70 - footer - totalsHeight)
+    panel.trinketOffset = disabled and itemCount > 0 and 28 or 0
+    local gearStart = panel.trinketOffset + itemCount * ROW_STEP
+    local gearOffset = gearStart + (disabled and #gearRows > 0 and 28 or 0)
+    local listHeight = gearOffset + #gearRows * ROW_STEP
+    local needsScroll = listHeight > viewportHeight + .5
     local extraWidth = panel:GetWidth() - MIN_WINDOW_WIDTH
     local spare = needsScroll and 0 or 27
     local delta, nameExtra = extraWidth + spare, math.floor(extraWidth * 2 / 3) + spare
@@ -3592,26 +3785,45 @@ local function LayoutLowerSection(itemCount, hint, showFeatures)
     panel.featureHeadingHit:SetShown(showFeatures)
     for _, header in ipairs(headerLabels) do
         local extra = header.move == "name" and nameExtra or header.move == "full" and delta or 0
-        local offset = listView == "disabled" and header.bankOffset or 0
+        local offset = disabled and header.bankOffset or 0
         if header.bankTitle then
-            header.label:SetText(listView == "disabled" and header.bankTitle or header.title)
+            header.label:SetText(disabled and header.bankTitle or gear and header.title == "Slot" and "Bonus" or header.title)
+        elseif header.title == "Trinket" then
+            header.label:SetText(gear and "Equipment" or disabled and "Item" or "Trinket")
         end
-        move(header.label, header.x + extra + offset, -340 - HEADER_SHIFT,
-            listView == "disabled" and header.bankAnchor)
+        if header.title == "Priority" then header.label:SetShown(not gear) end
+        if gear and header.title == "Slot" then offset = BASE_ROW_WIDTH - 132 - SLOT_LEFT end
+        header.label:ClearAllPoints()
+        header.label:SetPoint(disabled and header.bankAnchor or "TOPLEFT", panel, "TOPLEFT",
+            header.x + extra + offset, dividerY - 11)
     end
     listBacking:ClearAllPoints()
-    listBacking:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -359 - HEADER_SHIFT + saved)
-    listBacking:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -23, 64)
+    listBacking:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, top + 5)
+    listBacking:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -23, 64 + totalsHeight)
     scroll:ClearAllPoints()
     scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", 25, top)
-    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", needsScroll and -55 or -28, 70 + footer)
+    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", needsScroll and -55 or -28, 70 + footer + totalsHeight)
     if scroll.ScrollBar then scroll.ScrollBar:SetShown(needsScroll) end
     content:SetWidth(BASE_ROW_WIDTH + delta)
-    content:SetHeight(math.max(viewportHeight, itemCount * ROW_STEP))
+    content:SetHeight(math.max(viewportHeight, listHeight))
     panel.listViewportHeight = viewportHeight
-    if not needsScroll then scroll:SetVerticalScroll(0) end
-    UpdateListHint(itemCount, viewportHeight, hint)
-    for index = 1, itemCount do LayoutRow(rows[index], delta, nameExtra, itemWidth) end
+    local limit = math.max(0, listHeight - viewportHeight)
+    if not needsScroll or scroll:GetVerticalScroll() > limit then scroll:SetVerticalScroll(limit) end
+    UpdateListHint(rowCount, viewportHeight, hint)
+    panel.trinketsTitle:SetShown(panel.trinketOffset > 0)
+    panel.trinketsTitle:SetText("Trinkets (" .. itemCount .. ")")
+    panel.gearTitle:SetShown(gearOffset > gearStart)
+    panel.gearTitle:SetText("Travel Gear (" .. #gearRows .. ")")
+    panel.gearTitle:ClearAllPoints()
+    panel.gearTitle:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -gearStart - 6)
+    for index = 1, itemCount do
+        local row = rows[index]
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -panel.trinketOffset - (index - 1) * ROW_STEP)
+        LayoutRow(row, delta, nameExtra, itemWidth)
+    end
+    panel.gearRows:Render(gearRows, gear and ignored or nil, gearOffset, BASE_ROW_WIDTH + delta,
+        nameExtra, disabled, gear and panel.travel.preview, gear and showFeatures and BADGE_LEFT + nameExtra)
 end
 
 local function ApplyWindowSize(width, height, anchor)
@@ -3667,9 +3879,15 @@ end
 
 function Trink:RefreshPanel()
     if not panel or not panel:IsShown() or not self.db then return end
-    autoToggle:SetState(self.db.enabled)
-    panel.loadBags:SetEnabled(self.db.enabled and not self.bankTransfer)
-    local tableActive = self.db.enabled or listView == "disabled"
+    local trinkets = listView == "enabled"
+    local gear = listView == "gear"
+    local enabled = self:AutoTrinketsEnabled()
+    autoToggle:SetShown(trinkets)
+    autoToggle:SetState(self.db.autoTrinkets ~= false)
+    autoToggle:SetEnabled(self.db.enabled)
+    overrideHeading:SetShown(trinkets)
+    panel.overrideHeadingHit:SetShown(trinkets)
+    local tableActive = listView == "disabled" or (gear and self.db.enabled) or (trinkets and enabled)
     local sectionAlpha = tableActive and 1 or .4
     overrideHeading:SetAlpha(sectionAlpha)
     overrideDivider:SetAlpha(sectionAlpha)
@@ -3677,25 +3895,33 @@ function Trink:RefreshPanel()
     listBacking:SetAlpha(sectionAlpha)
     scroll:SetAlpha(sectionAlpha)
     overrideBlocker:SetShown(not tableActive)
+    panel.defaultHeading:SetShown(trinkets)
+    panel.defaultHeadingHit:SetShown(trinkets)
+    defaultDivider:SetShown(trinkets)
     panel.portrait:SetTexture(self.db.defaults[13]
         and (C_Item.GetItemIconByID(self.db.defaults[13]) or GENERIC_TRINKET_ICON)
         or GENERIC_TRINKET_ICON)
+    local activeGear, disabledGear, ignored = self:TravelRows()
+    local travel = trinkets and { rows = activeGear }
     local naturalHeight = 0
     for _, slot in ipairs({ 13, 14 }) do
-        local id = self.db.defaults[slot]
-        defaultLabels[slot]:SetText("Slot " .. (slot - 12)
-            .. (id and not self:ItemAvailable(id) and " - Not carried" or ""))
-        naturalHeight = math.max(naturalHeight,
-            RefreshDefaultPreview(defaultPreviews[slot], id))
+        defaultLabels[slot]:SetShown(trinkets)
+        defaultPreviews[slot]:SetShown(trinkets)
+        defaultDropTargets[slot]:SetShown(trinkets)
+        if trinkets then
+            local id = self.db.defaults[slot]
+            naturalHeight = math.max(naturalHeight,
+                RefreshDefaultPreview(defaultPreviews[slot], id, travel))
+        end
     end
     local defaultHeight = math.max(110, math.min(175, math.ceil(naturalHeight + 24)))
-    if panel.defaultHeight ~= defaultHeight then
+    if trinkets and panel.defaultHeight ~= defaultHeight then
         panel.defaultHeight = defaultHeight
         for _, slot in ipairs({ 13, 14 }) do
             local preview = defaultPreviews[slot]
             preview:SetHeight(defaultHeight)
             preview.scroll:SetHeight(defaultHeight - 20)
-            RefreshDefaultPreview(preview, self.db.defaults[slot])
+            RefreshDefaultPreview(preview, self.db.defaults[slot], travel)
         end
     end
     local visible = VisibleIndices()
@@ -3711,19 +3937,31 @@ function Trink:RefreshPanel()
             if locations[index] == "In bank" then hasBanked = true end
         end
     end
+    local gearRows = gear and activeGear or disabled and disabledGear or {}
+    local counts = { enabled = activeCount, gear = #activeGear, disabled = #self.db.items - activeCount + #disabledGear }
     for view, button in pairs(overrideTabs) do
         local selected = view == listView
-        button:SetText((view == "enabled" and "Active" or "Disabled") .. " ("
-            .. (view == "enabled" and activeCount or #self.db.items - activeCount) .. ")")
+        button:SetText(button.caption .. " (" .. counts[view] .. ")")
         button.selected:SetShown(selected)
         button:SetEnabled(not selected)
         button.label:SetTextColor(1, selected and .82 or 1, selected and 0 or 1)
     end
     local hint
     if not disabled then
-        hint = "Drag and drop a trinket to add."
-    elseif #visible == 0 then
-        hint = "No disabled trinkets."
+        hint = "Drag and drop an item to add it manually."
+    elseif #visible == 0 and #gearRows == 0 then
+        hint = "No disabled items."
+    elseif #gearRows > 0 then
+        for _, entry in ipairs(gearRows) do
+            if not entry.carried and self:TravelItemLocation(entry.rule) == "In bank" then
+                hasBanked = true
+                break
+            end
+        end
+        if hasBanked then
+            hint = bankOpen and "Enable an item to retrieve it from the bank."
+                or "Enable an item and save to retrieve it on your next bank visit."
+        end
     elseif hasBanked then
         hint = bankOpen and "Enable a trinket to retrieve it from the bank."
             or self:BankOpen() and "Switch to your character bank to retrieve trinkets."
@@ -3740,8 +3978,14 @@ function Trink:RefreshPanel()
         local group = self:RuleGroupKey(entry)
         local slotKey = group and (group .. ":slot" .. entry.slot)
         local location = locations and locations[index]
+        row.unbound = self:UnboundTrinket(entry.id) ~= nil
         row.available = location == "Equipped" or location == "In bags"
-            or (not disabled and self:ItemAvailable(entry.id))
+            or (not disabled and not row.unbound and self:ItemAvailable(entry.id))
+        local bind = not disabled and row.unbound
+        row.bindButton:SetShown(bind)
+        row.name:ClearAllPoints()
+        row.name:SetPoint("LEFT", row.item, "LEFT", 33, bind and 7 or 0)
+        row.name:SetWordWrap(not bind)
         if primary then
             row.backup = entry.enabled and row.available and group
                 and primary[entry] ~= true or false
@@ -3750,7 +3994,7 @@ function Trink:RefreshPanel()
             if entry.enabled and row.available and slotKey then seen[slotKey] = true end
         end
         row:Show()
-        local dim = disabled and location == "Missing" or not disabled and not row.available
+        local dim = not row.unbound and (disabled and location == "Missing" or not disabled and not row.available)
         local alpha = dim and .4 or row.backup and .65 or 1
         row.item:SetAlpha(alpha)
         row.number:SetAlpha(alpha)
@@ -3758,7 +4002,7 @@ function Trink:RefreshPanel()
         row.icon:SetTexture(C_Item.GetItemIconByID(entry.id) or "Interface\\Icons\\INV_Misc_QuestionMark")
         row.name:SetText(ReplacementName(entry.id))
         PaintBuffRagBadge(row.link, not disabled and BuffRagBadgeState(entry) or nil)
-        PaintRidingGearBadge(row.ride, entry.id, not disabled)
+        PaintTravelGearBadge(row.ride, entry.id, travel, entry)
         local ridingBadge = row.ride:IsShown()
         showFeatures = showFeatures or ridingBadge or row.link:IsShown()
         row.link:ClearAllPoints()
@@ -3778,12 +4022,13 @@ function Trink:RefreshPanel()
             elseif location == "In bank" then row.bankLocation:SetTextColor(.45, .8, 1)
             else row.bankLocation:SetTextColor(.35, 1, .45) end
         end
-        local canStore = bankOpen and location == "In bags" and not self.bankTransfer and not InCombatLockdown()
+        local canStore = bankOpen and location == "In bags" and not row.unbound
+            and not self.bankTransfer and not InCombatLockdown()
         row.bankStore:SetShown(canStore)
         row.bankStore:SetEnabled(canStore)
         row.autoBank:SetShown(disabled)
         row.autoBank:SetChecked(entry.autoStoreInBank ~= false)
-        row.autoBank:SetEnabled(not InCombatLockdown()
+        row.autoBank:SetEnabled(not row.unbound and not InCombatLockdown()
             and not (self.bankTransfer and self.bankTransfer.entry == entry))
         local automatic = not disabled and entry.environment ~= "off"
         row.manualSlot:SetShown(not disabled and not automatic)
@@ -3792,21 +4037,18 @@ function Trink:RefreshPanel()
         row.down:SetShown(automatic)
     end
     for index = #visible + 1, #rows do rows[index]:Hide() end
-    LayoutLowerSection(#visible, hint, showFeatures)
+    LayoutLowerSection(#visible, hint, showFeatures, gearRows, ignored)
     self:UpdateSaveButton()
-    if self.barSettingsWindow and self.barSettingsWindow.watchingTravel then
-        self.barSettingsWindow:RefreshTravelTotals()
-    end
     if self.RefreshItemBadges then self:RefreshItemBadges() end
 end
 
-function Trink:CreatePanel()
-    if panel then return end
+-- Keep these builders separate so each stays below WoW's 60-upvalue limit.
+local function CreatePanelFrame(db)
     panel = CreateFrame("Frame", "TrinkOptions", UIParent, "BasicFrameTemplateWithInset")
     panel.rows = rows
-    panel:SetSize(tonumber(self.db.windowWidth) or MIN_WINDOW_WIDTH, tonumber(self.db.windowHeight) or 720)
+    panel:SetSize(tonumber(db.windowWidth) or MIN_WINDOW_WIDTH, tonumber(db.windowHeight) or 720)
     panel:SetScale(.9)
-    local position = self.db.windowPosition
+    local position = db.windowPosition
     if position and position.point then
         panel:SetPoint(position.point, UIParent, position.relativePoint, position.x, position.y)
     else
@@ -3819,7 +4061,7 @@ function Trink:CreatePanel()
     panel:Hide()
     local version = C_AddOns and C_AddOns.GetAddOnMetadata
         and C_AddOns.GetAddOnMetadata(addonName, "Version")
-        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.62"
+        or GetAddOnMetadata and GetAddOnMetadata(addonName, "Version") or "0.2.63"
     panel.TitleText:SetText("Trink v" .. version)
     -- Match Buff Rag's fully opaque options backing.
     local backing = panel:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -3866,6 +4108,7 @@ function Trink:CreatePanel()
     end)
     panel.settingsButton = settingsButton
     panel:EnableMouse(true)
+    Trink:CaptureOptionsWheel(panel)
     panel:SetMovable(true)
     panel:RegisterForDrag("LeftButton")
     panel:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -3881,6 +4124,7 @@ function Trink:CreatePanel()
         end
         if Trink.removePrompt then Trink.removePrompt:Hide() end
         if ruleEditor then ruleEditor:Hide() end
+        if panel.gearRows and panel.gearRows.editor then panel.gearRows.editor:Hide() end
         self:StopMovingOrSizing()
         if self.StopResizing then self:StopResizing() end
         ClearRowDrag()
@@ -3905,13 +4149,16 @@ function Trink:CreatePanel()
         end
     end)
     panel.CloseButton:SetScript("OnClick", function() Trink:RequestPanelClose() end)
+end
 
+local function CreateDefaultSlots()
     local heading = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    heading:SetPoint("TOPLEFT", panel, "TOPLEFT", 24, -47 - HEADER_SHIFT)
+    heading:SetPoint("TOPLEFT", panel, "TOPLEFT", 24, -TABS_TOP - 35)
     heading:SetText("Default trinkets")
+    panel.defaultHeading = heading
     panel.defaultHeadingHit = HeadingTooltip(panel, heading,
         "Equipped when no auto-equip rule applies.")
-    defaultDivider = SectionDivider(panel, 24, -65 - HEADER_SHIFT)
+    defaultDivider = SectionDivider(panel, 24, -TABS_TOP - 52)
     for _, slot in ipairs({ 13, 14 }) do
         local label = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         label:SetText("Slot " .. (slot - 12))
@@ -3942,6 +4189,9 @@ function Trink:CreatePanel()
         end)
         defaultDropTargets[slot] = dropTarget
     end
+end
+
+local function CreateLoadoutList()
     message = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     message:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 24, 50)
     message:SetWidth(720)
@@ -3951,39 +4201,40 @@ function Trink:CreatePanel()
     panel.message = message
 
     overrideHeading = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    overrideHeading:SetPoint("TOPLEFT", panel, "TOPLEFT", 24, -298 - HEADER_SHIFT)
-    overrideHeading:SetText("My trinkets")
+    overrideHeading:SetText("Auto-equip trinkets")
     panel.overrideHeadingHit = HeadingTooltip(panel, overrideHeading,
-        "More specific rules take priority. Drag rows to break ties. Dimmed trinkets are backups or unavailable. Manual trinkets have no auto-equip rule.")
-    overrideDivider = SectionDivider(panel, 24, -326 - HEADER_SHIFT)
+        "More specific rules take priority. Trink uses your defaults when no rule applies.")
+    overrideDivider = SectionDivider(panel, 24, -TABS_TOP - 29)
     panel.overrideDivider = overrideDivider
-    for _, tab in ipairs({ { "enabled", "Active" }, { "disabled", "Disabled" } }) do
+    for _, tab in ipairs({ { "enabled", "Active Trinkets" }, { "gear", "Active Travel Gear" }, { "disabled", "Disabled" } }) do
         local view = tab[1]
         local button = OptionsTab(panel, tab[2], function()
             if InCombatLockdown() then return end
+            ClearRowDrag()
+            ClearHoverPreview()
+            if ruleEditor then ruleEditor:Hide() end
+            if panel.gearRows and panel.gearRows.editor then panel.gearRows.editor:Hide() end
             listView = view
             scroll:SetVerticalScroll(0)
             Trink:RefreshPanel()
         end)
+        button.caption = tab[2]
         overrideTabs[view] = button
     end
-    overrideTabs.disabled:SetPoint("BOTTOMRIGHT", overrideDivider, "TOPRIGHT", 0, 10)
-    overrideTabs.enabled:SetPoint("RIGHT", overrideTabs.disabled, "LEFT", -8, 0)
     panel.overrideTabs = overrideTabs
-    local autoLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    autoLabel:SetPoint("LEFT", overrideHeading, "RIGHT", 18, 0)
-    autoLabel:SetText("Auto-equip")
-    panel.autoLabel = autoLabel
-    autoToggle = self:CreateSwitch(panel)
-    autoToggle:SetPoint("LEFT", autoLabel, "RIGHT", 8, 0)
+    panel.autoLabel = overrideHeading
+    autoToggle = Trink:CreateSwitch(panel)
+    autoToggle:SetPoint("LEFT", overrideHeading, "RIGHT", 12, 0)
     autoToggle:SetScript("OnClick", function(self)
-        if InCombatLockdown() then
-            self:SetState(Trink.db.enabled)
+        if InCombatLockdown() or not self:IsEnabled() then
+            self:SetState(Trink.db.autoTrinkets ~= false)
             return
         end
-        SlashCmdList.TRINK(self:GetChecked() and "on" or "off")
+        Trink.db.autoTrinkets = self:GetChecked() == true
+        Trink:RefreshPanel()
+        Trink:Schedule(0)
     end)
-    AddActionHint(autoToggle, "Automatic trinket swaps", "Enable or disable auto-equip rules.")
+    AddActionHint(autoToggle, "Auto-equip trinkets", "Turn automatic trinket swaps on or off. Travel gear has its own switch.")
     panel.autoToggle = autoToggle
     local headers = {
         { "#", 30 }, { "Active", 25 + ENABLED_LEFT - 11, nil, "Enable", width = 44 },
@@ -3994,7 +4245,6 @@ function Trink:CreatePanel()
     }
     for _, header in ipairs(headers) do
         local label = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        label:SetPoint("TOPLEFT", panel, "TOPLEFT", header[2], -340 - HEADER_SHIFT)
         label:SetText(header[1])
         if header.width then
             label:SetWidth(header.width)
@@ -4010,8 +4260,6 @@ function Trink:CreatePanel()
     end
 
     listBacking = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    listBacking:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -359 - HEADER_SHIFT)
-    listBacking:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -23, 64)
     listBacking:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1,
@@ -4021,45 +4269,27 @@ function Trink:CreatePanel()
     MakeDropOutline(listBacking)
 
     scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", 25, -364 - HEADER_SHIFT)
-    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -55, 70)
     scroll.scrollBarHideable = true
     content = CreateFrame("Frame", nil, scroll)
     content:SetSize(BASE_ROW_WIDTH, 1)
     scroll:SetScrollChild(content)
+    panel.trinketsTitle = content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.trinketsTitle:SetPoint("TOPLEFT", content, "TOPLEFT", 6, -6)
+    panel.gearTitle = content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    panel.gearRows = Trink:CreateTravelRows(panel, content, {
+        Button = Button, Check = RuleCheckbox, Divider = SectionDivider, Value = RuleValueButton,
+        Choose = ChooseFromMenu, Hint = AddActionHint, Message = ShowMessage, BindButton = BindButton,
+        LinkedBadge = LinkedBadge,
+        places = PLACE_CHOICES, categories = PLACE_TABS, labels = PLACE_LABELS,
+        Confirm = function(...) RequestRemoval(nil, ...) end,
+    })
     emptyLabel = listBacking:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    emptyLabel:SetText("Drag and drop a trinket to add.")
     emptyLabel:SetFont(STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", 12, "")
     emptyLabel:SetTextColor(.93, .78, .42)
     emptyLabel:SetJustifyH("CENTER")
     emptyLabel:SetJustifyV("MIDDLE")
-    local loadBags = Button(content, "Load all trinkets from bags", 230, 30, 0, 0, function()
-        if listView ~= "enabled" then return end
-        local added, feedback = Trink:LoadBagTrinkets()
-        if added > 0 then
-            GameTooltip:Hide()
-            Trink:RefreshPanel()
-        end
-        ShowMessage(feedback)
-    end)
-    loadBags:ClearAllPoints()
-    -- Centre the whole first-use prompt, including the two lines below the button.
-    loadBags:SetPoint("CENTER", content, "CENTER", 0, 22)
-    setupSeparator = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    setupSeparator:SetPoint("TOP", loadBags, "BOTTOM", 0, -6)
-    setupSeparator:SetHeight(14)
-    setupSeparator:SetText("or")
-    setupSeparator:Hide()
-    loadBags:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Load all trinkets from bags", 1, .82, 0)
-        GameTooltip:AddLine("Adds trinkets from your bags, skipping defaults and duplicates.", 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    loadBags:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    loadBags:Hide()
-    panel.loadBags = loadBags
     local dropTarget = CreateFrame("Frame", nil, panel)
+    panel.listDropTarget = dropTarget
     dropTarget:SetAllPoints(listBacking)
     dropTarget:SetFrameLevel(scroll:GetFrameLevel() + 20)
     dropTarget:EnableMouse(false)
@@ -4067,7 +4297,8 @@ function Trink:CreatePanel()
     dropTarget:SetScript("OnMouseDown", AddFromCursor)
     dropTarget:SetScript("OnUpdate", function(self)
         local kind = GetCursorInfo()
-        local enabled = kind == "item" and Trink.db.enabled and not InCombatLockdown()
+        local enabled = kind == "item" and not InCombatLockdown() and
+            (listView == "gear" and Trink.db.enabled or Trink:AutoTrinketsEnabled())
         if self.dropEnabled ~= enabled then
             self.dropEnabled = enabled
             self:EnableMouse(enabled)
@@ -4079,13 +4310,21 @@ function Trink:CreatePanel()
     overrideBlocker:EnableMouse(true)
     overrideBlocker:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Auto-equip rules are off", 1, .82, 0)
-        TooltipAction("Turn on the switch above to edit the table.")
+        GameTooltip:SetText(Trink.db.enabled and "Auto-equip trinkets is off" or "Auto-equip paused", 1, .82, 0)
+        TooltipAction(Trink.db.enabled and "Turn on the switch above to edit the table."
+            or "Right click the minimap icon or type /trink on to resume.")
         GameTooltip:Show()
     end)
     overrideBlocker:SetScript("OnLeave", function() GameTooltip:Hide() end)
     overrideBlocker:Hide()
     panel.overrideBlocker = overrideBlocker
+end
+
+function Trink:CreatePanel()
+    if panel then return end
+    CreatePanelFrame(self.db)
+    CreateDefaultSlots()
+    CreateLoadoutList()
 
     local where = Button(panel, "Where am I?", 110, 27, 24, -685, function() Trink:Where() end)
     where:ClearAllPoints()

@@ -1,9 +1,7 @@
 local addonName, Trink = ...
 
--- Mark configured trinkets and favourites in bags, the bank and on the character sheet.
--- Use the gear pickers to distinguish eligible items from identical copies.
+-- Each badge follows the selected physical copy, including after a bag sort.
 local ICON = "Interface\\AddOns\\Trink\\Media\\BagBadge.tga"
-local SPEED_TRINKETS = { [11122] = true, [274648] = true }
 local EQUIPMENT_BUTTONS = {
     [1] = "CharacterHeadSlot",
     [2] = "CharacterNeckSlot",
@@ -42,7 +40,7 @@ local function CreateBadge(host, ellesmere)
     return icon
 end
 
-local function Badge(button, trinketID, travelGear)
+local function Badge(button, trinketID, travelGear, bag, slot)
     if not button then return end
     local show = trinketID ~= nil or travelGear == true
     local icon = button.trinkItemBadge
@@ -51,8 +49,38 @@ local function Badge(button, trinketID, travelGear)
         button.trinkItemBadge = icon
     end
     if icon then
-        markedTrinkets[button] = trinketID
+        markedTrinkets[button] = trinketID and {id = trinketID, bag = bag, slot = slot} or nil
         icon:SetShown(show)
+    end
+end
+
+local function EligibleCopy(id, bag, slot)
+    if not Trink.CanUseBagTrinket or Trink:CanUseBagTrinket(bag, slot, id) then return true end
+    local selected = Trink:UnboundTrinket(id)
+    return selected and selected.bag == bag and selected.bagSlot == slot
+end
+
+-- Resolve each ID once per refresh, rather than scanning the bags from
+-- each button's paint callback. The same slot can have several views.
+local function SelectCopies(ids)
+    if not next(ids) then return end
+    for slot = 13, 14 do
+        local id = GetInventoryItemID and Public(GetInventoryItemID("player", slot))
+        if ids[id] == true then ids[id] = { slot = slot } end
+    end
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then return end
+    local function scan(bag)
+        for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do
+            local id = Public(C_Container.GetContainerItemID(bag, slot))
+            if ids[id] == true and EligibleCopy(id, bag, slot) then
+                ids[id] = { bag = bag, slot = slot }
+            end
+        end
+    end
+    for bag = 0, NUM_BAG_SLOTS or 4 do scan(bag) end
+    if BankFrame and BankFrame:IsShown() and C_Bank and C_Bank.FetchPurchasedBankTabIDs then
+        local bankType = Enum and Enum.BankType and Enum.BankType.Character or 0
+        for _, bag in ipairs(C_Bank.FetchPurchasedBankTabIDs(bankType) or {}) do scan(bag) end
     end
 end
 
@@ -63,11 +91,9 @@ local function TrackedItems()
     local visible = Trink.itemBadgesPreviewEnabled
     if visible == nil then visible = db.showItemBadges ~= false end
     if not visible then return ids, gearBags, gearEquipped end
-    local riding = db.travelMount
     local function add(id, swaps)
         if type(id) ~= "number" then return end
         ids[id] = true
-        if riding == nil and SPEED_TRINKETS[id] then riding = true end
         local replacement = swaps and db.cooldownReplacements and db.cooldownReplacements[id]
         if type(replacement) == "number" then ids[replacement] = true end
     end
@@ -86,13 +112,16 @@ local function TrackedItems()
             if starred == true and type(id) == "number" then ids[id] = true end
         end
     end
-    -- Older settings linked riding gear to a configured or worn trinket.
-    if riding == nil and GetInventoryItemID then
-        riding = SPEED_TRINKETS[Public(GetInventoryItemID("player", 13))]
-            or SPEED_TRINKETS[Public(GetInventoryItemID("player", 14))] or false
-    end
+    SelectCopies(ids)
+    -- Activity switches control swapping only. An explicit rule, even a
+    -- disabled one, keeps the item marked unless it was removed from Trink.
     local function markGear(item)
-        if not item then return end
+        local rule = Trink:TravelGearRule(item)
+        if rule then
+            if rule.ignored then return end
+        elseif item.unusable or item.unbound or item.pending then
+            return
+        end
         if item.bag ~= nil then
             gearBags[item.bag] = gearBags[item.bag] or {}
             gearBags[item.bag][item.bagSlot] = item.id
@@ -100,28 +129,8 @@ local function TrackedItems()
             gearEquipped[item.slot] = item.id
         end
     end
-    if riding and Trink.RidingGearCandidates then
-        for _, slot in ipairs({ 8, 10 }) do
-            for _, candidate in ipairs(Trink:RidingGearCandidates(slot)) do
-                markGear(candidate)
-            end
-        end
-    end
-    if (db.travelRun or db.travelSwim or db.travelMount) and Trink.FootGearStatus then
-        local gear = Trink:FootGearStatus()
-        for _, item in ipairs(gear.extra or {}) do
-            local mode = Trink.TRAVEL_ITEMS[item.id].mode
-            if (mode == "run" and db.travelRun) or (mode == "mounted" and riding) then markGear(item) end
-        end
-        if db.travelRun then
-            markGear(gear.run)
-            for _, ring in ipairs(gear.rings or {}) do markGear(ring) end
-        end
-        if db.travelSwim then
-            markGear(gear.swim)
-            markGear(gear.cloak)
-        end
-    end
+    for _, item in ipairs(Trink:DiscoverTravelGear()) do markGear(item) end
+    for _, item in ipairs(Trink:TravelBankSlots()) do markGear(item) end
     return ids, gearBags, gearEquipped
 end
 
@@ -129,12 +138,26 @@ local function IsTravelItem(gearBags, bag, slot, id)
     return id ~= nil and gearBags[bag] and gearBags[bag][slot] == id
 end
 
+local function TrackedTrinket(ids, bag, slot, id)
+    local copy = ids[id]
+    if not copy then return end
+    if copy == true then
+        -- A newly opened bank page can appear before the next item refresh.
+        if not bag or (Trink.CanUseBagTrinket and
+            (Public(C_Container.GetContainerItemID(bag, slot)) ~= id or not EligibleCopy(id, bag, slot))) then return end
+        copy = {bag = bag, slot = slot}
+        ids[id] = copy
+    end
+    if copy.bag == bag and copy.slot == slot then return id end
+end
+
 -- Keep state off EllesmereUI's secure buttons. The bank reuses its data table
 -- between calls, so retain only the values needed to refresh after a Trink edit.
 local overlaySlots, overlayIDs, overlayGear
 
 local function PaintOverlay(host, item, locked)
-    local show = overlayIDs[item.id] or IsTravelItem(overlayGear, item.bag, item.slot, item.id) or false
+    local show = TrackedTrinket(overlayIDs, item.bag, item.slot, item.id) ~= nil
+        or IsTravelItem(overlayGear, item.bag, item.slot, item.id) or false
     -- A recycled slot can lose its badge immediately. Defer adding one until combat ends.
     if locked then
         refreshAfterCombat = true
@@ -199,7 +222,7 @@ local function PaintBagButton(button, ids, gearBags)
     end
     local id = C_Container and C_Container.GetContainerItemID
         and Public(C_Container.GetContainerItemID(bag, slot))
-    Badge(button, ids[id] and id, IsTravelItem(gearBags, bag, slot, id))
+    Badge(button, TrackedTrinket(ids, bag, slot, id), IsTravelItem(gearBags, bag, slot, id), bag, slot)
 end
 
 local function PaintFrame(frame, ids, gearBags)
@@ -280,12 +303,15 @@ local function Refresh()
         local button = _G[name]
         if button then
             local id = GetInventoryItemID and Public(GetInventoryItemID("player", slot))
-            Badge(button, ids[id] and id, id ~= nil and gearEquipped[slot] == id)
+            Badge(button, TrackedTrinket(ids, nil, slot, id), id ~= nil and gearEquipped[slot] == id, nil, slot)
         end
     end
     -- Closed bags and pooled buttons can be missing from this pass.
-    for button, id in pairs(markedTrinkets) do
-        if not ids[id] then Badge(button) end
+    for button, previous in pairs(markedTrinkets) do
+        local current = ids[previous.id]
+        if not current or current == true or current.slot ~= previous.slot or current.bag ~= previous.bag then
+            Badge(button)
+        end
     end
 end
 

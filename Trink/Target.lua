@@ -299,7 +299,7 @@ end
 -- Only changes relevant to enabled rules should wake the equipment planner
 -- or end a manual pause. Never run a bag scan on a target change by itself.
 function Trink:ReadTarget(environment)
-    if not self.db or not self.db.enabled or InCombatLockdown() then return end
+    if not self:AutoTrinketsEnabled() or InCombatLockdown() then return end
     local kind, related, match, watchFurbolgType
     for _, row in ipairs(self.db.items) do
         local key = row.environment

@@ -164,6 +164,83 @@ do
     C_Item.GetItemInfo = getInfo
 end
 
+-- Only explicitly chosen BoEs may be prepared for a bind. Registration
+-- still excludes them from live riding candidates and all speed totals.
+do
+    local oldInfo, oldGUID, oldLocation = C_Item.GetItemInfo, C_Item.GetItemGUID, ItemLocation
+    local spurs, riding, leather = item(5001, 464, false), item(6001, 930, false), item(287010, 0, false)
+    local twin = item(5001, 464, false)
+    local binding = 2
+    function C_Item.GetItemInfo(link)
+        return "BoE", link, 2, 40, 39, "Armor", "Leather", 1, nil, nil, 1, 4, 2, binding
+    end
+    setup({ spurs, riding, leather, tradeable }, { travelMount = true, travelRun = true })
+    class = "ROGUE"
+    assert(not Trink:TravelGearFromBag(spurs.id), "an ID alone cannot distinguish two different enchants")
+    local chosen = assert(Trink:TravelGearFromBag(spurs.id, spurs.link))
+    assert(chosen.unbound and chosen.bagSlot == 1 and chosen.slot == 8 and chosen.mounted == 4)
+    assert(Trink:TravelGearFromBag(riding.id, riding.link).mounted == 2)
+    assert(Trink:TravelGearFromBag(leather.id, leather.link).mounted == 5)
+    assert(Trink:TravelGearFromBag(tradeable.id, tradeable.link).run == 8)
+    local foot = Trink:FootGearStatus()
+    assert(#foot.riding[8] == 0 and #foot.riding[10] == 0 and not foot.run)
+    assert(#Trink:RidingGearCandidates(8) == 0 and #Trink:RidingGearCandidates(10) == 0)
+    mounted = true
+    fire("BAG_UPDATE_DELAYED")
+    tick(2)
+    assert(#swaps == 0, "unbound gear cannot auto-equip")
+    bags[5] = twin
+    assert(not Trink:TravelGearFromBag(spurs.id, spurs.link), "identical links require a GUID")
+    ItemLocation = { CreateFromBagAndSlot = function(_, b, s) return b == 0 and bags[s] end }
+    function C_Item.GetItemGUID(location) return location.guid end
+    spurs.guid, twin.guid = "first", "second"
+    chosen = assert(Trink:TravelGearFromBag(spurs.id, spurs.link, "second"))
+    assert(chosen.bagSlot == 5 and chosen.gearKey == "second" and chosen.guid == "second")
+    assert(not Trink:TravelGearFromBag(spurs.id, spurs.link, "missing"))
+    spurs.bound = true
+    local saved = { id = spurs.id, gearKey = "second", guid = "second", key = spurs.link, enabled = true }
+    Trink.db.travelItems.second = saved
+    Trink:InvalidateTravelGear()
+    local selected
+    for _, entry in ipairs(Trink:DiscoverTravelGear()) do
+        if entry.key == spurs.link then
+            assert(not selected, "no second TR beside the chosen BoE")
+            selected = entry
+        end
+    end
+    assert(selected.guid == "second" and selected.unbound and #Trink:RidingGearCandidates(8) == 0
+        and #Trink:FootGearStatus().riding[8] == 0, "the chosen BoE cannot be replaced by a duplicate")
+    twin.bound = true
+    Trink:InvalidateTravelGear()
+    local candidates = Trink:RidingGearCandidates(8)
+    assert(#candidates == 1 and candidates[1].guid == "second")
+    saved.enabled = false
+    Trink:InvalidateTravelGear()
+    assert(#Trink:RidingGearCandidates(8) == 0 and #Trink:FootGearStatus().riding[8] == 0)
+    twin.bound = false
+    binding = nil
+    assert(not Trink:TravelGearFromBag(spurs.id, spurs.link, "second"), "wait for binding data")
+    C_Item.GetItemInfo, C_Item.GetItemGUID, ItemLocation = oldInfo, oldGUID, oldLocation
+
+    setup({ spurredBoots }, { travelMount = true })
+    mounted = true
+    tick(2)
+    local state = TrinkDB.ridingGearState
+    local managed = assert(state.managed[8])
+    Trink.bindingSwap = { slot = 8 }
+    equipment[8] = fast
+    fire("PLAYER_EQUIPMENT_CHANGED", 8)
+    tick(2)
+    assert(not state.suspended[8] and state.managed[8] == managed and equipment[8] == fast,
+        "an equip to bind must not trigger a manual override or cancel the original restoration")
+    equipment[8] = spurredBoots
+    fire("PLAYER_EQUIPMENT_CHANGED", 8)
+    Trink.bindingSwap = nil
+    mounted = false
+    tick(2)
+    assert(equipment[8] == ordinaryBoots and not state.managed[8])
+end
+
 do
     local instantInfo, loadInfo = C_Item.GetItemInfoInstant, C_Item.RequestLoadItemDataByID
     local requested
@@ -356,6 +433,82 @@ assert(equipment[8] == minor and trinketSwaps == 0, "an out-of-zone Clasp must n
 SlashCmdList.TRINK("off")
 tick(2)
 assert(equipment[8] == ordinaryBoots and #swaps == 2, "Auto Off restores travel gear while still running")
+
+-- The two tab preferences are independent. Pausing and resuming both must
+-- not enable a tab that was off, even while editing an unsaved draft.
+do
+    local prefs = withClasp()
+    prefs.autoTrinkets, prefs.travelMount = false, true
+    setup({ minor, clasp, cloak }, prefs)
+    local preview = Trink:TravelBonusPreview(Trink:TravelGearStatus(), Trink.db)
+    assert(preview.run == "minor" and preview.inactive.clasp == "trinketsOff")
+    move(7)
+    tick(4)
+    assert(equipment[8] == minor and trinketSwaps == 0 and not Trink.movementState.claspDelay)
+    move(4.72, true)
+    tick(3)
+    assert(equipment[15] == cloak and equipment[8] == ordinaryBoots and trinketSwaps == 0)
+    local draft = {}
+    for k, v in pairs(TrinkDB) do draft[k] = v end
+    draft.travelDelay, Trink.db = 1, draft
+    SlashCmdList.TRINK("off")
+    tick(3)
+    assert(not draft.enabled and not TrinkDB.enabled and not Trink.movementState
+        and equipment[15] == back and not draft.autoTrinkets and draft.travelSwim)
+    Trink:SetMasterEnabled(true)
+    tick(3)
+    assert(draft.enabled and TrinkDB.enabled and not draft.autoTrinkets and not TrinkDB.autoTrinkets
+        and draft.travelDelay == 1 and TrinkDB.travelDelay ~= 1 and equipment[15] == cloak and trinketSwaps == 0)
+    Trink.db = TrinkDB
+    move(0)
+    tick(3)
+
+    prefs = withClasp()
+    prefs.travelRun, prefs.travelSwim, prefs.travelMount = false, false, false
+    setup({ fast, clasp, cloak }, prefs)
+    assert(Trink:AutoTrinketsEnabled() and TrinkDB.autoTrinkets, "existing profiles retain automatic trinkets")
+    move(7)
+    tick(4)
+    assert(equipment[14] == clasp and equipment[8] == ordinaryBoots and #swaps == 0)
+    move(0)
+    Trink.db.autoTrinkets, Trink.db.travelRun, Trink.db.travelSwim = false, true, true
+    Trink:Evaluate()
+    tick(3)
+    assert(equipment[14] == second and not Trink.db.managed[14] and trinketSwaps == 2,
+        "turning off trinkets during stop grace returns the borrowed slot")
+    move(7)
+    tick(3)
+    assert(equipment[8] == fast and trinketSwaps == 2)
+    Trink.db.travelRun, Trink.db.travelSwim, Trink.db.autoTrinkets = false, false, true
+    Trink:Evaluate()
+    tick(4)
+    assert(equipment[8] == ordinaryBoots and equipment[14] == clasp, "return boots and resume only trinkets")
+    SlashCmdList.TRINK("off")
+    tick(3)
+    assert(equipment[14] == second and equipment[8] == ordinaryBoots)
+    SlashCmdList.TRINK("on")
+    tick(4)
+    assert(equipment[14] == clasp and equipment[8] == ordinaryBoots and not Trink.db.travelRun)
+    move(0)
+    tick(3)
+
+    setup({ spurredBoots, carrot }, { autoTrinkets = false, travelMount = true, ridingTargetDefaultsApplied = true, items = {
+        { id = carrot.id, environment = "mounted", slot = 13, slotMode = "fixed", unequipOnTarget = false },
+    } })
+    mounted = true
+    fire("UNIT_AURA", "player")
+    tick(3)
+    assert(equipment[8] == spurredBoots and trinketSwaps == 0)
+    target = "hostile"
+    fire("PLAYER_TARGET_CHANGED")
+    tick(3)
+    assert(equipment[8] == ordinaryBoots and trinketSwaps == 0,
+        "a paused Carrot rule cannot override the standalone riding gear target check")
+    Trink.db.travelMount, Trink.db.autoTrinkets = false, true
+    Trink:Evaluate()
+    tick(3)
+    assert(equipment[8] == ordinaryBoots and equipment[13] == carrot and trinketSwaps == 1)
+end
 
 setup({ spurredBoots, fast, belt, ridingGloves, cloak }, { travelMount = false, travelCloak = true }, carrot)
 mounted = true
@@ -634,14 +787,28 @@ move(0)
 tick(8)
 checkRings(nightskulker, predaceous, "restore both originals even when both are travel rings")
 
--- Identical links can represent two separate, stackable rings. The swamp
--- also counts as forest, so both faster copies should replace the forest pair.
+-- Stackable rings count once unless the player adds the second copy.
 local forestCopy, swampCopy = item(predaceous.id), item(roamer.id)
 local function checkPair(ring, copy, message)
     assert((equipment[11] == ring and equipment[12] == copy)
         or (equipment[11] == copy and equipment[12] == ring), message)
 end
 setup({ predaceous, forestCopy, roamer, swampCopy }, { travelRun = true })
+assert(#Trink:DiscoverTravelGear() == 2 and not Trink:TravelGearFromBag(predaceous.id, predaceous.link))
+move(7)
+tick(5)
+checkRings(leftRing, predaceous, "one Predaceous Band by default")
+assert(Trink:TravelBonusPreview(Trink:TravelGearStatus(), Trink.db).rings.predaceous == 2)
+move(0)
+tick(4)
+checkRings(leftRing, rightRing, "restore only the original that Trink borrowed")
+forestCopy.link, swampCopy.link = forestCopy.link .. ":2", swampCopy.link .. ":2"
+local bothPairs = {}
+for _, band in ipairs({ predaceous, forestCopy, roamer, swampCopy }) do
+    bothPairs[band.link] = { id = band.id, key = band.link, gearKey = band.link, enabled = true,
+        secondCopy = band == forestCopy or band == swampCopy }
+end
+setup({ predaceous, forestCopy, roamer, swampCopy }, { travelRun = true, travelItems = bothPairs })
 move(7)
 tick(5)
 checkPair(predaceous, forestCopy, "equip both Predaceous Bands in Elwynn Forest")
@@ -694,7 +861,7 @@ do
         and snapshot.runBoots[1] == snapshot.minor and snapshot.minor.enchant == 911
         and draft.travelSwim == false and #swaps == 0 and trinketSwaps == 0, "guide must leave real gear and settings alone")
 
-    setup({ item(278211), predaceous, forestCopy }, { travelRun = true })
+    setup({ item(278211), predaceous, forestCopy }, { travelRun = true, travelItems = bothPairs })
     class = "WARRIOR"
     before, after = Trink:TravelGuidePreview("arathi", "run", Trink:TravelGearStatus(), draft)
     check(before, "run", 9, { grovewalker = 5, predaceous = 4 })
@@ -848,4 +1015,202 @@ do
     local byID = 0
     for _, value in pairs(Trink.TRAVEL_ITEMS) do if value.key == "arathi" then byID = byID + 1 end end
     assert(byID == 56, "all 56 Arathi Basin variants use the same bonus")
+end
+
+-- Per-item travel management uses the same physical piece in the list, the
+-- planner and the speed preview. A second copy cannot undo a disabled rule.
+do
+    local copy = item(5001, 8737)
+    local oldLocation, oldGUID = ItemLocation, C_Item.GetItemGUID
+    ItemLocation = {
+        CreateFromEquipmentSlot = function(_, slot) return equipment[slot] end,
+        CreateFromBagAndSlot = function(_, bag, slot) assert(bag == 0); return bags[slot] end,
+    }
+    function C_Item.GetItemGUID(location)
+        if location == fast then return "first" end
+        if location == copy then return "second" end
+    end
+    setup({ copy, fast, minor, clasp }, { travelRun = true })
+    local list = Trink:DiscoverTravelGear()
+    assert(#list == 2 and list[1].gearKey == "first" and list[2].gearKey == minor.link
+        and list[2].enchantName == "Minor Speed"
+        and list[1].run == 8 and not list[1].swim and not list[1].mounted)
+    local snapshot = Trink:TravelGearStatus(true)
+    local preview = Trink:TravelBonusPreview(snapshot, Trink.db)
+    assert(snapshot.speed.bagSlot == 2 and preview.selected.run.first and not preview.selected.run.second,
+        "select one stable copy per enchant")
+    move(7)
+    tick(4)
+    assert(equipment[8] == fast and bags[1] == copy, "equip the selected copy only")
+    Trink.db.travelItems.first = { id = fast.id, key = fast.link, guid = "first", enabled = false }
+    Trink:InvalidateTravelGear()
+    Trink:Evaluate()
+    tick(4)
+    assert(equipment[8] == minor and bags[1] == copy, "disabling the item cannot activate its duplicate")
+    move(0)
+    tick(3)
+    assert(equipment[8] == ordinaryBoots, "changing enabled items must preserve the player's original gear")
+    setup({ copy }, { travelRun = true, travelItems = Trink.db.travelItems })
+    assert(#Trink:DiscoverTravelGear() == 0 and not Trink:FootGearStatus().run,
+        "do not discover or badge a duplicate while the configured boots are banked")
+    setup({ fast, copy }, { travelRun = true,
+        travelItems = { second = { id = fast.id, key = fast.link, guid = "second", enabled = true } } })
+    assert(#Trink:DiscoverTravelGear() == 1 and Trink:FootGearStatus().run.guid == "second",
+        "a saved choice takes precedence over automatic discovery")
+    local rules = Trink.db.travelItems
+    rules.first = { id = fast.id, key = fast.link, guid = "first", gearKey = "first", enabled = false }
+    Trink:InvalidateTravelGear()
+    assert(Trink:IsPrimaryTravelRule(rules.first) and not Trink:IsPrimaryTravelRule(rules.second)
+        and #Trink:DiscoverTravelGear() == 1 and not Trink:FootGearStatus().run,
+        "legacy duplicate rules select the same one for the planner, UI and bank")
+    ItemLocation, C_Item.GetItemGUID = oldLocation, oldGUID
+    setup({ fast, copy }, { travelRun = true, travelItems = { [fast.link] = { enabled = false } } })
+    list = Trink:DiscoverTravelGear()
+    assert(#list == 1 and list[1].ambiguous and not Trink:FootGearStatus().run,
+        "without GUIDs, identical copies share the disabled state")
+end
+
+do
+    local shoes = item(18411, 464)
+    setup({ shoes }, { travelRun = true, travelSwim = true, travelMount = true,
+        travelItems = { [shoes.link] = { enabled = true, swim = false, mounted = false } } })
+    class = "ROGUE"
+    fire("BAG_UPDATE_DELAYED")
+    local list = Trink:DiscoverTravelGear()
+    local preview = Trink:TravelBonusPreview(Trink:TravelGearStatus(true), Trink.db)
+    assert(#list == 1 and list[1].run == 8 and list[1].swim == 8 and list[1].mounted == 4
+        and list[1].enchantName == "Mithril Spurs" and list[1].skipSwim and list[1].skipMounted
+        and preview.run == "spry" and not preview.swim and preview.mounted.total == 0,
+        "one pair of multi-activity boots has one row and separate activity choices")
+    move(7)
+    tick(4)
+    assert(equipment[8] == shoes)
+    move(4, true)
+    tick(4)
+    assert(equipment[8] == ordinaryBoots, "run-only Spry Boots should come off when swimming")
+    mounted, swimming = true, false
+    fire("UNIT_AURA", "player")
+    tick(4)
+    assert(equipment[8] == ordinaryBoots and #Trink:RidingGearCandidates(8) == 0)
+end
+
+do
+    local rules = {
+        [fast.link] = { enabled = true, exclude = { ["duskwood"] = true } },
+        [minor.link] = { enabled = true, include = { ["duskwood"] = true } },
+        [nightskulker.link] = { enabled = true, include = { ["tanaris"] = true } },
+        [predaceous.link] = { ignored = true },
+    }
+    setup({ fast, minor, nightskulker, predaceous }, { travelRun = true, travelItems = rules })
+    move(7)
+    tick(4)
+    assert(equipment[8] == fast and not Trink:TravelGearStatus(true).minor)
+    enter("Duskwood")
+    assert(equipment[8] == minor and not Trink:TravelGearStatus(true).speed,
+        "a zone transition must refresh per-item location restrictions")
+    checkRings(leftRing, rightRing, "ignored or restricted rings stay in the bags")
+    enter("Tanaris")
+    assert(equipment[8] == fast)
+    checkRings(leftRing, rightRing, "location preferences never extend a ring's actual bonus area")
+end
+
+do
+    local rules = {
+        [predaceous.link] = { enabled = true, unequipOnTarget = false },
+        [belt.link] = { enabled = true, unequipOnTarget = false },
+    }
+    setup({ fast, predaceous, cloak, belt }, { travelRun = true, travelSwim = true, travelItems = rules })
+    move(7)
+    tick(4)
+    assert(equipment[8] == fast and equipment[12] == predaceous)
+    target = "hostile"
+    fire("PLAYER_TARGET_CHANGED")
+    tick(3)
+    assert(equipment[8] == ordinaryBoots and equipment[12] == predaceous,
+        "only the ring opted out of the enemy check")
+    move(4, true)
+    tick(4)
+    assert(equipment[6] == belt and equipment[15] == back and equipment[12] == rightRing,
+        "while targeting an enemy choose the eligible swim belt over the blocked cloak")
+    target = nil
+    fire("PLAYER_TARGET_CHANGED")
+    tick(4)
+    assert(equipment[6] == waist and equipment[15] == cloak, "clearing the target restores normal speed priority")
+end
+
+do
+    setup({ spurredBoots, ridingGloves }, { travelMount = true })
+    mounted = true
+    fire("UNIT_AURA", "player")
+    tick(4)
+    assert(equipment[8] == spurredBoots and equipment[10] == ridingGloves)
+    Trink.db.travelItems = { [spurredBoots.link] = { enabled = false },
+        [ridingGloves.link] = { enabled = true, exclude = { ["tanaris"] = true } } }
+    Trink:InvalidateTravelGear()
+    Trink:Evaluate()
+    tick(4)
+    assert(equipment[8] == ordinaryBoots and equipment[10] == ridingGloves and Trink:RidingGearStatus() == "some",
+        "disabling riding boots restores just the borrowed pair")
+    enter("Tanaris")
+    assert(equipment[10] == ordinaryGloves and Trink:RidingGearStatus() == "none",
+        "exclude mounted gear in a specific zone")
+    enter("Elwynn Forest")
+    assert(equipment[10] == ridingGloves)
+    mounted = false
+    fire("UNIT_AURA", "player")
+    tick(3)
+    setup({}, { travelRun = true })
+    equipment[8] = fast
+    fire("PLAYER_EQUIPMENT_CHANGED", 8)
+    move(7)
+    tick(4)
+    move(0)
+    tick(3)
+    assert(#swaps == 0 and equipment[8] == fast and not next(TrinkDB.ridingGearState.managed),
+        "never borrow or move boots the player already wears every day")
+end
+
+-- Water Walking allows movement on top of the water. The movement flags
+-- distinguish the surface from a swim or a dive, even with the aura present.
+do
+    local oldAuras, oldSubmerged = C_UnitAuras, IsSubmerged
+    local waterWalking, submerged = true, false
+    C_UnitAuras = { GetPlayerAuraBySpellID = function(id)
+        if waterWalking and id == 546 then return { spellId = id } end
+    end }
+    function IsSubmerged() return submerged end
+    setup({ fast, cloak, spurredBoots }, { travelRun = true, travelSwim = true, travelMount = true })
+    assert(Trink:HasTravelAura(546))
+    move(2.5)
+    tick(4)
+    assert(#swaps == 0 and not Trink.movementState.gearActivity,
+        "walking slowly on the surface should not trigger swim or run gear")
+    move(7)
+    tick(4)
+    assert(equipment[8] == fast and equipment[15] == back and Trink.movementState.gearActivity == "run",
+        "running across the surface keeps running boots")
+    speed, swimming, waterWalking = 4.72, true, false
+    fire("UNIT_AURA", "player")
+    tick(4)
+    assert(equipment[8] == ordinaryBoots and equipment[15] == cloak and Trink.movementState.gearActivity == "swim",
+        "losing Water Walking and falling into a swim should switch to swim gear")
+    swimming, submerged, waterWalking = false, true, true
+    fire("UNIT_AURA", "player")
+    tick(3)
+    assert(equipment[15] == cloak and Trink.movementState.gearActivity == "swim",
+        "a submerged character stays in swim gear until actually reaching the surface")
+    submerged, speed = false, 7
+    tick(4)
+    assert(equipment[8] == fast and equipment[15] == back and Trink.movementState.gearActivity == "run",
+        "resuming the surface run removes the slow swim cloak without another movement event")
+    mounted = true
+    fire("UNIT_AURA", "player")
+    tick(4)
+    assert(equipment[8] == spurredBoots and equipment[15] == back and not Trink.movementState.gearActivity,
+        "mounted movement on the surface uses riding gear")
+    mounted, speed = false, 0
+    fire("UNIT_AURA", "player")
+    tick(3)
+    assert(equipment[8] == ordinaryBoots and equipment[15] == back)
+    C_UnitAuras, IsSubmerged = oldAuras, oldSubmerged
 end

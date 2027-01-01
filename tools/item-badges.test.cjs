@@ -84,10 +84,15 @@ function GetInventoryItemID(unit, slot)
   return equipment[slot] and equipment[slot].id
 end
 C_Container = {
+  GetContainerNumSlots = function(bag) return bags[bag] and 6 or 0 end,
   GetContainerItemID = function(bag, slot)
     return bags[bag] and bags[bag][slot] and bags[bag][slot].id
   end,
 }
+C_Bank = { FetchPurchasedBankTabIDs = function()
+  if BankFrame and BankFrame:IsShown() then return { 6, 7 } end
+  return {}
+end }
 TrinkDB = {
   defaults = { [13] = 100 },
   items = { { id = 200, enabled = false }, { id = 11122, enabled = true } },
@@ -102,6 +107,7 @@ end
 function createBank()
   local panel = setmetatable({ active = {}, pagesRead = 0 }, Widget)
   BankFrame = setmetatable({ BankPanel = panel, shown = true }, Widget)
+  function BankFrame:GetActiveBankType() return 0 end
   function panel:IsVisible() return BankFrame:IsShown() and self:IsShown() end
   function panel:GenerateItemSlotsForSelectedTab() end
   function panel:RefreshAllItemsForSelectedTab() end
@@ -111,27 +117,23 @@ function createBank()
   end
   return panel
 end
-function Trink:RidingGearCandidates(slot)
-  local required = slot == 8 and 464 or 930
-  local result = {}
-  local worn = equipment[slot]
-  if worn and worn.enchant == required then
-    result[#result + 1] = { id = worn.id, slot = slot, equipped = true }
-  end
-  for bag = 0, 1 do
-    for bagSlot, carried in pairs(bags[bag]) do
-      if carried.enchant == required then
-        result[#result + 1] = { id = carried.id, slot = slot, bag = bag, bagSlot = bagSlot }
-      end
-    end
-  end
-  return result
+gearLookups, bankLookups = 0, 0
+discovered = {
+  { gearKey = "spurs", id = 5001, slot = 8, bag = 0, bagSlot = 4 },
+  { gearKey = "gloves", id = 6001, slot = 10, bag = 0, bagSlot = 6 },
+  { gearKey = "worn", id = 7001, slot = 8, equipped = true },
+}
+bankGear = {}
+function Trink:DiscoverTravelGear()
+  gearLookups = gearLookups + 1
+  return discovered
 end
-
-footScans, footGear = 0, {}
-function Trink:FootGearStatus()
-  footScans = footScans + 1
-  return footGear
+function Trink:TravelGearRule(item)
+  return self.db.travelItems and self.db.travelItems[item.gearKey]
+end
+function Trink:TravelBankSlots()
+  bankLookups = bankLookups + 1
+  return bankGear
 end
 
 ContainerFrame1 = setmetatable({ name = "ContainerFrame1", id = 0 }, Widget)
@@ -140,6 +142,7 @@ for slot = 1, 6 do
 end
 ContainerFrameCombinedBags = setmetatable({ Items = {} }, Widget)
 ContainerFrameCombinedBags.Items[1] = setmetatable({ id = 1, bagID = 1 }, Widget)
+ContainerFrameCombinedBags.Items[2] = setmetatable({ id = 1, bagID = 0 }, Widget)
 function ContainerFrameCombinedBags:EnumerateValidItems()
   local index = 0
   return function()
@@ -170,24 +173,37 @@ run(loadBadges, 'ItemBadges.lua');
 run(`
 badgeEvents.scripts.OnEvent(badgeEvents, "ADDON_LOADED", "Trink")
 flush()
-assert(marked(ContainerFrame1Item1), "configured default in bag lacks badge")
+local combined = ContainerFrameCombinedBags.Items
+assert(not marked(ContainerFrame1Item1) and not marked(combined[1]) and not marked(combined[2]),
+  "equipping the default should leave its spare copies unmarked")
 assert(marked(ContainerFrame1Item2), "disabled backup rule lacks badge")
 assert(marked(ContainerFrame1Item3), "configured speed trinket lacks badge")
 assert(marked(ContainerFrame1Item4), "spurred boots lack badge")
 assert(not marked(ContainerFrame1Item5), "plain copy of spurred boots incorrectly badged")
 assert(marked(ContainerFrame1Item6), "enchanted gloves lack badge")
-assert(marked(ContainerFrameCombinedBags.Items[1]), "combined bag button lacks badge")
 assert(marked(CharacterFeetSlot), "equipped spurred boots lack badge")
 assert(not marked(CharacterHandsSlot), "plain equipped gloves incorrectly badged")
 assert(marked(CharacterTrinket0Slot), "equipped configured trinket lacks badge")
 assert(not marked(CharacterTrinket1Slot), "unconfigured equipped trinket incorrectly badged")
+equipment[14] = { id = 100 }
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_EQUIPMENT_CHANGED")
+flush()
+assert(marked(CharacterTrinket0Slot) and not marked(CharacterTrinket1Slot),
+  "if both trinket slots hold a copy, only the first should carry a badge")
+equipment[14] = { id = 300 }
+equipment[13] = nil
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_EQUIPMENT_CHANGED")
+flush()
+assert(marked(ContainerFrame1Item1) and marked(combined[2]) and not marked(combined[1])
+  and not marked(CharacterTrinket0Slot), "show the first bag copy in both bag layouts and skip the spare")
 assert(ContainerFrame1Item1.trinkItemBadge.texture:find("BagBadge.tga", 1, true))
 
 bags[0][1] = { id = 300, enchant = 0 }
 bags[0][2] = { id = 100, enchant = 0 }
 badgeEvents.scripts.OnEvent(badgeEvents, "BAG_UPDATE_DELAYED")
 flush()
-assert(not marked(ContainerFrame1Item1), "badge remained after bag slot changed")
+assert(not marked(ContainerFrame1Item1) and not marked(combined[2]) and not marked(combined[1]),
+  "badge remained on a changed slot or a spare")
 assert(marked(ContainerFrame1Item2), "moved default trinket lost its badge")
 
 -- Bank slots are pooled frame keys, not array values. The same page can
@@ -202,6 +218,20 @@ assert(badgeEvents.events.BANKFRAME_OPENED and badgeEvents.events.BANK_TABS_CHAN
   and badgeEvents.events.PLAYERBANKSLOTS_CHANGED)
 badgeEvents.scripts.OnEvent(badgeEvents, "BANKFRAME_OPENED")
 flush()
+assert(marked(disabled) and not marked(default) and not marked(active)
+  and marked(ContainerFrame1Item2) and marked(ContainerFrame1Item3), "a carried copy takes priority over bank copies")
+bags[0][2], bags[0][3] = nil, nil
+badgeEvents.scripts.OnEvent(badgeEvents, "BAG_UPDATE_DELAYED")
+flush()
+assert(marked(combined[1]) and not marked(default) and marked(active),
+  "the remaining copy in another bag should take priority over the bank")
+bags[1][1] = nil
+local bankSpare = newBankButton(7, 5)
+bags[7][5], panel.active[bankSpare] = { id = 200 }, true
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYERBANKSLOTS_CHANGED")
+flush()
+assert(not marked(bankSpare) and not marked(combined[1]), "only the first bank copy should be badged")
+bags[7][5], panel.active[bankSpare] = nil, nil
 assert(marked(disabled) and marked(default) and marked(active), "configured bank trinkets need badges")
 assert(not marked(unrelated) and not marked(empty), "unconfigured and empty bank slots must stay clear")
 assert(disabled.trinkItemBadge.texture == ContainerFrame1Item2.trinkItemBadge.texture)
@@ -253,6 +283,10 @@ Trink:RefreshItemBadges()
 flush()
 assert(panel.pagesRead == before, "a closed bank should not be scanned")
 BankFrame:SetShown(true)
+panel.hooks.OnShow(panel)
+flush()
+assert(marked(disabled), "reopening a bank should restore its selected copy")
+before = panel.pagesRead
 combat = true
 bags[6][1] = nil
 panel.hooks.OnShow(panel)
@@ -279,13 +313,13 @@ TrinkDB.showItemBadges = true
 Trink.db = { defaults = {}, items = { { id = 200, enabled = false } } }
 Trink:RefreshItemBadges()
 flush()
-assert(not marked(ContainerFrame1Item2), "draft removed default still badged")
-assert(not marked(ContainerFrame1Item4), "riding gear remained badged without a speed trinket")
+assert(not marked(default) and not marked(active), "draft removed default or active rule still badged")
+assert(marked(ContainerFrame1Item4), "discovered gear is independent of speed trinkets")
 bags[0][2] = { id = 200, enchant = 0 }
 Trink:RefreshItemBadges()
 flush()
 assert(marked(ContainerFrame1Item2), "disabled draft rule should be protected")
-assert(marked(disabled) and not marked(default) and not marked(active), "bank must reflect the draft list")
+assert(not marked(disabled), "bringing another disabled copy into bags should clear its bank badge")
 Trink.db.items = {}
 Trink:RefreshItemBadges()
 flush()
@@ -293,25 +327,43 @@ assert(not marked(disabled) and not marked(ContainerFrame1Item2), "removed trink
 Trink.db = TrinkDB
 Trink:RefreshItemBadges()
 flush()
-assert(marked(disabled) and marked(default) and marked(active), "discarded edits left missing badges")
+assert(not marked(disabled) and marked(ContainerFrame1Item2) and marked(default) and marked(active),
+  "discarded edits must restore one badge per configured item")
 
 -- Neither a closed bag nor a released bank button is visited by the normal repaint.
-assert(marked(ContainerFrame1Item2) and marked(disabled), "expected both copies to start marked")
+assert(marked(ContainerFrame1Item2) and marked(active), "expected a bag and a bank rule to start marked")
 ContainerFrame1:SetShown(false)
-panel.active[disabled] = nil
-Trink.db = { defaults = TrinkDB.defaults, items = { TrinkDB.items[1], TrinkDB.items[2] } }
-table.remove(Trink.db.items, 1)
+panel.active[active] = nil
+Trink.db = { defaults = TrinkDB.defaults, items = {} }
 Trink:RefreshItemBadges()
 flush()
 assert(not marked(ContainerFrame1Item2), "a hidden bag kept the removed rule's badge")
-assert(not marked(disabled), "a pooled bank button kept the removed rule's badge")
-assert(marked(default) and marked(active), "removing one rule cleared unrelated badges")
+assert(not marked(active), "a pooled bank button kept the removed rule's badge")
+assert(marked(default), "removing rules cleared an unrelated default")
 Trink.db = TrinkDB
 ContainerFrame1:SetShown(true)
-panel.active[disabled] = true
+panel.active[active] = true
 Trink:RefreshItemBadges()
 flush()
-assert(marked(ContainerFrame1Item2) and marked(disabled), "discard must restore both copies' badges")
+assert(marked(ContainerFrame1Item2) and not marked(disabled) and marked(active),
+  "discard must restore the two rules without marking the spare")
+
+-- A configured ID can stay active while its preferred copy changes.
+ContainerFrame1:SetShown(false)
+panel.active[active] = nil
+equipment[13], bags[1][1] = { id = 200 }, { id = 11122 }
+badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_EQUIPMENT_CHANGED")
+flush()
+assert(marked(CharacterTrinket0Slot) and marked(combined[1]), "newly preferred copies lack badges")
+assert(not marked(ContainerFrame1Item2) and not marked(active),
+  "closed bag and released bank buttons kept marks after another copy became preferred")
+equipment[13], bags[1][1] = nil, nil
+ContainerFrame1:SetShown(true)
+panel.active[active] = true
+Trink:RefreshItemBadges()
+flush()
+assert(marked(ContainerFrame1Item2) and marked(active) and not marked(disabled),
+  "return badges to the remaining preferred copies")
 
 -- Favourites save immediately even with an older options draft open.
 local talisman = { id = 1490, enchant = 0 }
@@ -320,8 +372,8 @@ Trink.db = { defaults = TrinkDB.defaults, items = TrinkDB.items, enabled = false
 TrinkDB.favourites = { [1490] = true, [100] = true, [200] = true, [11122] = true }
 Trink:RefreshItemBadges()
 flush()
-assert(marked(ContainerFrame1Item1) and marked(unrelated) and marked(CharacterTrinket1Slot),
-  "a favourite without a rule should be marked in bags, bank and equipment")
+assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and marked(CharacterTrinket1Slot),
+  "only the equipped copy of a standalone favourite should be marked")
 Trink.itemBadgesPreviewEnabled = false
 Trink:RefreshItemBadges()
 flush()
@@ -337,27 +389,38 @@ assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked
 TrinkDB.showItemBadges = true
 Trink:RefreshItemBadges()
 flush()
-assert(marked(unrelated) and marked(default) and marked(disabled) and marked(active))
+assert(marked(CharacterTrinket1Slot) and not marked(unrelated) and marked(default)
+  and marked(ContainerFrame1Item2) and not marked(disabled) and marked(active))
+equipment[14] = nil
+Trink:RefreshItemBadges()
+flush()
+assert(marked(ContainerFrame1Item1) and not marked(unrelated) and not marked(CharacterTrinket1Slot),
+  "a standalone favourite should move to a bag copy before a bank copy")
+bags[0][1] = nil
+Trink:RefreshItemBadges()
+flush()
+assert(not marked(ContainerFrame1Item1) and marked(unrelated), "a favourite can mark the last bank copy")
 TrinkDB.favourites = {}
 Trink:RefreshItemBadges()
 flush()
 assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and not marked(CharacterTrinket1Slot),
   "removing a standalone favourite should clear all its badges")
-assert(marked(default) and marked(disabled) and marked(active),
+assert(marked(default) and marked(ContainerFrame1Item2) and not marked(disabled) and marked(active),
   "removing favourites must keep badges from defaults and enabled or disabled rules")
 
 -- A Manual row protects an item independently of its star and auto-equip.
 local manual = { id = 1490, environment = "off", enabled = true }
+equipment[14], bags[0][1] = talisman, talisman
 local function checkManual(expected, message)
   Trink:RefreshItemBadges()
   flush()
-  assert(marked(ContainerFrame1Item1) == expected and marked(unrelated) == expected
+  assert(not marked(ContainerFrame1Item1) and not marked(unrelated)
     and marked(CharacterTrinket1Slot) == expected, message)
 end
 table.insert(TrinkDB.items, manual)
-checkManual(true, "an unstarred Manual row needs badges in bags, bank and equipment")
+checkManual(true, "an unstarred Manual row should mark the equipped copy")
 manual.enabled, TrinkDB.enabled = false, false
-checkManual(true, "disabling a Manual row and auto-equip must retain all its badges")
+checkManual(true, "disabling a Manual row and auto-equip must retain the badge")
 TrinkDB.favourites[1490] = true
 table.remove(TrinkDB.items)
 checkManual(true, "removing a Manual row must retain the favourite's badges")
@@ -368,17 +431,19 @@ TrinkDB.cooldownReplacements = { [100] = 1490 }
 TrinkDB.defaultCooldowns = { [100] = true }
 Trink:RefreshItemBadges()
 flush()
-assert(marked(ContainerFrame1Item1) and marked(unrelated) and marked(CharacterTrinket1Slot),
-  "a default's chosen backup is configured even without a rule")
+assert(not marked(ContainerFrame1Item1) and not marked(unrelated) and marked(CharacterTrinket1Slot),
+  "a default's chosen backup should mark just the equipped copy")
 TrinkDB.defaultCooldowns[100] = nil
 Trink:RefreshItemBadges()
 flush()
-assert(not marked(unrelated), "a dormant choice alone is not a configured item")
+assert(not marked(CharacterTrinket1Slot) and not marked(ContainerFrame1Item1) and not marked(unrelated),
+  "a dormant choice alone is not a configured item")
+equipment[14] = nil
 TrinkDB.items[2].swapOnCooldown = true
 TrinkDB.cooldownReplacements[11122] = 1490
 Trink:RefreshItemBadges()
 flush()
-assert(marked(unrelated), "a rule's chosen backup is also marked")
+assert(marked(ContainerFrame1Item1) and not marked(unrelated), "a rule's chosen backup marks one bag copy")
 `, 'badge scenarios');
 
 run(`
@@ -386,36 +451,38 @@ local function refresh()
   Trink:RefreshItemBadges()
   flush()
 end
-assert(footScans == 0, "inactive travel options should never scan for foot gear")
-TrinkDB.travelMount = false
-equipment[13] = { id = 11122 }
+gearLookups, bankLookups = 0, 0
+TrinkDB.travelMount, TrinkDB.travelRun, TrinkDB.travelSwim = false, false, false
+TrinkDB.items, TrinkDB.defaults, TrinkDB.travelItems = {}, {}, {}
+local rules = TrinkDB.travelItems
 refresh()
-assert(marked(CharacterTrinket0Slot) and not marked(CharacterFeetSlot) and not marked(ContainerFrame1Item6),
-  "disabling Mounted should clear riding gear even with a configured and equipped Carrot")
-TrinkDB.items, TrinkDB.defaults, equipment[13] = {}, {}, nil
-TrinkDB.travelMount = true
-refresh()
-assert(marked(CharacterFeetSlot) and marked(ContainerFrame1Item6), "riding gear should work without a trinket")
-assert(footScans == 1, "scan for additional riding gear once when Riding is enabled")
-footScans = 0
+assert(marked(CharacterFeetSlot) and marked(ContainerFrame1Item6) and marked(ContainerFrame1Item4),
+  "activity switches and trinket rules should not affect travel badges")
+assert(gearLookups == 1 and bankLookups == 1, "one cached gear and bank lookup per refresh")
 
-TrinkDB.travelMount, TrinkDB.travelRun = false, true
 bags[0][1], bags[0][2], bags[0][5] = { id = 7052 }, { id = 273084 }, { id = 5001, enchant = 8737 }
-footGear = {
-  run = { slot = 8, bag = 0, bagSlot = 5, id = 5001 },
-  swim = { slot = 6, bag = 0, bagSlot = 1, id = 7052 },
-  cloak = { slot = 15, bag = 0, bagSlot = 2, id = 273084 },
-}
+local belt = { gearKey = "belt", slot = 6, bag = 0, bagSlot = 1, id = 7052 }
+local cloak = { gearKey = "cloak", slot = 15, bag = 0, bagSlot = 2, id = 273084 }
+local boots = { gearKey = "speed", slot = 8, bag = 0, bagSlot = 5, id = 5001 }
+discovered = { belt, cloak, boots, discovered[1], discovered[2], discovered[3] }
+rules.spurs, rules.speed = { ignored = true }, { enabled = false }
 refresh()
 assert(marked(ContainerFrame1Item5) and not marked(ContainerFrame1Item4),
-  "running should mark the speed boots without the spurred copy")
-assert(not marked(ContainerFrame1Item1) and not marked(ContainerFrame1Item2), "swim gear needs opt-in")
-TrinkDB.travelSwim = true
+  "disabled speed boots must stay marked without marking the ignored copy")
+assert(marked(ContainerFrame1Item1) and marked(ContainerFrame1Item2), "swimming gear should be marked when off")
+
+belt.unbound, cloak.pending, boots.unusable = true, true, "Needs training"
 refresh()
-assert(marked(ContainerFrame1Item1) and marked(ContainerFrame1Item2), "Swimming covers the belt and cloak")
-assert(footScans == 2, "one gear lookup per refresh across all travel options")
-for _, gear in pairs(footGear) do
-  equipment[gear.slot], bags[gear.bag][gear.bagSlot] = bags[gear.bag][gear.bagSlot], equipment[gear.slot]
+assert(not marked(ContainerFrame1Item1) and not marked(ContainerFrame1Item2) and marked(ContainerFrame1Item5),
+  "only explicitly configured gear keeps a badge while unbound, pending or unusable")
+rules.speed, rules.belt = nil, { enabled = true }
+refresh()
+assert(not marked(ContainerFrame1Item5) and marked(ContainerFrame1Item1),
+  "unusable gear needs a rule and explicitly added unbound gear should stay marked")
+belt.unbound, cloak.pending, boots.unusable = nil, nil, nil
+discovered[6] = nil
+for _, gear in ipairs({ belt, cloak, boots }) do
+  equipment[gear.slot], bags[gear.bag][gear.bagSlot] = bags[gear.bag][gear.bagSlot], nil
   gear.bag, gear.bagSlot, gear.equipped = nil, nil, true
 end
 badgeEvents.scripts.OnEvent(badgeEvents, "PLAYER_EQUIPMENT_CHANGED")
@@ -423,35 +490,45 @@ flush()
 assert(marked(CharacterFeetSlot) and marked(CharacterWaistSlot) and marked(CharacterBackSlot),
   "travel badges should follow equipment to the character sheet")
 assert(not marked(ContainerFrame1Item1) and not marked(ContainerFrame1Item2) and not marked(ContainerFrame1Item5))
-TrinkDB.travelSwim = false
+
+local bank, copy = newBankButton(7, 5), newBankButton(6, 5)
+BankFrame.BankPanel.active = { [bank] = true, [copy] = true }
+bags[7][5], equipment[6], bags[6][5] = equipment[6], nil, { id = 7052 }
+rules.belt.enabled = false
+table.remove(discovered, 1)
+bankGear = { { gearKey = "belt", bag = 7, bagSlot = 5, id = 7052 } }
 refresh()
-assert(marked(CharacterFeetSlot) and not marked(CharacterWaistSlot) and not marked(CharacterBackSlot),
-  "turning off Swimming must also clear its cloak")
+assert(marked(bank) and not marked(copy) and not marked(CharacterWaistSlot),
+  "a disabled item's badge must follow the exact copy into the bank")
+rules.belt.ignored = true
+refresh()
+assert(not marked(bank), "removing gear clears even a cached bank slot's badge")
+rules.belt.ignored = nil
+bankGear[1].bag = 6
+refresh()
+assert(not marked(bank) and marked(copy), "banked gear must follow a bank tab change")
 TrinkDB.showItemBadges = false
+gearLookups, bankLookups = 0, 0
 refresh()
-assert(not marked(CharacterFeetSlot) and footScans == 4, "hidden badges must not scan for travel gear")
+assert(not marked(copy) and not marked(CharacterFeetSlot) and gearLookups == 0 and bankLookups == 0,
+  "hidden badges must not look up travel gear")
 TrinkDB.showItemBadges = true
 bags[0][1], equipment[11], equipment[12] = { id = 6321 }, { id = 273820 }, { id = 287043 }
-footGear.rings = {
-  { bag = 0, bagSlot = 1, id = 6321 }, { slot = 11, id = 273820 }, { slot = 12, id = 287043 }
+equipment[5], equipment[16], bags[0][3] = { id = 13388 }, { id = 284101 }, { id = 281598 }
+discovered = {
+  { gearKey = "ring", bag = 0, bagSlot = 1, id = 6321 },
+  { gearKey = "left", slot = 11, id = 273820 }, { gearKey = "right", slot = 12, id = 287043 },
+  { gearKey = "chest", slot = 5, id = 13388 }, { gearKey = "weapon", slot = 16, id = 284101 },
+  { gearKey = "neck", bag = 0, bagSlot = 3, id = 281598 },
 }
 refresh()
 assert(marked(ContainerFrame1Item1) and marked(CharacterFinger0Slot) and marked(CharacterFinger1Slot),
-  "Running marks eligible rings in bags and on both fingers")
-TrinkDB.travelRun = false
+  "mark eligible rings in bags and on both fingers")
+assert(marked(CharacterChestSlot) and marked(ContainerFrame1Item3) and marked(CharacterMainHandSlot))
+rules.left, rules.weapon = { ignored = true }, { ignored = true }
 refresh()
-assert(not marked(ContainerFrame1Item1) and not marked(CharacterFinger0Slot) and not marked(CharacterFinger1Slot))
-Trink.TRAVEL_ITEMS = { [13388] = { mode = "run" }, [284101] = { mode = "mounted" }, [281598] = { mode = "run" } }
-footGear.extra = {
-  { slot = 5, id = 13388 }, { slot = 16, id = 284101 }, { bag = 0, bagSlot = 3, id = 281598 }
-}
-equipment[5], equipment[16], bags[0][3] = { id = 13388 }, { id = 284101 }, { id = 281598 }
-TrinkDB.travelRun = true
-refresh()
-assert(marked(CharacterChestSlot) and marked(ContainerFrame1Item3) and not marked(CharacterMainHandSlot))
-TrinkDB.travelRun, TrinkDB.travelMount = false, true
-refresh()
-assert(not marked(CharacterChestSlot) and not marked(ContainerFrame1Item3) and marked(CharacterMainHandSlot))
+assert(not marked(CharacterFinger0Slot) and not marked(CharacterMainHandSlot) and marked(CharacterFinger1Slot),
+  "ignoring one worn ring should clear only its own badge")
 `, 'travel gear badges');
 
 for (const order of ['before Trink', 'after Trink', 'without overlay API']) {
@@ -474,6 +551,10 @@ end
 table.insert(TrinkDB.items, { id = 400, environment = "off", enabled = true })
 TrinkDB.favourites = { [500] = true }
 TrinkDB.defaultCooldowns, TrinkDB.cooldownReplacements = { [100] = true }, { [100] = 600 }
+createBank()
+equipment[13], equipment[14], bags[0][2] = nil, nil, nil
+bags[1][2], bags[1][3], bags[1][4] = { id = 400 }, { id = 500 }, { id = 300 }
+bags[6], bags[7] = { { id = 200 } }, { { id = 100 }, { id = 600 }, { id = 900 } }
 send("ADDON_LOADED", "Trink")
 ${order === 'after Trink' ? register + '\nsend("ADDON_LOADED", "EllesmereUIBags")' : ''}
 send("ADDON_LOADED", "Blizzard_BankUI")
@@ -497,11 +578,7 @@ end
 
 -- The bank reuses its data table. The grid and list also recycle buttons.
 local data = {}
-local scans, candidates = 0, Trink.RidingGearCandidates
-function Trink:RidingGearCandidates(slot)
-  scans = scans + 1
-  return candidates(self, slot)
-end
+gearLookups, bankLookups = 0, 0
 local function paint(button, bag, slot, id, link)
   data.bag, data.slot, data.itemLink = bag, slot, link
   data.info = id and { itemID = id } or nil
@@ -509,6 +586,12 @@ local function paint(button, bag, slot, id, link)
 end
 local grid, list, bank = newButton(), newButton(), newButton()
 paint(grid, 0, 1, 100)
+paint(list, 1, 1, 100)
+paint(bank, 7, 1, 100)
+assert(hasBadge(grid) and marked(ContainerFrame1Item1) and not hasBadge(list) and not hasBadge(bank),
+  "Blizzard and EllesmereUI must agree on the same physical copy")
+paint(list, 0, 1, 100)
+assert(hasBadge(grid) and hasBadge(list), "both views can show the same physical bag slot")
 paint(list, 1, 2, 400)
 paint(bank, 6, 1, 200)
 assert(hasBadge(grid) and hasBadge(list) and hasBadge(bank), "default, Manual or disabled badge missing")
@@ -528,17 +611,26 @@ paint(grid, 0, 4, 5001)
 paint(list, 0, 0)
 paint(bank, 6, 1, nil, "|cffffffff|Hitem:200:0|h[Disabled]|h|r")
 assert(hasBadge(grid) and not hasBadge(list) and hasBadge(bank), "riding gear, placeholder or item link mismatch")
+bags[0][4] = { id = 900 }
 paint(grid, 0, 4, 900)
 assert(not hasBadge(grid), "replacement item inherited the previous occupant's riding badge")
+bags[0][4] = { id = 5001, enchant = 464 }
 paint(list, 1, 4, 300)
 paint(grid, 0, 1, 100)
-assert(scans == 0, "painting slots must reuse the existing gear scan")
+assert(gearLookups == 0 and bankLookups == 0, "painting slots must reuse the existing gear scan")
 
 -- Settings and draft changes must update existing icons without another paint.
 local function refresh()
   Trink:RefreshItemBadges()
   flush()
 end
+equipment[13] = { id = 100 }
+refresh()
+assert(not hasBadge(grid) and marked(CharacterTrinket0Slot),
+  "equipping another copy must clear stale EllesmereUI marks without waiting for a new paint")
+equipment[13] = nil
+refresh()
+assert(hasBadge(grid) and not marked(CharacterTrinket0Slot), "refresh must reselect the original bag slot")
 Trink.itemBadgesPreviewEnabled = false
 refresh()
 assert(not hasBadge(grid) and not hasBadge(bank), "badge preview left EllesmereUI icons visible")
@@ -562,19 +654,29 @@ combat = false
 send("PLAYER_REGEN_ENABLED")
 assert(hasBadge(fresh) and not hasBadge(bank), "combat recovery lost the latest pooled item")
 TrinkDB.travelRun, TrinkDB.travelSwim, TrinkDB.travelMount = true, true, false
-footGear.run = { id = 5001, bag = 0, bagSlot = 5, slot = 8 }
-footGear.swim = { id = 7052, bag = 0, bagSlot = 2, slot = 6 }
+TrinkDB.travelItems = { spurs = { ignored = true }, bankBelt = { enabled = false } }
+bags[0][2], bags[6][2], bags[7][2] = { id = 7052 }, { id = 7052 }, { id = 7052 }
+table.insert(discovered, { gearKey = "boots", id = 5001, bag = 0, bagSlot = 5, slot = 8 })
+table.insert(discovered, { gearKey = "belt", id = 7052, bag = 0, bagSlot = 2, slot = 6 })
+bankGear = { { gearKey = "bankBelt", id = 7052, bag = 7, bagSlot = 2 } }
+gearLookups, bankLookups = 0, 0
 refresh()
 paint(grid, 0, 5, 5001)
 paint(list, 0, 2, 7052)
 paint(bank, 6, 2, 7052)
 assert(hasBadge(grid) and hasBadge(list) and not hasBadge(bank), "travel badges must match the detected item location")
 paint(grid, 0, 4, 5001)
-assert(not hasBadge(grid) and footScans == 1, "pooled slots should reuse the travel lookup without marking copies")
+paint(bank, 7, 2, 7052)
+assert(not hasBadge(grid) and hasBadge(bank) and gearLookups == 1 and bankLookups == 1,
+  "pooled slots should reuse travel lookups and mark the disabled bank copy")
 TrinkDB.travelSwim = false
 refresh()
-assert(not hasBadge(list), "EllesmereUI retained disabled swim gear")
+assert(hasBadge(list) and hasBadge(bank), "activity switches should not clear configured gear")
+TrinkDB.travelItems.belt = { ignored = true }
+bankGear = {}
+refresh()
+assert(not hasBadge(list) and not hasBadge(bank), "EllesmereUI retained removed travel gear")
 `, label);
 }
 
-process.stdout.write('Item badges: Blizzard and EllesmereUI bags and bank, equipment, transfers, deferred updates and settings passed.\n');
+process.stdout.write('Item badges: Blizzard and EllesmereUI bags and bank, duplicates, equipment, transfers, deferred updates and settings passed.\n');

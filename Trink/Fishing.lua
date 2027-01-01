@@ -210,6 +210,7 @@ function Trink:ShowFishingTooltip(owner, modifier)
 end
 
 local function Remember(main, off)
+    if Trink.bindingSwap then return end
     local travel = TrinkDB.ridingGearState
     if travel and travel.managed and travel.managed[MAIN] then return end
     if not Fits(main, MAIN) or not (main.guid or main.key) or off == nil then return end

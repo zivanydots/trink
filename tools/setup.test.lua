@@ -41,8 +41,13 @@ local function open()
     assert(panel:IsShown() and Trink.editingOptions and not Trink:OptionsDirty())
 end
 local function click(button) button.scripts.OnClick(button) end
-local button = panel.loadBags
-local scroll = button.parent.parent
+local function openWithBoundBags()
+    local previous = C_Container.GetContainerItemInfo
+    C_Container.GetContainerItemInfo = function() return { isBound = true } end
+    open()
+    C_Container.GetContainerItemInfo = previous
+end
+local scroll = panel.trinketsTitle.parent.parent
 local preview = {}
 for _, widget in ipairs(widgets) do
     if rawget(widget, "emptyButton") then preview[widget.slot] = widget end
@@ -60,30 +65,43 @@ combat = false
 inventory[13], inventory[14] = 101, 102
 open()
 assert(TrinkDB.defaults[13] == 101 and TrinkDB.defaults[14] == 102)
-local hint, separator, dropTarget
+local hint, dropTarget = nil, panel.listDropTarget
 for _, widget in ipairs(widgets) do
-    if widget.text == "Drag and drop a trinket to add." then hint = widget end
-    if widget.text == "or" and widget.parent == button.parent then separator = widget end
-    if hint and widget.allPoints == hint.parent and widget.scripts.OnReceiveDrag then dropTarget = widget end
+    assert(widget.text ~= "Load all trinkets from bags", "discovery replaces the setup button")
+    if widget.text == "Drag and drop an item to add it manually." then hint = widget end
 end
 local function checkSetupPrompt()
-    assert(button.text == "Load all trinkets from bags" and button:IsShown()
-        and separator:IsShown() and hint:IsShown() and hint.text == "Drag and drop a trinket to add.")
-    assert(button.relative == button.parent and button.point == "CENTER"
-        and button.relativePoint == "CENTER" and button.anchorX == 0)
-    assert(separator.relative == button and hint.relative == separator)
-    for _, line in ipairs({ separator, hint }) do
-        assert(line.point == "TOP" and line.relativePoint == "BOTTOM" and line.anchorX == 0 and line.anchorY < 0)
-    end
-    local top = button.anchorY + button.height / 2
-    local bottom = top - button.height + separator.anchorY - separator.height + hint.anchorY - hint.height
-    assert(top == -bottom and top * 2 <= panel.listViewportHeight, "centre both choices inside the empty list")
+    assert(hint:IsShown() and hint.text == "Drag and drop an item to add it manually."
+        and hint.point == "CENTER" and hint.relative == dropTarget.allPoints, "centre the empty list hint")
 end
 checkSetupPrompt()
-click(panel.overrideTabs.disabled)
-assert(not button:IsShown() and not separator:IsShown() and hint:IsShown()
-    and hint.text == "No disabled trinkets.", "never show the loader on Disabled")
-click(panel.overrideTabs.enabled)
+do
+    local targets = {}
+    for _, widget in ipairs(widgets) do
+        if widget.parent == panel and widget.scripts.OnReceiveDrag then
+            for slot = 13, 14 do
+                if widget.allPoints == preview[slot] then targets[slot] = widget end
+            end
+        end
+    end
+    local function checkDefaults(shown)
+        assert(panel.defaultHeading:IsShown() == shown and panel.defaultHeadingHit:IsShown() == shown)
+        for slot = 13, 14 do
+            assert(preview[slot]:IsShown() == shown and targets[slot]:IsShown() == shown,
+                "only Active Trinkets should show default previews and their drop targets")
+        end
+    end
+    checkDefaults(true)
+    local activeHeight = panel.listViewportHeight
+    click(panel.overrideTabs.disabled)
+    checkDefaults(false)
+    assert(panel.listViewportHeight > activeHeight + panel.defaultHeight,
+        "Disabled should reclaim the full default section for the list")
+    assert(hint:IsShown() and hint.text == "No disabled items.", "no manual drop hint on Disabled")
+    click(panel.overrideTabs.enabled)
+    checkDefaults(true)
+    assert(panel.listViewportHeight == activeHeight)
+end
 checkSetupPrompt()
 assert(preview[13].itemID == 101 and preview[14].itemID == 102 and not panel.saveButton.enabled)
 clearDefault(preview[13])
@@ -91,7 +109,7 @@ Trink:FinishOptions(true)
 load(TrinkDB, 103, 104)
 open()
 assert(not Trink.db.defaults[13] and Trink.db.defaults[14] == 102, "saved clear must survive reload")
-assert(not button:IsShown() and not separator:IsShown() and hint:IsShown() and hint.point == "CENTER")
+checkSetupPrompt()
 load(nil, nil, 102)
 open()
 assert(preview[13].emptyButton:IsShown() and preview[14].itemID == 102)
@@ -102,20 +120,120 @@ load(nil)
 open()
 assert(preview[13].emptyButton:IsShown() and preview[14].emptyButton:IsShown())
 checkSetupPrompt()
-click(button)
-assert(panel.message.text:find("No new trinkets") and button:IsShown())
-checkSetupPrompt()
 Trink:TogglePanel()
 inventory[13] = 200
 open()
-assert(not next(Trink.db.defaults) and not button:IsShown() and hint:IsShown(),
+assert(not next(Trink.db.defaults) and hint:IsShown(),
     "closing an empty first visit must end setup")
 load({ enabled = true, defaults = {}, items = {} }, 101, 102)
 open()
-assert(not next(Trink.db.defaults) and not button:IsShown(), "leave an existing empty profile alone")
+assert(not next(Trink.db.defaults), "leave an existing empty profile alone")
 load(nil, 101, 101)
 open()
 assert(Trink.db.defaults[13] == 101 and not Trink.db.defaults[14], "avoid duplicate defaults")
+
+-- Dragging a BoE records the physical copy, without binding it. The link
+-- under its name or beside its default slot starts a separate player action.
+do
+    local probe, slot, calls, bound, dragging = 7521, nil, 0, {}, false
+    local oldBind, oldRestrictions, oldGetGUID = Trink.BindOnce, Trink.TravelItemRestrictions, C_Item.GetItemGUID
+    local oldLocation, oldCursor, oldInfo, oldLink = ItemLocation, C_Cursor,
+        C_Container.GetContainerItemInfo, C_Container.GetContainerItemLink
+    local oldContainer = ContainerFrameCombinedBags
+    local container = CreateFrame("Frame", nil, UIParent)
+    local buttons = {}
+    for i = 1, 2 do
+        local button = CreateFrame("Button", nil, container)
+        button.GetBankTabID = false
+        function button:GetBagID() return 0 end
+        function button:GetID() return i end
+        buttons[i] = button
+    end
+    function container:IsVisible() return true end
+    function container:EnumerateValidItems() return ipairs(buttons) end
+    ContainerFrameCombinedBags = container
+    local function checkCopyBadge()
+        Trink:RefreshItemBadges()
+        advance(.1)
+        assert(buttons[2].trinkItemBadge and buttons[2].trinkItemBadge:IsShown()
+            and not (buttons[1].trinkItemBadge and buttons[1].trinkItemBadge:IsShown()),
+            "badge only the manually chosen copy")
+    end
+    local link = "item:" .. probe .. ":0"
+    bags = { [0] = { probe, probe } }
+    C_Container.GetContainerItemInfo = function(_, i)
+        assert(not dragging, "return the cursor item to its bag before resolving the copy")
+        return { isBound = bound[i] == true }
+    end
+    C_Container.GetContainerItemLink = function() return link end
+    Trink.TravelItemRestrictions = function() return 2 end
+    ItemLocation = { CreateFromBagAndSlot = function(_, _, i) return { guid = "copy" .. i } end }
+    C_Cursor = { GetCursorItem = function() return ItemLocation:CreateFromBagAndSlot(0, 2) end }
+    C_Item.GetItemGUID = function(location) return location.guid end
+    function Trink:BindOnce(item, requestedSlot)
+        assert(item.id == probe and item.guid == "copy2" and item.bag == 0 and item.bagSlot == 2)
+        calls, slot = calls + 1, requestedSlot
+        return true
+    end
+    local function drop(target)
+        local cursor, clear = GetCursorInfo, ClearCursor
+        dragging = true
+        GetCursorInfo = function() return "item", probe, link end
+        ClearCursor = function()
+            assert(dragging, "return the drop to its bag only once")
+            dragging = false
+        end
+        target.scripts.OnReceiveDrag(target)
+        GetCursorInfo, ClearCursor = cursor, clear
+        assert(not dragging)
+    end
+    load(nil, 101, 102)
+    open()
+    assert(#Trink.db.items == 0, "leave both tradeable copies available to sell")
+    drop(dropTarget)
+    local row = panel.rows[1]
+    assert(calls == 0 and row.bindButton:IsShown() and row.item.alpha == 1 and row.rule:IsEnabled())
+    assert(Trink.db.bindingTrinkets[probe].guid == "copy2" and not TrinkDB.bindingTrinkets[probe])
+    checkCopyBadge()
+    row.bindButton.scripts.OnEnter(row.bindButton)
+    assert(GameTooltip.text == "Equip once to bind" and GameTooltip.lines:find("Confirm the bind", 1, true))
+    click(row.bindButton)
+    assert(calls == 1 and not slot and not GameTooltip:IsShown(), "Auto delegates safe slot choice")
+    click(row.rule)
+    assert(panel.ruleEditor:IsShown() and panel.ruleEditor.itemID == probe)
+    click(panel.ruleEditor.done)
+    row.enabled:SetChecked(false)
+    click(row.enabled)
+    click(panel.overrideTabs.disabled)
+    assert(not row.bindButton:IsShown() and not row.autoBank:IsEnabled() and not row.bankStore:IsShown())
+    row.enabled:SetChecked(true)
+    click(row.enabled)
+    click(panel.overrideTabs.enabled)
+    assert(row.bindButton:IsShown(), "a carried BoE can be re-enabled before binding")
+    drop(preview[13])
+    assert(calls == 1 and preview[13].bindButton:IsShown() and preview[13].available and not row.bindButton:IsShown())
+    click(preview[13].bindButton)
+    assert(calls == 2 and slot == 13, "a default uses the chosen slot")
+    assert(Trink:AddItem(probe) and Trink:SetDefault(13, probe)
+        and Trink.db.bindingTrinkets[probe].guid == "copy2" and calls == 2,
+        "dragging between defaults and the list preserves the chosen copy without equipping")
+    assert(Trink:SaveOptions() and TrinkDB.bindingTrinkets[probe].guid == "copy2")
+    bound[1] = true
+    Trink:RefreshPanel()
+    checkCopyBadge()
+    assert(preview[13].bindButton:IsShown(), "binding the other copy leaves the chosen item unbound")
+    bound[2] = true
+    Trink:DiscoverTrinkets()
+    checkCopyBadge()
+    assert(TrinkDB.trinketCopies[probe] == "copy2" and not TrinkDB.bindingTrinkets[probe])
+    Trink:RefreshPanel()
+    assert(not preview[13].bindButton:IsShown() and preview[13].available, "confirmation removes the link")
+    Trink.BindOnce, Trink.TravelItemRestrictions, C_Item.GetItemGUID = oldBind, oldRestrictions, oldGetGUID
+    ItemLocation, C_Cursor = oldLocation, oldCursor
+    C_Container.GetContainerItemInfo, C_Container.GetContainerItemLink = oldInfo, oldLink
+    ContainerFrameCombinedBags = oldContainer
+    bags = {}
+end
 
 -- Bag drops onto a filled default should move the old item to the end of Active.
 do
@@ -160,10 +278,11 @@ do
     for i = 1, 30 do full[i] = { id = 8200 + i, enabled = true } end
     load({ defaults = { [13] = banana }, items = full }, banana, nil)
     open()
-    cursorKind, cursorID = "item", 514
-    preview[13].scripts.OnReceiveDrag(preview[13])
-    assert(cursorID == 514 and not Trink:OptionsDirty() and Trink.db.defaults[13] == banana,
-        "a full list must refuse an unlisted replacement without consuming the drop")
+    drop(13, 514)
+    assert(#Trink.db.items == 31 and Trink.db.items[31].id == banana,
+        "a list with thirty items can still accept a displaced default")
+    assert(Trink:FinishOptions(false))
+    open()
     drop(13, 8201)
     assert(scroll:GetVerticalScroll() == 30 * 42 - panel.listViewportHeight
         and #Trink.db.items == 30 and Trink.db.items[1].id == 8202 and Trink.db.items[30].id == banana
@@ -238,8 +357,26 @@ do
     local first, manual, other, last = panel.rows[1], panel.rows[2], panel.rows[3], panel.rows[4]
     first.item.scripts.OnEnter(first.item)
     assert(first.hoverGlow.shown and not manual.hoverGlow.shown, "highlight the visible winner")
+    local hint = "Drag to reorder or move to a default slot."
+    assert(GameTooltip:GetOwner() == first.item and GameTooltip.text == hint)
     first.item.scripts.OnLeave(first.item)
+    assert(not GameTooltip:IsShown() and not first.hoverGlow.shown)
+    local gap = first.dragGap
+    gap.scripts.OnEnter(gap)
+    assert(GameTooltip:GetOwner() == gap and GameTooltip.text == hint and not first.hoverGlow.shown)
+    local previousX, previousY = cursorX, cursorY
+    cursorX, cursorY = 0, 0
+    gap.scripts.OnDragStart(gap)
+    assert(first.item.scripts.OnUpdate and not GameTooltip:IsShown())
+    manual.item.scripts.OnEnter(manual.item)
+    manual.dragGap.scripts.OnEnter(manual.dragGap)
+    assert(not GameTooltip:IsShown(), "dragging across rows must not bring the hint back")
+    gap.scripts.OnDragStop(gap)
+    cursorX, cursorY = previousX, previousY
+    assert(not first.item.scripts.OnUpdate)
     manual.rule.scripts.OnEnter(manual.rule)
+    gap.scripts.OnLeave(gap)
+    assert(GameTooltip:IsShown() and GameTooltip:GetOwner() == manual.rule)
     assert(GameTooltip.lines:find("right-click a Trink button", 1, true))
     manual.rule.scripts.OnLeave(manual.rule)
     other.rule.scripts.OnEnter(other.rule)
@@ -264,7 +401,7 @@ load({ defaults = { [13] = 101, [14] = 102 }, items = {
     { id = 502, enabled = true, environment = "water", slot = 13 },
 } }, banana, 102)
 open()
-assert(not button:IsShown() and #Trink.db.items == 3 and Trink.db.defaults[13] == 101)
+assert(#Trink.db.items == 3 and Trink.db.defaults[13] == 101)
 do
     local icon = panel.rows[1].iconHit
     local hyperlink = GameTooltip.SetHyperlink
@@ -279,12 +416,12 @@ do
     GameTooltip.SetHyperlink = hyperlink
 end
 bags = { [0] = { 19141 } }
-click(button)
-assert(#Trink.db.items == 3 and not Trink:OptionsDirty(), "stale callback must not edit an existing list")
+Trink:DiscoverTrinkets()
+assert(#Trink.db.items == 3 and not Trink:OptionsDirty(), "unknown binding data must not edit an existing list")
 clearDefault(preview[13])
 click(preview[13].emptyButton)
 left(13)
-assert(not Trink.db.defaults[13] and panel.message.text:find("Already in My trinkets"))
+assert(not Trink.db.defaults[13] and panel.message.text:find("Already in Active Trinkets"))
 assert(Trink:SetDefault(13, 101))
 Trink:FinishOptions(true)
 load(TrinkDB, banana, 102)
@@ -296,7 +433,7 @@ assert(existing[1].id == 501 and not existing[1].enabled and not existing[1].aut
     and existing[3].id == 502 and existing[3].environment == "water" and existing[3].slot == 13)
 load({ firstOpenPending = true, items = { [2] = existing[1] } }, banana, 102)
 open()
-assert(#Trink.db.items == 1 and not next(Trink.db.defaults) and not button:IsShown(),
+assert(#Trink.db.items == 1 and not next(Trink.db.defaults),
     "an empty enabled tab with a disabled rule is not a new profile")
 
 local function heading(text)
@@ -319,7 +456,7 @@ local function checkRowLayout(disabled, hasScroll, itemWidth, ruleWidth, hasFeat
         and row.enabled.anchorX + row.enabled.width < row.item.anchorX
         and row.item.anchorX == 70 and row.icon.anchorX + row.icon.width < row.name.anchorX)
     assert(active.anchorX + active.width / 2 == 25 + row.enabled.anchorX + row.enabled.width / 2
-        and heading("Trinket").anchorX == 25 + row.item.anchorX + row.name.anchorX,
+        and heading(disabled and "Item" or "Trinket").anchorX == 25 + row.item.anchorX + row.name.anchorX,
         "keep the checkbox beside the number and the trinket heading above the name")
     local badgeLeft = row.item.anchorX + itemWidth + 6
     assert(row.rule.anchorX == badgeLeft + 44 and heading("Equip when").anchorX == 25 + row.rule.anchorX,
@@ -338,8 +475,17 @@ local function checkRowLayout(disabled, hasScroll, itemWidth, ruleWidth, hasFeat
     end
     assert(row.rule.width == ruleWidth and row.condition.width == ruleWidth - 8
         and row.detail.width == ruleWidth - 8, "both lines must fit the rule column")
+    local gap = row.dragGap
+    assert(row.item.hitInsets[1] == row.icon.width and gap.relative == row.item and gap.relativePoint == "TOPRIGHT"
+        and gap:GetFrameLevel() < row.rule:GetFrameLevel() and gap:GetFrameLevel() < row.ride:GetFrameLevel()
+        and gap:GetFrameLevel() < row.link:GetFrameLevel(), "keep the icon, rule and badges above the drag area")
+    local textWidth = math.max(row.condition:GetUnboundedStringWidth(), row.detail:GetUnboundedStringWidth())
+    assert(row.rule.hitInsets[2] == math.max(0, ruleWidth - textWidth - 4),
+        "limit the rule's click and tooltip area to the longer summary line")
     local controls = disabled and { row.bankLocation, row.bankStore, row.autoBank, row.remove }
         or { row.slot, row.up, row.down, row.remove }
+    assert(row.item.anchorX + row.item.width + gap.width == controls[1].anchorX,
+        "stop the drag hint at Slot or Location, including when resizing and toggling badges")
     if disabled then
         heading("Enable")
         heading("Location")
@@ -373,7 +519,7 @@ checkSetupPrompt()
 GetCursorInfo = function() return "item", 19141 end
 dropTarget.scripts.OnReceiveDrag(dropTarget)
 GetCursorInfo = function() end
-assert(Trink.db.items[1].id == 19141 and not button:IsShown() and not separator:IsShown()
+assert(Trink.db.items[1].id == 19141
     and hint:IsShown() and hint.point == "BOTTOM", "a manual drop must restore the ordinary hint")
 assert(Trink.db.defaults[13] == 504 and Trink.db.defaults[14] == 102)
 checkRowLayout(false, false, 193, 240, true)
@@ -390,7 +536,7 @@ click(panel.overrideTabs.enabled)
 click(panel.rows[1].remove)
 assert(Trink.removePrompt:IsShown() and Trink.db.items[1].id == 19141)
 click(Trink.removePrompt.remove)
-assert(not next(Trink.db.items) and not button:IsShown() and hint:IsShown(),
+assert(not next(Trink.db.items) and hint:IsShown(),
     "removing the last manually added rule must not restart setup")
 assert(not heading("+"):IsShown() and not panel.featureHeadingHit:IsShown())
 
@@ -424,8 +570,8 @@ end
 
 -- Each successful drop reveals the last Active row, excluding hidden Disabled rows.
 do
-    local disabled = {}
-    for i = 1, 8 do disabled[i] = { id = 8100 + i, enabled = false } end
+    local disabled, disabledCount = {}, 13
+    for i = 1, disabledCount do disabled[i] = { id = 8100 + i, enabled = false } end
     load({ items = disabled }, 101, 102)
     panel:SetSize(766, 600)
     open()
@@ -440,10 +586,12 @@ do
             "scroll only as far as needed to show added row " .. i)
     end
     click(panel.overrideTabs.disabled)
+    assert(scroll.ScrollBar:IsShown() and (disabledCount - 2) * 42 >= panel.listViewportHeight + 42,
+        "keep a full row of scroll range even after re-enabling two trinkets")
     scroll:SetVerticalScroll(42)
     drop(8201)
     assert(panel.overrideTabs.disabled.selected:IsShown() and scroll:GetVerticalScroll() == 42
-        and #Trink.db.items == 16, "rejecting a duplicate should preserve the tab and scroll offset")
+        and #Trink.db.items == disabledCount + 8, "rejecting a duplicate should preserve the tab and scroll offset")
     drop(8209)
     assert(panel.overrideTabs.enabled.selected:IsShown() and Trink.db.items[panel.rows[9].index].id == 8209
         and scroll:GetVerticalScroll() == 9 * 42 - panel.listViewportHeight,
@@ -561,40 +709,26 @@ do
     ContainerFrameCombinedBags = previous
 end
 
-load(nil, 101, 102)
-open()
 bags = { [0] = { 7000, 101, 19141, 19141 }, [1] = { 274648, 102, secret },
     [4] = { 260308, 11122, 7080 }, [5] = { 7100 }, [-1] = { 7200 } }
-assert(button:IsShown())
-combat = true; click(button); combat = false
-Trink.bankTransfer = {}; click(button); Trink.bankTransfer = nil
-Trink.db.enabled = false; Trink:RefreshPanel(); click(button)
-assert(not button:IsShown() and #Trink.db.items == 0)
-Trink.db.enabled = true; Trink:RefreshPanel()
-local refresh, count = Trink.RefreshPanel, 0
-Trink.RefreshPanel = function(self) count = count + 1; refresh(self) end
-click(button)
+load(nil, 101, 102)
+openWithBoundBags()
 local items = Trink.db.items
-assert(count == 1 and #items == 5 and not button:IsShown() and not separator:IsShown()
-    and panel.overrideTabs.enabled.selected:IsShown())
+assert(#items == 5 and panel.overrideTabs.enabled.selected:IsShown())
 assert(Trink.db.defaults[13] == 101 and Trink.db.defaults[14] == 102)
 assert(items[1].environment == "cleanse" and items[2].mountedOnly and items[2].environment == "desert")
 assert(items[3].environment == "movement" and items[3].movementDelay == 2 and items[4].environment == "mounted")
 assert(items[5].id == 7080 and items[5].environment == "off" and items[5].slotMode == "auto")
-assert(panel.saveButton.enabled and #TrinkDB.items == 0 and panel.message.text:find("Added 5"))
+assert(not panel.saveButton.enabled and #TrinkDB.items == 5, "discovery is automatic before draft edits")
 bags[0][1] = 19142
-click(button)
-assert(count == 1 and #items == 5, "bag loading must be single use")
-Trink.RefreshPanel = refresh
 Trink:FinishOptions(false)
-open()
-assert(#Trink.db.items == 0 and not button:IsShown() and hint:IsShown(), "discard must end setup")
-load(nil, 101, 102)
-open()
+openWithBoundBags()
+assert(#Trink.db.items == 6 and Trink.db.items[6].id == 19142, "discover later drops after existing rules")
 bags = { [0] = {} }
-for i = 1, 33 do bags[0][i] = 8000 + i end
-click(button)
-assert(#Trink.db.items == 30 and panel.message.text:find("Skipped 3") and panel.message.text:find("30%-trinket"))
+for i = 1, 30 do bags[0][i] = 8000 + i end
+load(nil, 101, 102)
+openWithBoundBags()
+assert(#Trink.db.items == 30)
 assert(scroll.ScrollBar:IsShown() and scroll.anchorY == 70 + hint.height)
 do
     local width, height = panel:GetWidth(), panel:GetHeight()
@@ -615,7 +749,7 @@ end
 for _, offset in ipairs({ 0, 420, 30 * 42 - panel.listViewportHeight }) do
     scroll:SetVerticalScroll(offset)
     assert(hint:IsShown() and hint.point == "BOTTOM" and hint.relative == dropTarget.allPoints
-        and hint.parent == hint.relative and hint.anchorY == 6 and not button:IsShown(),
+        and hint.parent == hint.relative and hint.anchorY == 6,
         "drag reminder stays in the drop area below the scrolling rows")
 end
 Trink:FinishOptions(true)
@@ -623,9 +757,9 @@ assert(#TrinkDB.items == 30 and TrinkDB.items[30].id == 8030)
 
 -- Both lists must scroll so an empty or short list cannot mask a stale offset.
 open()
-for i = 16, 30 do Trink.db.items[i].enabled = false end
+for i = 15, 30 do Trink.db.items[i].enabled = false end
 click(panel.overrideTabs.disabled)
-assert(scroll.ScrollBar:IsShown() and panel.rows[1].index == 16)
+assert(scroll.ScrollBar:IsShown() and panel.rows[1].index == 15 and 16 * 42 - panel.listViewportHeight >= 84)
 scroll:SetVerticalScroll(84)
 Trink:RefreshPanel()
 assert(panel.overrideTabs.disabled.selected:IsShown(), "refresh should keep Disabled open")
@@ -650,12 +784,15 @@ do
     local containers, carried, stored, capacity = C_Container, bag, bankItems, bankCapacity
     local width, height = panel:GetWidth(), panel:GetHeight()
     C_Container, bag, bankItems, bankCapacity = originalBags, { 8701 }, { 8704 }, 2
-    load({ items = {
+    local disabled = {
         { id = 8701, enabled = false, autoStoreInBank = false },
         { id = 8702, enabled = false },
         { id = 8703, enabled = false },
-        { id = 8704, enabled = false },
-    } }, 8702, 102)
+    }
+    for id = 8705, 8712 do disabled[#disabled + 1] = { id = id, enabled = false } end
+    local bankRow = #disabled + 1
+    disabled[bankRow] = { id = 8704, enabled = false }
+    load({ items = disabled }, 8702, 102)
     panel:SetSize(766, 600)
     open()
     click(panel.overrideTabs.disabled)
@@ -676,8 +813,9 @@ do
     checkLocation(1, "In bags")
     checkLocation(2, "Equipped")
     checkLocation(3, "Missing")
-    checkLocation(4, "In bank")
-    assert(scroll.ScrollBar:IsShown() and scroll.anchorY == 70 + hint.height
+    checkLocation(bankRow, "In bank")
+    assert((bankRow - 1) * 42 > panel.listViewportHeight
+        and scroll.ScrollBar:IsShown() and scroll.anchorY == 70 + hint.height
         and hint:IsShown() and hint.point == "BOTTOM"
         and hint.text == "Enable a trinket and save to retrieve it on your next bank visit.",
         "a banked item below the fold must still show the pickup reminder")
@@ -689,14 +827,14 @@ do
     Trink:RefreshPanel()
     assert(store:IsShown() and store:IsEnabled() and hint:IsShown()
         and hint.text == "Enable a trinket to retrieve it from the bank.")
-    for index = 2, 4 do assert(not panel.rows[index].bankStore:IsShown()) end
+    for index = 2, bankRow do assert(not panel.rows[index].bankStore:IsShown()) end
     Trink.bankTransfer = {}
     Trink:RefreshPanel()
     assert(not store:IsShown(), "no second deposit during a pending transfer")
     Trink.bankTransfer, bankShown = nil, false
     bag[2], bankItems[1] = 8704, nil
     Trink:RefreshPanel()
-    checkLocation(4, "In bags")
+    checkLocation(bankRow, "In bags")
     assert(not hint:IsShown() and scroll.anchorY == 70, "reclaim the footer after the last banked item leaves")
     assert(not Trink:OptionsDirty(), "switching bank views should leave saved rules untouched")
     panel:SetSize(width, height)
@@ -751,7 +889,7 @@ local speedCheck = editor.showMovementSpeed
 assert(TrinkDB.showSpeedOnBar == nil and TrinkDB.hiddenSpeedItems[260308] and TrinkDB.hiddenSpeedItems[2820]
     and TrinkDB.hiddenSpeedItems[11122] and TrinkDB.hiddenSpeedItems[274648],
     "the old opt-out applies to every supported item, even those without a rule")
-local onlyPlaces, exceptPlaces = "Only in selected locations", "Everywhere except selected locations"
+local onlyPlaces, exceptPlaces = "Only in selected locations", "Except in selected locations"
 local alsoPlaces, mixedPlaces = "Also in selected locations", "Include and exclude locations"
 local function checkHint(widget, line)
     widget.scripts.OnEnter(widget)
@@ -803,7 +941,7 @@ local function menu(button)
     return contextMenu(button, "OnClick", "LeftButton")
 end
 local function checkMode(mode)
-    local expanded = mode ~= "Anywhere" and mode ~= "No extra locations" and mode ~= "All zones"
+    local expanded = mode ~= "No extra locations"
     local mixed = mode == mixedPlaces or mode == "Include and exclude zones"
     assert(editor.extraHeading.text == "Where" and editor.locationMode:IsShown()
         and editor.locationMode.text == mode, "expected location mode " .. mode)
@@ -899,7 +1037,7 @@ local function checkManualReset()
     checkHint(editor.resetRule, "Clear this trinket's rule and locations and return to Manual.")
 end
 checkRecommended("While running or swimming")
-checkMode("Anywhere")
+checkMode("No extra locations")
 checkHint(editor.kind, "Click to choose a rule.")
 checkHint(slider, "How long you must keep moving before this trinket equips.")
 menu(editor.kind)["While running or swimming"]()
@@ -976,10 +1114,9 @@ assert(TrinkDB.items[1].movementDelay == 5 and TrinkDB.items[2].movementDelay ==
     "discard must leave both saved delays alone")
 assert(not TrinkDB.hiddenSpeedItems[260308], "discard leaves the saved badge visible")
 
--- Bulk setup recommends Movement only for the Clasp. The Stopwatch can opt in.
+-- Discovery recommends Movement only for the Clasp. The Stopwatch can opt in.
 load(nil, 101, 102)
-open()
-click(button)
+openWithBoundBags()
 checkSummary(1, "Running or swimming (2s)")
 checkSummary(2, "Manual")
 click(panel.rows[2].rule)
@@ -1079,12 +1216,11 @@ click(editor.done)
 Trink:FinishOptions(false)
 assert(TrinkDB.items[1].unequipOnTarget == false, "discard restores the saved Mounted opt-out")
 
--- Recommendations from bag loading are directly editable. Locations and
+-- Recommendations from discovery are directly editable. Locations and
 -- trinket options leave the main recommendation intact.
 bags = { [0] = { 274648, 11122, banana, 19812, 19141, 7080 } }
 load(nil, 101, 102)
-open()
-click(button)
+openWithBoundBags()
 checkSummary(1, "Mounted in a desert")
 checkSummary(2, "While mounted")
 checkSummary(6, "Manual")
@@ -1103,7 +1239,7 @@ local function addZone(name, exclude, expectedAction)
 end
 click(panel.rows[1].rule)
 checkRecommended("While mounted in a biome", "Desert")
-checkMode("Anywhere")
+checkMode("No extra locations")
 assert(speedCheck:IsShown() and speedCheck:GetChecked() and speedCheck.anchorY == targetCheck.anchorY,
     "the recommended Desert Rose rule also has its own speed option")
 editor.extraHeadingHit.scripts.OnEnter(editor.extraHeadingHit)
@@ -1171,11 +1307,11 @@ checkMode(mixedPlaces)
 checkAction(editor.placeRows[1], "Exclude")
 checkSummary(1, "Mounted in a desert", "Only in Silithus · Excludes 1 zone")
 assert(Trink.db.items[1].unequipOnTarget and Trink.db.items[2].unequipOnTarget,
-    "bulk loading defaults both riding trinkets to on")
+    "discovery defaults both riding trinkets to on")
 click(editor.done)
 click(panel.rows[2].rule)
 checkRecommended("While mounted")
-checkMode("Anywhere")
+checkMode("No extra locations")
 chooseMode(onlyPlaces)
 checkTabs(true)
 assert(editor.tabs.battleground:IsEnabled(), "Carrot still has the full location picker")
@@ -1197,7 +1333,7 @@ for index, spec in ipairs({
     if index == 3 then
         checkRuleMenu(nil, { "Targeting a creature type", "PvP", "When a debuff can be removed" })
         checkRecommended(spec[1], spec[2])
-        checkMode("Anywhere")
+        checkMode("No extra locations")
         chooseMode(onlyPlaces)
     else
         checkMode("No extra locations")
@@ -1355,7 +1491,7 @@ assert(Trink.db.items[3].environment ~= "desert" and editor.feedback.text:find("
 checkAction(editor.placeRows[1], "Equip")
 click(editor.resetRule)
 checkRecommended("While mounted in a biome", "Desert")
-checkMode("Anywhere")
+checkMode("No extra locations")
 assert(#Trink.db.items[3].extraPlaces == 0 and editor.feedback.text:find("non%-desert")
     and #TrinkDB.items[3].extraPlaces == 1, "reset must not turn an old extra into an impossible limit")
 click(editor.done)
@@ -1507,8 +1643,7 @@ do
     local medal = 270275
     bags = { [0] = { medal } }
     load(nil, 101, 102)
-    open()
-    click(button)
+    openWithBoundBags()
     checkSummary(1, "Forest & Grassland")
     click(panel.rows[1].rule)
     checkRecommended("In a specific biome", "Forest & Grassland")
@@ -1598,8 +1733,7 @@ assert(TrinkDB.items[1].environment == iconBiome, "discard keeps the Icon's save
 do
     bags = { [0] = { 269741 } }
     load(nil, 101, 102)
-    open()
-    click(button)
+    openWithBoundBags()
     checkSummary(1, "Targeting a Furbolg")
     click(panel.rows[1].rule)
     checkRecommended("Targeting a creature", "Furbolg")
@@ -1609,8 +1743,7 @@ do
 
     bags = { [0] = { 260205 } }
     load(nil, 101, 102)
-    open()
-    click(button)
+    openWithBoundBags()
     checkSummary(1, "Targeting Naga or Satyrs")
     click(panel.rows[1].rule)
     checkRecommended("Targeting a creature", "Naga or Satyr")
@@ -1628,14 +1761,13 @@ do
 
     bags = { [0] = { 273840, 275347, 10455, 7080, 11122, 274648 } }
     load(nil, 101, 102)
-    open()
-    click(button)
+    openWithBoundBags()
     for index, key in ipairs({ "murloc", "undead", "troll" }) do
         local caption = Trink.TARGET_SUMMARIES[key]
         checkSummary(index, caption)
         click(panel.rows[index].rule)
         checkRecommended("Targeting a creature", Trink.TARGET_LABELS[key])
-        checkMode("Anywhere")
+        checkMode("No extra locations")
         assert(editor.conditionLabel.text == "Creature type"
             and not targetCheck:IsShown() and not slider:IsShown())
         local sentence = "Equip " .. C_Item.GetItemNameByID(Trink.db.items[index].id)
@@ -1720,7 +1852,7 @@ end
 -- Enemy-player rules apply to open-world PvP. Only zones can narrow the location.
 do
     local creature = "Targeting a creature type"
-    local onlyZones, exceptZones = "Only in selected zones", "All except selected zones"
+    local onlyZones, exceptZones = "Only in selected zones", "Except in selected zones"
     local function checkPlayerHint(index, condition)
         local sentence = "Equip " .. C_Item.GetItemNameByID(Trink.db.items[index].id)
             .. " before combat when targeting " .. condition .. "."
@@ -1729,12 +1861,11 @@ do
     end
     bags = { [0] = { 7080, 275347 } }
     load(nil, 101, 102)
-    open()
-    click(button)
+    openWithBoundBags()
     click(panel.rows[1].rule)
     chooseWorldOnly()
     checkManualReset()
-    checkMode("All zones")
+    checkMode("No extra locations")
     assert(editor.summary.text:find("open-world PvP", 1, true),
         "the unrestricted summary should explain where enemy-player rules apply")
     assert(editor.conditionLabel:IsShown() and editor.conditionLabel.text == "Enemy classes"
@@ -1766,7 +1897,7 @@ do
     chooseMode(onlyZones)
     assert(not zone.negative)
     chooseMode("Include and exclude zones")
-    chooseMode("All zones")
+    chooseMode("No extra locations")
     assert(#Trink.db.items[1].extraPlaces == 0)
     checkPlayerHint(1, "an enemy player in open-world PvP")
     classes = menu(editor.biome)
@@ -1876,7 +2007,7 @@ do
     assert(not Trink:OptionsDirty(), "combat prevents enabling a second PvP branch")
     togglePvP(editor.pvpWorld)
     checkPvP(true, true)
-    checkMode("All zones")
+    checkMode("No extra locations")
     local draft = Trink.db.items[1]
     assert(#Trink.db.items == 1 and draft.pvpBattleground.instanceID == 489 and editor.pick.text == map
         and editor.biome.text == "Any class" and not TrinkDB.items[1].pvpBattleground)
@@ -1958,7 +2089,7 @@ do
     assert(editor.tableBacking:IsShown() and editor.pvpWorld.anchorY < editor.tableBacking.anchorY)
     togglePvP(editor.pvpWorld)
     checkPvP(true, true)
-    checkMode("All zones")
+    checkMode("No extra locations")
     assert(editor.summary.text:find("in all battlegrounds except in Arathi Basin or before combat", 1, true))
     chooseMode("Only in selected zones")
     menu(editor.extraPick).Westfall()
@@ -1986,11 +2117,10 @@ end
 Trink.REQUIRED_BIOMES[7080] = "snowy"
 bags = { [0] = { 7080 } }
 load(nil, 101, 102)
-open()
-click(button)
+openWithBoundBags()
 click(panel.rows[1].rule)
 checkRecommended("In a specific biome", "Snowy")
-checkMode("Anywhere")
+checkMode("No extra locations")
 chooseMode(onlyPlaces)
 assert(editor.tabs.zone.selected:IsShown() and not editor.tabs.dungeon:IsShown()
     and not editor.tabs.raid:IsShown() and editor.tabs.battleground:IsShown()

@@ -15,12 +15,16 @@ for _, biome in ipairs(Trink.BIOMES) do VALID_ENVIRONMENTS[biome.key] = true end
 for key in pairs(Trink.TARGET_LABELS) do VALID_ENVIRONMENTS[key] = true end
 local SLOTS = { 13, 14 }
 local SECOND_SLOT_FIRST = { 14, 13 }
-local MAX_RULES = 30
 local REPORT_SLOTS = { 13, 14, 8, 10, 6, 15, 11, 12, 1, 2, 5, 7, 16, 17 }
 local WATER_EXIT_GRACE = 1.2
 local EXTRA_CATEGORIES = { raid = "raid", dungeon = "party",
     battleground = "pvp", zone = "none" }
 Trink.ALL_BATTLEGROUNDS = "All battlegrounds"
+
+function Trink:AutoTrinketsEnabled(db)
+    db = db or self.db
+    return db ~= nil and db.enabled == true and db.autoTrinkets ~= false
+end
 
 function Trink:RecommendedEnvironment(id)
     return self.REQUIRED_BIOMES[id] or SUGGESTED[id]
@@ -153,7 +157,8 @@ local function OnTaxi()
 end
 
 function Trink:PlayerUnavailable(weaponPlan)
-    if self.worldExitAt or self.looting or (self.weaponPending and self.weaponPending ~= weaponPlan) then return true end
+    if self.bindingSwap and self.bindingSwap ~= weaponPlan then return true end
+    if self.worldExitAt or self.looting or self.bankTransfer or (self.weaponPending and self.weaponPending ~= weaponPlan) then return true end
     -- The default loot frame can still be visible when LOOT_CLOSED fires.
     if LootFrame and LootFrame:IsShown() then
         self.waitingForLootFrame = true
@@ -170,14 +175,115 @@ function Trink:PlayerUnavailable(weaponPlan)
     return dead and true or false
 end
 
-local function InBags(itemID)
+local function Public(value)
+    if issecretvalue and issecretvalue(value) then return nil end
+    return value
+end
+
+-- A bound copy and a tradeable copy can share an item ID. Check the physical
+-- slot, including when a planned equip is finally sent to the client.
+local function BagBinding(bag, slot, id)
+    local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
+    if issecretvalue and (issecretvalue(info) or (info and issecretvalue(info.isBound))) then
+        return "pending"
+    end
+    local bound = info and info.isBound
+    if bound == nil and Trink.TravelItemBound then bound = Trink.TravelItemBound(bag, slot, info) end
+    if bound == true then return "bound" end
+    local bind = Trink.TravelItemRestrictions and Trink.TravelItemRestrictions(id)
+    if bind == 0 then return "free" end
+    if bound == false and bind == (Enum and Enum.ItemBind and Enum.ItemBind.OnEquip or 2) then return "unbound" end
+    if bound == false or bind or (C_Item.IsBound and ItemLocation) then return "pending" end
+    -- Older clients without binding information can still use existing rules.
+    -- Never add an item automatically without positive evidence it is bound.
+    return "unknown"
+end
+
+local function SafeToMove(bag, slot, id)
+    local state = BagBinding(bag, slot, id)
+    return state ~= "unbound" and state ~= "pending"
+end
+
+-- Follow an explicitly chosen BoE or the original soulbound trinket through
+-- bag sorts and bank transfers. Never substitute a spare for a banked item.
+local function SelectedCopy(bag, slot, id)
+    local db = Trink.db or TrinkDB
+    local selected = db and db.bindingTrinkets and db.bindingTrinkets[id]
+    local guid = selected and selected.guid or db and db.trinketCopies and db.trinketCopies[id]
+    return not guid or (Trink.ItemGUID and Trink.ItemGUID(bag, slot) == guid)
+end
+
+function Trink:CanUseBagTrinket(bag, slot, id)
+    return SafeToMove(bag, slot, id) and SelectedCopy(bag, slot, id)
+end
+
+local function InBags(itemID, includeUnbound, checkCopies)
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then return false end
+    local firstBag, firstSlot, count = nil, nil, 0
     for bag = 0, NUM_BAG_SLOTS or 4 do
-        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            if C_Container.GetContainerItemID(bag, slot) == itemID then return true end
+        for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do
+            if Public(C_Container.GetContainerItemID(bag, slot)) == itemID then
+                count = count + 1
+                if not firstBag and SelectedCopy(bag, slot, itemID)
+                    and (includeUnbound or SafeToMove(bag, slot, itemID)) then
+                    firstBag, firstSlot = bag, slot
+                end
+                if firstBag and (not checkCopies or count > 1) then return true, firstBag, firstSlot, count > 1 end
+            end
         end
     end
-    return false
+    return firstBag ~= nil, firstBag, firstSlot
+end
+
+-- Keep the selected copy stable through bag sorting. Never guess between
+-- identical unbound items when the cursor didn't identify one of them.
+local function UnboundCopy(id, link, guid)
+    if not (C_Container and C_Container.GetContainerItemLink and Trink.TravelGearIdentity) then return end
+    local found
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do
+            if Public(C_Container.GetContainerItemID(bag, slot)) == id then
+                local current = Public(C_Container.GetContainerItemLink(bag, slot))
+                local _, _, currentGUID = Trink:TravelGearIdentity(current, bag, slot)
+                if (guid and guid == currentGUID) or (not guid and (not link or link == current)) then
+                    local state = BagBinding(bag, slot, id)
+                    if state == "pending" or (state == "unbound" and not current) then
+                        return nil, "Checking item. Try again in a moment."
+                    elseif state == "unbound" then
+                        if found then return nil, "Trink can't tell these copies apart." end
+                        found = {id = id, link = current, guid = currentGUID, bag = bag, bagSlot = slot}
+                    end
+                end
+            end
+        end
+    end
+    return found
+end
+
+function Trink:UnboundTrinket(id)
+    local selected = id and self.db.bindingTrinkets and self.db.bindingTrinkets[id]
+    if type(selected) ~= "table" then return end
+    return UnboundCopy(id, selected.link, selected.guid)
+end
+
+local function TrackDrop(db, id, link, guid)
+    local selected = db.bindingTrinkets and db.bindingTrinkets[id]
+    local known = selected and selected.guid or db.trinketCopies and db.trinketCopies[id]
+    if guid and known and guid ~= known and not (db.ignoredTrinkets and db.ignoredTrinkets[id]) then
+        return false, "Trink already has a copy of this trinket."
+    end
+    if not selected or link or guid then
+        local item, reason = UnboundCopy(id, Public(link), Public(guid))
+        if reason then return false, reason end
+        if item then
+            if not selected and not (db.ignoredTrinkets and db.ignoredTrinkets[id])
+                and Trink:ItemAvailable(id) then return false, "Trink already has a copy of this trinket." end
+            db.bindingTrinkets = db.bindingTrinkets or {}
+            db.bindingTrinkets[id] = {guid = item.guid, link = not item.guid and item.link or nil}
+        end
+    end
+    if db.ignoredTrinkets then db.ignoredTrinkets[id] = nil end
+    return true
 end
 
 local function ItemName(id, fallback)
@@ -231,6 +337,9 @@ function Trink:FlushSwapReport(serial)
 end
 
 function Trink:QueueSwapReport(action, slot, id, link)
+    if action == "restore" and self.deferredGearStore and self.deferredGearStore[slot] then
+        self:StoreRestoredGear(slot, link)
+    end
     if not id or (self.db and self.db.showSwapReports == false) then return end
     self.swapReport = self.swapReport or {}
     self.swapReport[slot] = { action = action, id = id, link = link }
@@ -275,7 +384,7 @@ local function BagCount(id)
     if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then return 0 end
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            if C_Container.GetContainerItemID(bag, slot) == id then count = count + 1 end
+            if Public(C_Container.GetContainerItemID(bag, slot)) == id then count = count + 1 end
         end
     end
     return count
@@ -288,7 +397,8 @@ local function BankItemSlot(id)
     for _, bag in ipairs(tabs) do
         if type(bag) == "number" then
             for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-                if C_Container.GetContainerItemID(bag, slot) == id then return bag, slot end
+                if Public(C_Container.GetContainerItemID(bag, slot)) == id
+                    and Trink:CanUseBagTrinket(bag, slot, id) then return bag, slot end
             end
         end
     end
@@ -340,10 +450,10 @@ end
 
 function Trink:ItemLocation(id)
     if Equipped(13) == id or Equipped(14) == id then return "Equipped" end
-    if InBags(id) then return "In bags" end
+    if InBags(id, true) then return "In bags" end
     if type(id) == "number" and C_Item and C_Item.GetItemCount then
         local count = C_Item.GetItemCount(id, true)
-        if type(count) == "number" and count > 0 then return "In bank" end
+        if type(Public(count)) == "number" and count > BagCount(id) then return "In bank" end
     end
     if self:BankOpen() and BankItemSlot(id) then return "In bank" end
     return "Missing"
@@ -355,7 +465,174 @@ function Trink:CanEnableItem(id)
         or (location == "In bank" and self:BankOpen())
 end
 
+-- Travel items can have the same item ID with different enchants. Resolve all
+-- tracked instances together, once per inventory update. A fresh lookup is
+-- mandatory before moving anything, even if the row still looks current.
+local travelInventory
+function Trink:InvalidateTravelBank()
+    travelInventory = nil
+end
+
+local function TravelInventory(self)
+    local entries = self.db and self.db.travelItems
+    local open = self:CharacterBankOpen()
+    if travelInventory and travelInventory.entries == entries and travelInventory.open == open then
+        return travelInventory
+    end
+    local snapshot = { entries = entries, open = open, bank = {}, items = {}, uncertain = {} }
+    travelInventory = snapshot
+    if not entries or not next(entries) or not self.TravelGearIdentity or not C_Container
+        or not C_Container.GetContainerItemID or not C_Container.GetContainerNumSlots then return snapshot end
+    local ids, copies = {}, {}
+    for _, entry in pairs(entries) do
+        if not entry.ignored and entry.id then ids[entry.id] = true end
+    end
+    if not next(ids) then return snapshot end
+    local function Record(id, bag, slot, where)
+        if (issecretvalue and issecretvalue(id)) or not ids[id] then return end
+        local link
+        if bag == nil then
+            link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+        elseif C_Container.GetContainerItemLink then
+            link = C_Container.GetContainerItemLink(bag, slot)
+        end
+        local gearKey, key, guid = self:TravelGearIdentity(link, bag, slot)
+        if not key then snapshot.uncertain[id] = true; return end
+        copies[key] = (copies[key] or 0) + 1
+        -- A GUID can become available after an earlier link-only observation.
+        -- Still count every matching link when testing for ambiguity.
+        local entry = entries[gearKey] or entries[key]
+        if not entry or entry.ignored or entry.id ~= id or entry.guid and entry.guid ~= guid then return end
+        if not entry.guid and entry.key ~= key then return end
+        if entry.key and entry.key:match("^item:%d+:%d*") ~= key:match("^item:%d+:%d*") then return end
+        local index = entry.gearKey
+        if not index then return end
+        local found = snapshot.items[index]
+        if found then
+            found.ambiguous = true
+            if where == "Equipped" then found.location = where end
+            return
+        end
+        snapshot.items[index] = {
+            location = where, bag = bag, bagSlot = slot, id = id, gearKey = index,
+            key = key, guid = guid,
+        }
+    end
+    local function Scan(bag, where)
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            Record(C_Container.GetContainerItemID(bag, slot), bag, slot, where)
+        end
+    end
+    for slot = 1, 17 do Record(Equipped(slot), nil, slot, "Equipped") end
+    for bag = 0, NUM_BAG_SLOTS or 4 do Scan(bag, "In bags") end
+    if open then
+        for _, bag in ipairs(CharacterBankTabs() or {}) do
+            if type(bag) == "number" then Scan(bag, "In bank") end
+        end
+    end
+    local known = TrinkDB.travelBanked or {}
+    for gearKey, found in pairs(snapshot.items) do
+        if not entries[gearKey].guid and (copies[found.key] > 1 or snapshot.uncertain[found.id]) then
+            found.ambiguous = true
+        end
+        if not found.ambiguous then
+            known[gearKey] = found.location == "In bank" or nil
+            if known[gearKey] and (not self.IsPrimaryTravelRule or self:IsPrimaryTravelRule(entries[gearKey])) then
+                snapshot.bank[#snapshot.bank + 1] = found
+            end
+        end
+    end
+    TrinkDB.travelBanked = known
+    return snapshot
+end
+
+function Trink:TravelBankSlots()
+    if not self:CharacterBankOpen() then return {} end
+    return TravelInventory(self).bank
+end
+
+function Trink:TravelItemLocation(entry)
+    local snapshot = TravelInventory(self)
+    local found = snapshot.items[entry.gearKey]
+    if found then return found.location end
+    if not snapshot.open and TrinkDB.travelBanked and TrinkDB.travelBanked[entry.gearKey] then
+        local count = C_Item and C_Item.GetItemCount and C_Item.GetItemCount(entry.id, true)
+        if not (issecretvalue and issecretvalue(count)) and count == 0 then return "Missing" end
+        return "In bank"
+    end
+    return "Missing"
+end
+
+-- An everyday item can be sitting in a bag only because Trink borrowed
+-- its slot. Keep it there for restoration, including both weapon hands.
+local function ReservedGear(item)
+    local function Weapon(saved)
+        if not saved or saved.id ~= item.id then return false end
+        return not saved.guid or not item.guid or saved.guid == item.guid
+    end
+    local state = TrinkDB.ridingGearState
+    for _, managed in pairs(state and state.managed or {}) do
+        if managed.baselineGUID and item.guid then
+            if managed.baselineGUID == item.guid then return true end
+        elseif managed.baselineKey == item.key then return true end
+        if Weapon(managed.main) or Weapon(managed.off) or Weapon(managed.request) then return true end
+    end
+    local last = TrinkDB.fishingWeapons or {}
+    return Weapon(last[16]) or Weapon(last[17]) or Weapon(TrinkDB.fishingMain)
+        or Weapon(TrinkDB.fishingOff) or Weapon(TrinkDB.interruptedFishingMain)
+end
+
+local function TransferGear(self, entry, direction, queued)
+    if self.bankTransfer then return false, "Wait for the current bank transfer." end
+    if not entry or entry.ignored or not self.db.travelItems or self.db.travelItems[entry.gearKey] ~= entry
+        or (self.IsPrimaryTravelRule and not self:IsPrimaryTravelRule(entry))
+        or not (entry.enabled == false or queued and direction == "recover" and entry.recoverOnBankOpen) then
+        return false, "Choose disabled travel gear."
+    end
+    if InCombatLockdown() or OnTaxi() or self:PlayerUnavailable() or self.pending or self.ridingGearPending
+        or (TrinkDB.ridingGearState and TrinkDB.ridingGearState.pending)
+        or (UnitCastingInfo and UnitCastingInfo("player")) or (UnitChannelInfo and UnitChannelInfo("player"))
+        or (GetCursorInfo and GetCursorInfo()) then return false, "Wait until you can move gear safely." end
+    local ready, tabs = CharacterBankReady(self)
+    if not ready then return false, tabs end
+    self:InvalidateTravelBank()
+    local item = TravelInventory(self).items[entry.gearKey]
+    local store = direction == "store"
+    if not item or item.ambiguous or item.location ~= (store and "In bags" or "In bank") then
+        return false, "Couldn't identify that exact item."
+    end
+    if store and ReservedGear(item) then return false, "Trink needs this item to restore your gear." end
+    local info = C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(item.bag, item.bagSlot)
+    if (issecretvalue and issecretvalue(info)) or (C_Container.GetContainerItemInfo and not info)
+        or (info and ((issecretvalue and issecretvalue(info.isLocked))
+        or info.isLocked)) then return false, "Wait for this item to unlock." end
+    if store and not SafeToMove(item.bag, item.bagSlot, item.id) then
+        return false, "Bind this item before storing it in the bank."
+    end
+    if store then
+        if not FreeGeneralSlot(tabs) then return false, "No available space in your character bank." end
+    elseif not CarriedBagSpace() then return false, "No available space in your bags." end
+    self:StartBankTransfer(direction, entry.gearKey, entry)
+    local ok = pcall(C_Container.UseContainerItem, item.bag, item.bagSlot, nil, CharacterBankType(), false)
+    if not ok then
+        self.bankTransfer = nil
+        return false, "The bank blocked that transfer. Try again."
+    end
+    self:InvalidateTravelBank()
+    if self.RefreshPanel then self:RefreshPanel() end
+    return true, "Bank transfer requested."
+end
+
+function Trink:StoreDisabledGear(entry)
+    return TransferGear(self, entry, "store")
+end
+
+function Trink:RecoverDisabledGear(entry, queued)
+    return TransferGear(self, entry, "recover", queued)
+end
+
 function Trink:StoreDisabledItem(index)
+    if self.bindingSwap then return false, "Wait for Trink to restore your item." end
     if InCombatLockdown() then return false, "Use the bank outside combat." end
     if GetCursorInfo and GetCursorInfo() then return false, "Clear the cursor before storing a trinket." end
     if self.bankTransfer then return false, "Wait for the current bank transfer." end
@@ -363,12 +640,16 @@ function Trink:StoreDisabledItem(index)
     if not entry or entry.enabled then return false, "Disable this trinket first." end
     local ready, tabs = CharacterBankReady(self)
     if not ready then return false, tabs end
+    if Equipped(13) == entry.id or Equipped(14) == entry.id or BankItemSlot(entry.id) then
+        return false, "Trink already has a copy equipped or in the bank."
+    end
     local bankSpace = FreeGeneralSlot(tabs)
     if bankSpace == nil then return false, "Bank space is unavailable. Reopen your bank." end
     if not bankSpace then return false, "Your character bank is full." end
     for bag = 0, NUM_BAG_SLOTS or 4 do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            if C_Container.GetContainerItemID(bag, slot) == entry.id then
+            if Public(C_Container.GetContainerItemID(bag, slot)) == entry.id
+                and self:CanUseBagTrinket(bag, slot, entry.id) then
                 self:StartBankTransfer("store", index, entry)
                 local ok = pcall(C_Container.UseContainerItem, bag, slot, nil,
                     CharacterBankType(), false)
@@ -386,8 +667,23 @@ end
 
 local function ClearQueuedRecovery(index, entry)
     entry.recoverOnBankOpen = nil
-    local saved = TrinkDB and TrinkDB.items and TrinkDB.items[index]
+    local entries = type(index) == "string" and TrinkDB.travelItems or TrinkDB.items
+    local saved = entries and entries[index]
     if saved and saved.id == entry.id then saved.recoverOnBankOpen = nil end
+end
+
+local function QueuedGear(self, action)
+    local entry = self.db.travelItems and self.db.travelItems[action.gearKey]
+    if not entry or entry.ignored then return end
+    local location = self:TravelItemLocation(entry)
+    if action.direction == "store" then
+        if entry.enabled == false and entry.autoStoreInBank ~= false and location == "In bags" then
+            return self:StoreDisabledGear(entry)
+        end
+    elseif entry.enabled and entry.recoverOnBankOpen then
+        if location == "In bank" then return self:RecoverDisabledGear(entry, true) end
+        if location == "In bags" or location == "Equipped" then ClearQueuedRecovery(action.gearKey, entry) end
+    end
 end
 
 function Trink:ContinueBankQueue()
@@ -410,65 +706,90 @@ function Trink:ContinueBankQueue()
             end
         end
         local action = table.remove(queue, position)
-        local index
-        for candidate, entry in ipairs(self.db.items) do
-            if entry == action.entry then index = candidate; break end
-        end
-        local entry = index and self.db.items[index]
-        local location = entry and self:ItemLocation(entry.id)
-        local needed = entry and action.direction == "store"
-            and entry.enabled == false and location == "In bags"
-            and self.db.defaults[13] ~= entry.id and self.db.defaults[14] ~= entry.id
-        if needed and action.direction == "store" then
-            for otherIndex, other in ipairs(self.db.items) do
-                if otherIndex ~= index and other.id == entry.id and other.enabled then
-                    needed = false
-                    break
+        local ok, reason
+        if action.gearKey then
+            ok, reason = QueuedGear(self, action)
+        else
+            local index
+            for candidate, entry in ipairs(self.db.items) do
+                if entry == action.entry then index = candidate; break end
+            end
+            local entry = index and self.db.items[index]
+            local location = entry and self:ItemLocation(entry.id)
+            if entry and action.direction == "store" and entry.enabled == false
+                and entry.autoStoreInBank ~= false and location == "In bags"
+                and self.db.defaults[13] ~= entry.id and self.db.defaults[14] ~= entry.id then
+                local needed = true
+                for otherIndex, other in ipairs(self.db.items) do
+                    if otherIndex ~= index and other.id == entry.id and other.enabled then
+                        needed = false
+                        break
+                    end
+                end
+                if needed then ok, reason = self:StoreDisabledItem(index) end
+            elseif action.direction == "recover" and entry and entry.enabled and entry.recoverOnBankOpen then
+                if location == "In bags" or location == "Equipped" then
+                    ClearQueuedRecovery(action.savedIndex, entry)
+                elseif location == "In bank" then
+                    ok, reason = self:RecoverDisabledItem(index, true)
                 end
             end
         end
-        if action.direction == "recover" and entry and entry.enabled
-            and entry.recoverOnBankOpen then
-            if location == "In bags" or location == "Equipped" then
-                ClearQueuedRecovery(action.savedIndex, entry)
-                needed = false
-            else
-                needed = location == "In bank"
-            end
+        if ok then
+            self.bankTransfer.autoBank = action.direction
+            return
         end
-        if needed then
-            local ok, reason
-            if action.direction == "store" then ok, reason = self:StoreDisabledItem(index)
-            else ok, reason = self:RecoverDisabledItem(index, true) end
-            if ok then
-                self.bankTransfer.autoBank = action.direction
-                return
-            end
-            self.autoBankError = self.autoBankError or reason
-        end
+        self.autoBankError = self.autoBankError or reason
     end
     self.autoBankQueue = nil
     if self.BankFeedback then
         if self.autoBankError then self:BankFeedback(self.autoBankError)
         elseif self.autoBankStored and self.autoBankStored > 0 then
-            self:BankFeedback("Stored " .. self.autoBankStored .. " disabled trinket"
+            self:BankFeedback("Stored " .. self.autoBankStored .. " disabled item"
                 .. (self.autoBankStored == 1 and "" or "s") .. " in your bank.")
         end
     end
 end
 
+-- Saving at the bank can disable a piece while Trink is still wearing it.
+-- Only an actual restoration of its borrowed slot can trigger this deposit.
+-- Manual equipment changes and ordinary equipped items never trigger it.
+function Trink:StoreRestoredGear(slot, link)
+    local deferred = self.deferredGearStore
+    local action = deferred[slot]
+    deferred[slot] = nil
+    if not link or link ~= action.original then return end
+    local attempts = 0
+    local function Ready()
+        if self.deferredGearStore ~= deferred or not self:CharacterBankOpen() or InCombatLockdown()
+            or (self.editingOptions and self:OptionsDirty()) then return end
+        if self.pending or self.ridingGearPending or self.weaponPending or self.bankTransfer then
+            attempts = attempts + 1
+            if attempts < 12 then C_Timer.After(.25, Ready) end
+            return
+        end
+        self:InvalidateTravelBank()
+        self.autoBankQueue = self.autoBankQueue or {}
+        table.insert(self.autoBankQueue, action)
+        self:ContinueBankQueue()
+    end
+    C_Timer.After(.25, Ready)
+end
+
 function Trink:StartBankQueue(force)
-    if not self.db or not self:BankOpen() or InCombatLockdown()
+    if not self.db or self.bindingSwap or not self:BankOpen() or InCombatLockdown()
         or (self.bankQueueChecked and not force) then return end
     if self.editingOptions and self:OptionsDirty() then return end
     local ready = CharacterBankReady(self)
     if not ready then return end
+    self:InvalidateTravelBank()
+    self.deferredGearStore = {}
     self.bankQueueChecked = true
     local stores, recovers, seen = {}, {}, {}
     for index, entry in ipairs(self.db.items) do
         if entry.autoStoreInBank ~= false and entry.enabled == false
             and type(entry.id) == "number" and not seen[entry.id]
-            and self:ItemLocation(entry.id) == "In bags" then
+            and self:ItemLocation(entry.id) == "In bags" and InBags(entry.id) then
             stores[#stores + 1] = { direction = "store", entry = entry }
             seen[entry.id] = true
         end
@@ -477,17 +798,47 @@ function Trink:StartBankQueue(force)
                 savedIndex = index }
         end
     end
+    for gearKey, entry in pairs(self.db.travelItems or {}) do
+        if not entry.ignored and entry.gearKey == gearKey
+            and (not self.IsPrimaryTravelRule or self:IsPrimaryTravelRule(entry)) then
+            if entry.enabled == false and entry.autoStoreInBank ~= false then
+                local item = TravelInventory(self).items[gearKey]
+                if item and not item.ambiguous then
+                    -- A restore can already be visible in bags before its
+                    -- equipment event arrives. Wait for the same confirmation.
+                    local pending = self.ridingGearPending
+                    local slot = item.location == "Equipped" and item.bagSlot
+                        or item.location == "In bags" and pending and pending.action == "restore" and pending.slot
+                    local state = TrinkDB.ridingGearState
+                    local managed = slot and state and state.managed and state.managed[slot]
+                    local weapon = managed and managed.current
+                    if managed and (managed.targetKey == item.key or (weapon and weapon.id == item.id and
+                        (weapon.guid and weapon.guid == item.guid or not weapon.guid and weapon.link and weapon.link == entry.link))) then
+                        self.deferredGearStore[slot] = {
+                            direction = "store", gearKey = gearKey,
+                            original = managed.baselineLink or (managed.main and managed.main.link),
+                        }
+                    elseif item.location == "In bags" and SafeToMove(item.bag, item.bagSlot, item.id) then
+                        stores[#stores + 1] = { direction = "store", gearKey = gearKey }
+                    end
+                end
+            elseif entry.enabled and entry.recoverOnBankOpen then
+                recovers[#recovers + 1] = { direction = "recover", gearKey = gearKey }
+            end
+        end
+    end
     local queue = {}
     for _, action in ipairs(recovers) do queue[#queue + 1] = action end
     for _, action in ipairs(stores) do queue[#queue + 1] = action end
-    if #queue == 0 then return end
-    self.autoBankQueue = queue
     self.autoBankStored = 0
     self.autoBankError = nil
+    if #queue == 0 then return end
+    self.autoBankQueue = queue
     self:ContinueBankQueue()
 end
 
 function Trink:RecoverDisabledItem(index, queued)
+    if self.bindingSwap then return false, "Wait for Trink to restore your item." end
     if InCombatLockdown() then return false, "Use the bank outside combat." end
     if GetCursorInfo and GetCursorInfo() then return false, "Clear the cursor before retrieving a trinket." end
     if self.bankTransfer then return false, "Wait for the current bank transfer." end
@@ -514,7 +865,7 @@ end
 
 function Trink:StartBankTransfer(direction, index, entry)
     local transfer = { direction = direction, index = index, entry = entry,
-        db = self.db, id = entry.id, before = BagCount(entry.id) }
+        db = self.db, id = entry.id, before = type(index) == "number" and BagCount(entry.id) }
     self.bankTransfer = transfer
     C_Timer.After(3, function()
         if self.bankTransfer ~= transfer then return end
@@ -531,11 +882,27 @@ end
 function Trink:CheckBankTransfer()
     local transfer = self.bankTransfer
     if not transfer then return end
-    local count = BagCount(transfer.id)
-    if transfer.direction == "store" and count >= transfer.before then return end
-    if transfer.direction == "recover" and count <= transfer.before then return end
+    self:InvalidateTravelBank()
+    local gear = type(transfer.index) == "string"
+    if gear then
+        local item = TravelInventory(self).items[transfer.index]
+        if not item or item.ambiguous or item.location ~= (transfer.direction == "store" and "In bank" or "In bags") then return end
+    else
+        local count = BagCount(transfer.id)
+        if transfer.direction == "store" and count >= transfer.before then return end
+        if transfer.direction == "recover" and count <= transfer.before then return end
+    end
     self.bankTransfer = nil
-    if transfer.direction == "recover" then
+    if gear and transfer.direction == "recover" then
+        local entry = self.db.travelItems and self.db.travelItems[transfer.index]
+        if entry and not entry.ignored and (entry == transfer.entry or entry.recoverOnBankOpen) then
+            entry.enabled = true
+            ClearQueuedRecovery(transfer.index, entry)
+            self:InvalidateTravelGear()
+            self:Schedule(0)
+            if self.BankFeedback then self:BankFeedback("Travel gear moved into your bags.") end
+        end
+    elseif transfer.direction == "recover" then
         local present = false
         if self.db == transfer.db then
             for _, entry in ipairs(self.db.items) do
@@ -552,7 +919,7 @@ function Trink:CheckBankTransfer()
         end
     elseif transfer.autoBank then
         self.autoBankStored = (self.autoBankStored or 0) + 1
-    elseif self.BankFeedback then self:BankFeedback("Trinket stored in bank.") end
+    elseif self.BankFeedback then self:BankFeedback(gear and "Travel gear stored in bank." or "Trinket stored in bank.") end
     if self.RefreshPanel then self:RefreshPanel() end
     if self.autoBankQueue then self:ContinueBankQueue() end
 end
@@ -561,7 +928,7 @@ function Trink:IsTrinket(id)
     id = tonumber(id)
     if not id or id <= 0 or id > 2147483647 or id ~= math.floor(id) then return false end
     local _, _, _, equipLocation = C_Item.GetItemInfoInstant(id)
-    return equipLocation == "INVTYPE_TRINKET"
+    return Public(equipLocation) == "INVTYPE_TRINKET"
 end
 
 local function NormalizePlaces(places)
@@ -606,7 +973,7 @@ function Trink:NormalizeItems(items, migrateCommission)
     for _, index in ipairs(indices) do
         local entry = items[index]
         local id = type(entry) == "table" and tonumber(entry.id)
-        if id and id > 0 and id <= 2147483647 and id == math.floor(id) and #result < MAX_RULES then
+        if id and id > 0 and id <= 2147483647 and id == math.floor(id) then
             local environment = entry.environment
             -- Convert the old suggested WPL row once. Later user-selected
             -- WPL-only Zone rows must remain possible after this migration.
@@ -826,6 +1193,14 @@ local function NewRule(id)
     }
 end
 
+local function CopyTable(source)
+    if type(source) ~= "table" then return source end
+    local result = {}
+    for key, value in pairs(source) do result[key] = CopyTable(value) end
+    return result
+end
+Trink.CopyConfig = CopyTable
+
 -- A default doesn't participate in rule matching. Keep its previous rule
 -- separately so that moving it back restores the player's choices.
 local function AppendActive(db, id)
@@ -843,10 +1218,9 @@ local function AppendActive(db, id)
         end
     end
     db.items[#db.items + 1] = entry or NewRule(id)
-    Trink.firstSetup = nil
 end
 
-function Trink:AddItem(id)
+function Trink:AddItem(id, link, guid)
     if InCombatLockdown() then return false, "Edit the list outside combat." end
     if self.bankTransfer then return false, "Wait for the current bank transfer." end
     if not self:IsTrinket(id) then return false, "Drop a trinket from your bags." end
@@ -854,7 +1228,8 @@ function Trink:AddItem(id)
     for _, entry in ipairs(self.db.items) do
         if entry.id == id then return false, "That trinket is already in the list." end
     end
-    if #self.db.items >= MAX_RULES then return false, "The list is full (" .. MAX_RULES .. " trinkets)." end
+    local ok, reason = TrackDrop(self.db, id, link, guid)
+    if not ok then return false, reason end
     AppendActive(self.db, id)
     self:BalanceRuleSlots()
     if self.RefreshPanel then self:RefreshPanel() end
@@ -867,6 +1242,9 @@ function Trink:RemoveItem(index)
     local db = self.db
     if InCombatLockdown() or not self.editingOptions or not db.items[index] then return false end
     local id = table.remove(db.items, index).id
+    db.ignoredTrinkets = db.ignoredTrinkets or {}
+    db.ignoredTrinkets[id] = true
+    if db.bindingTrinkets then db.bindingTrinkets[id] = nil end
     db.favourites[id] = nil
     db.hiddenSpeedItems[id] = nil
     db.defaultCooldowns[id] = nil
@@ -880,44 +1258,212 @@ function Trink:RemoveItem(index)
     return true
 end
 
-function Trink:CanLoadBagTrinkets()
-    return self.firstSetup == true and self.editingOptions and self.db.enabled
-        and not next(self.db.items) and not next(TrinkDB.items)
+-- Discovery must respect both unsaved changes and the saved loadout.
+local function KnownTrinkets(db, saved)
+    local seen, tracked = {}, {}
+    local function exclude(config)
+        for _, id in pairs(config.defaults) do seen[id], tracked[id] = true, true end
+        for _, entry in ipairs(config.items) do seen[entry.id], tracked[entry.id] = true, true end
+        for id in pairs(config.ignoredTrinkets or {}) do seen[id] = true end
+    end
+    exclude(db)
+    if saved ~= db then exclude(saved) end
+    return seen, tracked
 end
 
-function Trink:LoadBagTrinkets()
-    if InCombatLockdown() then return 0, "Edit the list outside combat." end
-    if self.bankTransfer then return 0, "Wait for the bank transfer to finish." end
-    if not self:CanLoadBagTrinkets() then return 0, "Bag loading is only available during initial setup." end
-    local items, seen = self.db.items, {}
-    for _, id in pairs(self.db.defaults) do seen[id] = true end
-    local added, overflow = 0, 0
+local function AddDiscoveredRule(db, saved, id, enabled)
+    local entry = NewRule(id)
+    entry.enabled = enabled
+    db.items[#db.items + 1] = entry
+    if saved ~= db then saved.items[#saved.items + 1] = CopyTable(entry) end
+end
+
+-- Discover only confirmed soulbound trinkets. Append to both copies while
+-- editing so new loot neither dirties a draft nor rolls back the player's edits.
+function Trink:DiscoverTrinkets()
+    local db = self.db
+    if not db or db.firstOpenPending or not C_Container or not C_Container.GetContainerItemID
+        or not C_Container.GetContainerNumSlots then return 0 end
+    if InCombatLockdown() or self.worldExitAt or self.bankTransfer or self.bindingSwap then
+        self.discoveryPending = true
+        return 0
+    end
+    self.discoveryPending = nil
+    local saved = self.editingOptions and TrinkDB or db
+    local seen, tracked = KnownTrinkets(db, saved)
+    local waiting, added = {}, 0
+    local copies = saved.trinketCopies or {}
+    saved.trinketCopies, db.trinketCopies = copies, copies
+    for id in pairs(copies) do
+        if not tracked[id] then copies[id] = nil end
+    end
+    local worn, carried = {}, {}
+    local function clearBoundSelection(config, id, guid)
+        local selected = config.bindingTrinkets and config.bindingTrinkets[id]
+        if selected and selected.guid == guid then
+            copies[id], config.bindingTrinkets[id] = guid, nil
+        end
+    end
+    local function boundCopy(id, guid)
+        if not guid then return end
+        clearBoundSelection(db, id, guid)
+        if saved ~= db then clearBoundSelection(saved, id, guid) end
+        if not carried[id] or guid == copies[id] then carried[id] = guid end
+    end
+    for slot = 13, 14 do
+        local id = Public(Equipped(slot))
+        if id and not worn[id] then
+            worn[id] = slot
+            if tracked[id] and self.ItemGUID then
+                local guid = self.ItemGUID(nil, slot)
+                copies[id] = guid or copies[id]
+                boundCopy(id, guid)
+            end
+        end
+    end
     for bag = 0, NUM_BAG_SLOTS or 4 do
-        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
-            local id = C_Container.GetContainerItemID(bag, slot)
-            if not (issecretvalue and issecretvalue(id)) and id and not seen[id] then
-                seen[id] = true
-                if self:IsTrinket(id) then
-                    if #items < MAX_RULES then
-                        items[#items + 1] = NewRule(id)
+        for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do
+            local id = Public(C_Container.GetContainerItemID(bag, slot))
+            if tracked[id] and not worn[id] and self.ItemGUID and BagBinding(bag, slot, id) == "bound" then
+                boundCopy(id, self.ItemGUID(bag, slot))
+            elseif type(id) == "number" and not seen[id] then
+                local _, _, _, location = C_Item.GetItemInfoInstant(id)
+                if not Public(location) then
+                    if not waiting[id] and not (self.discoveryWaiting and self.discoveryWaiting[id])
+                        and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                    waiting[id] = true
+                elseif location == "INVTYPE_TRINKET" then
+                    local state = BagBinding(bag, slot, id)
+                    if state == "bound" then
+                        seen[id] = true
+                        if self.ItemGUID then
+                            copies[id] = worn[id] and self.ItemGUID(nil, worn[id])
+                                or self.ItemGUID(bag, slot)
+                        end
+                        AddDiscoveredRule(db, saved, id, true)
                         added = added + 1
-                    else
-                        overflow = overflow + 1
+                    elseif state == "pending" then
+                        waiting[id] = true
                     end
+                else
+                    seen[id] = true
                 end
             end
         end
     end
+    for id, guid in pairs(carried) do
+        -- Replace a lost copy only when the client can rule out a second
+        -- copy in the bank. A manually selected BoE remains pinned.
+        if not copies[id] or (guid ~= copies[id] and C_Item.GetItemCount
+            and Public(C_Item.GetItemCount(id, true)) == 1) then copies[id] = guid end
+    end
+    self.discoveryWaiting = next(waiting) and waiting or nil
     if added > 0 then
-        self.firstSetup = nil
-        self:BalanceRuleSlots()
+        if self.RefreshItemBadges then self:RefreshItemBadges() end
         self:Schedule(0)
     end
-    if overflow > 0 then
-        return added, "Added " .. added .. ". Skipped " .. overflow .. " at the " .. MAX_RULES .. "-trinket limit."
+    return added
+end
+
+-- Bank discovery is read-only. New rows go to Disabled, so finding them
+-- never queues a withdrawal or makes them candidates for an equipment swap.
+function Trink:DiscoverBankItems()
+    local db = self.db
+    if not db or not self:CharacterBankOpen() or not C_Container or not C_Container.GetContainerNumSlots
+        or not C_Container.GetContainerItemID then return 0 end
+    if InCombatLockdown() or self.worldExitAt or self.bankTransfer or self.bindingSwap then
+        self.bankDiscoveryPending = true
+        return 0
     end
-    if added == 0 then return 0, "No new trinkets found in your bags." end
-    return added, "Added " .. added .. (added == 1 and " trinket." or " trinkets.") .. " Review the list and click Save."
+    self.bankDiscoveryPending = nil
+    local tabs = CharacterBankTabs()
+    if not tabs or #tabs == 0 then return 0 end
+    local saved = self.editingOptions and TrinkDB or db
+    local seen = KnownTrinkets(db, saved)
+    local candidates, byID = {}, {}
+    local waiting, added = {}, 0
+    for _, slot in ipairs(SLOTS) do
+        local id = Public(Equipped(slot))
+        if id then seen[id] = true end
+    end
+    local function inspect(bag, slot)
+        local id = Public(C_Container.GetContainerItemID(bag, slot))
+        if type(id) ~= "number" or seen[id] then return end
+        local _, _, _, location = C_Item.GetItemInfoInstant(id)
+        if not Public(location) then waiting[id] = true; return end
+        if location ~= "INVTYPE_TRINKET" then seen[id] = true; return end
+        local state = BagBinding(bag, slot, id)
+        if state == "pending" then waiting[id] = true; return end
+        if state ~= "bound" then return end
+        seen[id] = true
+        candidates[#candidates + 1] = id
+        byID[id] = { guid = self.ItemGUID and self.ItemGUID(bag, slot) }
+    end
+    for _, bag in ipairs(tabs) do
+        if type(bag) == "number" then
+            for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do inspect(bag, slot) end
+        end
+    end
+    -- The bank can open before the first bag scan. Prefer a carried copy
+    -- and never confuse a tradeable spare with a bound copy in the bank.
+    if #candidates > 0 then
+        for bag = 0, NUM_BAG_SLOTS or 4 do
+            for slot = 1, Public(C_Container.GetContainerNumSlots(bag)) or 0 do
+                local id = Public(C_Container.GetContainerItemID(bag, slot))
+                if byID[id] then
+                    local state = BagBinding(bag, slot, id)
+                    if state == "pending" then waiting[id] = true end
+                    if state ~= "unbound" or not byID[id].guid then byID[id] = nil end
+                end
+            end
+        end
+        for _, id in ipairs(candidates) do
+            if byID[id] then
+                if db.firstOpenPending and not next(db.items) then db.bankBeforeSetup = true end
+                db.trinketCopies[id] = byID[id].guid
+                AddDiscoveredRule(db, saved, id, false)
+                added = added + 1
+            end
+        end
+    end
+    local gear = self.NewBankTravelItems and self:NewBankTravelItems(tabs, waiting) or {}
+    for _, rule in ipairs(gear) do
+        local key = rule.gearKey
+        db.travelItems[key] = rule
+        if saved ~= db then saved.travelItems[key] = CopyTable(rule) end
+        saved.travelBanked[key] = true
+        added = added + 1
+    end
+    if #gear > 0 then
+        self:InvalidateTravelBank()
+        self:InvalidateTravelGear()
+    end
+    local previous = self.bankDiscoveryWaiting
+    self.bankDiscoveryWaiting = next(waiting) and waiting or nil
+    if C_Item.RequestLoadItemDataByID then
+        for id in pairs(waiting) do
+            if not (previous and previous[id]) then C_Item.RequestLoadItemDataByID(id) end
+        end
+    end
+    if added > 0 then
+        if self.RefreshPanel then self:RefreshPanel() end
+        if self.RefreshItemBadges then self:RefreshItemBadges() end
+    end
+    return added
+end
+
+-- Coalesce bursts of slot notifications. A timer from a closed bank
+-- must never scan the next visit or start any transfers.
+local function QueueBankScan(delay)
+    if not Trink.bankOpen or Trink.bankScanQueued then return end
+    local session = Trink.bankSession
+    Trink.bankScanQueued = true
+    C_Timer.After(delay or .1, function()
+        if not Trink.bankOpen or session ~= Trink.bankSession then return end
+        Trink.bankScanQueued = nil
+        Trink:DiscoverBankItems()
+        if not Trink.bankDiscoveryPending then Trink:StartBankQueue() end
+    end)
 end
 
 function Trink:MoveRule(from, to, swap)
@@ -963,7 +1509,7 @@ function Trink:TrackPriorityChanges(previous)
     self.priorityChanges = next(changes) and changes or nil
 end
 
-function Trink:SetDefault(slot, id)
+function Trink:SetDefault(slot, id, link, guid)
     if InCombatLockdown() then return false, "Edit defaults outside combat." end
     if self.bankTransfer then return false, "Wait for the current bank transfer." end
     if slot ~= 13 and slot ~= 14 then return false, "Choose trinket slot 1 or 2." end
@@ -971,11 +1517,18 @@ function Trink:SetDefault(slot, id)
     id = id and tonumber(id) or nil
     if id == self.db.defaults[slot] then return true end
     local db, old = self.db, self.db.defaults[slot]
+    if id then
+        local ok, reason = TrackDrop(db, id, link, guid)
+        if not ok then return false, reason end
+    end
     local other = slot == 13 and 14 or 13
     local displaced
     if not id then
         -- Explicitly clearing a slot is different from replacing its contents.
         db.defaultRules[old] = nil
+        db.ignoredTrinkets = db.ignoredTrinkets or {}
+        db.ignoredTrinkets[old] = true
+        if db.bindingTrinkets then db.bindingTrinkets[old] = nil end
     elseif db.defaults[other] == id then
         db.defaults[other] = old
     else
@@ -985,9 +1538,6 @@ function Trink:SetDefault(slot, id)
                 source = index
                 break
             end
-        end
-        if old and not source and #db.items >= MAX_RULES then
-            return false, "My trinkets is full. Make room for the previous default first."
         end
         if source then
             local entry = table.remove(db.items, source)
@@ -1065,7 +1615,7 @@ function Trink:ReadEnvironment()
     environment.argentdawn = (instanceType == "none"
         and (area == "western plaguelands" or area == "eastern plaguelands"))
         or (instanceType == "party" and (dungeon == "scholomance" or dungeon == "stratholme"))
-    local battlegroundProfile = self.db and self.db.enabled and instanceType == "pvp"
+    local battlegroundProfile = self:AutoTrinketsEnabled() and instanceType == "pvp"
         and self:HasBattlegroundRule(environment, instance, instanceID)
     local key
     if battlegroundProfile then
@@ -1206,6 +1756,31 @@ local function PreferSecondSlot(self, first, second)
     return not restore or restore == first or not self:ItemAvailable(restore)
 end
 
+-- When two Auto rules drop to one, choose which default to restore.
+-- Keep worn on-use items in place and let pinned rules return their own slot.
+local function SlotAfterOverrides(self, id, first, second)
+    local db = self.db
+    local default1, default2 = db.defaults[13], db.defaults[14]
+    local partner = self.EXCLUSIVE_PARTNER[id]
+    if not first or not second or not default1 or not default2 or (first == default1 and second == default2)
+        or partner == default1 or partner == default2 or partner == first or partner == second
+        or db.managed[13] ~= first or db.managed[14] ~= second or HasManualSlot(db)
+        or self.cooldownSwaps or (db.cooldownEffects and next(db.cooldownEffects)) then return end
+    if first == id or second == id then
+        if first == default1 or second == default2 or self:HasUseEffect(id) ~= false then return end
+    end
+    for _, entry in ipairs(db.items) do
+        if (entry.id == first or entry.id == second) and entry.slotMode ~= "auto" then return end
+    end
+    -- Equipment changes are confirmed one slot at a time. Once a default
+    -- has returned, replace the departing override in the remaining slot.
+    if first == default1 then return 14 end
+    if second == default2 then return 13 end
+    if not InBags(default1) or not InBags(default2) then return end
+    if PreferToKeep(self, default1, default2, true) then return 14 end
+    if PreferToKeep(self, default2, default1, false) then return 13 end
+end
+
 -- A new higher-priority rule can leave just one place for two matching Auto
 -- rules. Compare the original pair even after the incoming item has equipped.
 local function EquippedItemToKeep(self, incoming, lower, first, second)
@@ -1287,6 +1862,14 @@ local function PriorityPlan(self, environment, instance, instanceID, exactOnly, 
             and not (second and self.EXCLUSIVE_PARTNER[a] == second)
             and not (first and self.EXCLUSIVE_PARTNER[b] == first) then
             plan[13], plan[14] = selected[1], selected[2]
+            return plan
+        end
+    end
+
+    if #selected == 1 and selected[1].slotMode == "auto" then
+        local slot = SlotAfterOverrides(self, selected[1].id, first, second)
+        if slot then
+            plan[slot] = selected[1]
             return plan
         end
     end
@@ -1533,7 +2116,7 @@ function Trink:PlanRules(environment, instance, instanceID, exactOnly, allowed)
 end
 
 function Trink:CurrentRulePlan()
-    if not self.db or not self.db.enabled then return {} end
+    if not self:AutoTrinketsEnabled() then return {} end
     local environment, _, _, _, instance, instanceID, _, battlegroundProfile = self:ReadEnvironment()
     return self:PlanRules(environment, instance, instanceID, battlegroundProfile)
 end
@@ -1541,7 +2124,7 @@ end
 -- Hover only. The menu previews Let Trink choose without a preference.
 -- The list can also preview a specific choice. Neither arms cooldown timers.
 function Trink:PreviewCooldownChoice(id, entry, preferred)
-    if InCombatLockdown() or not self.db.enabled then return end
+    if InCombatLockdown() or not self:AutoTrinketsEnabled() then return end
     local env, _, _, _, instance, instanceID, _, exact = self:ReadEnvironment()
     local cleanses = {}
     local plan = PriorityPlan(self, env, instance, instanceID, exact, nil, cleanses)
@@ -1667,7 +2250,7 @@ function Trink:Choose(slot, environment, instance, instanceID, exactOnly)
 end
 
 local function SupportedSignature(db)
-    if type(db) ~= "table" or db.enabled == false then return "" end
+    if not Trink:AutoTrinketsEnabled(db) then return "" end
     local parts, seen = {}, {}
     local function add(itemID)
         if type(itemID) ~= "number" or seen[itemID] then return end
@@ -1691,6 +2274,11 @@ end
 
 function Trink:Schedule(delay)
     if self:PlayerUnavailable() then return end
+    if self.bankDiscoveryPending and not InCombatLockdown() then QueueBankScan() end
+    if self.discoveryPending and not InCombatLockdown() then
+        self:DiscoverTrinkets()
+        if self.RefreshPanel then self:RefreshPanel() end
+    end
     if not InCombatLockdown() then
         local signature = SupportedSignature(self.db)
         if signature ~= self.lastSupportedSignature then
@@ -1783,6 +2371,7 @@ function Trink:VerifySwap(equipmentEvent)
             self:QueueSwapReport("equip", pending.slot, pending.item)
         else
             local normal = self.db.defaults[pending.slot]
+            if not self:AutoTrinketsEnabled() or normal ~= pending.item then normal = nil end
             self.db.baseline[pending.slot] = normal
             self.db.managed[pending.slot] = normal
             self:QueueSwapReport("restore", pending.slot, pending.item)
@@ -1902,8 +2491,11 @@ function Trink:TrySwapSlots(rules, desired)
 end
 
 function Trink:TryEquip(slot, itemID, rule, pick)
-    if self.pending or not InBags(itemID) or InCombatLockdown() or OnTaxi()
+    if self.pending or InCombatLockdown() or OnTaxi()
         or self:PlayerUnavailable() then return end
+    local available, bag, bagSlot, multiple = InBags(itemID, false, true)
+    if not available then return end
+    if multiple and not (self.EquipFromBag and C_Container.PickupContainerItem and EquipCursorItem and GetCursorInfo) then return end
     local partner = self.EXCLUSIVE_PARTNER[itemID]
     if partner and Equipped(slot == 13 and 14 or 13) == partner then return end
     if GetCursorInfo and GetCursorInfo() then self:Schedule(1); return end
@@ -1916,7 +2508,15 @@ function Trink:TryEquip(slot, itemID, rule, pick)
     pending.movement = not pick and (rule == "movement" or self.MOVEMENT_TRINKETS[pending.base] ~= nil)
     self.pending = pending
     if rule == "movement" then self:RecordMovementRequest(itemID, slot) end
-    C_Item.EquipItemByName(itemID, slot)
+    -- EquipItemByName can't distinguish a bound copy from a tradeable one.
+    if multiple then
+        if not self:EquipFromBag(slot, {id = itemID, bag = bag, bagSlot = bagSlot}) then
+            self.pending = nil
+            return
+        end
+    else
+        C_Item.EquipItemByName(itemID, slot)
+    end
     VerifySwapLater(pending)
     return true
 end
@@ -1924,7 +2524,7 @@ end
 -- Only a riding rule that would actually win a slot can pause shared gear.
 -- Check this during equipment planning, never on the movement ticker.
 local function EquipmentRules(self, environment, instance, instanceID, exactOnly, blocked)
-    if not self.db.enabled then return {} end
+    if not self:AutoTrinketsEnabled() then return {} end
     if not environment.mountedBlocked then
         return self:PlanRules(environment, instance, instanceID, exactOnly)
     end
@@ -1993,16 +2593,21 @@ function Trink:Evaluate()
         self.movementState.pauseGear = pauseGear
         self.movementState.gearChoice = environment.travelGear
         if self.movementState.targetBlocked and (not environment.mounted or pauseGear or self.movementState.standaloneMounted)
+            and not (environment.travelGear and environment.travelGear.slots and environment.travelGear.slots[16])
             and self.RestoreTravelWeapon and self:RestoreTravelWeapon() then return end
     end
     local desired = {}
+    local autoTrinkets = self:AutoTrinketsEnabled()
     for _, slot in ipairs(SLOTS) do
         if not blocked[slot] then
             if rules[slot] then
                 desired[slot] = rules[slot].id
             elseif self.db.managed[slot] then
-                desired[slot] = self.db.defaults[slot] or self.db.baseline[slot]
-            elseif self.db.enabled then
+                -- A manual one-use pick can borrow a slot whose usual item
+                -- differs from its configured default while the tab is off.
+                local baseline = self.db.baseline[slot]
+                desired[slot] = (not autoTrinkets and baseline) or self.db.defaults[slot] or baseline
+            elseif autoTrinkets then
                 desired[slot] = self.db.defaults[slot]
             end
             if desired[slot] and not self:ItemAvailable(desired[slot]) then desired[slot] = nil end
@@ -2043,9 +2648,9 @@ function Trink:Evaluate()
             local rule = rules[slot]
             local other = slot == 13 and 14 or 13
             if item == current then
-                if not rule and self.db.defaults[slot] and self.db.enabled then
+                if not rule and self.db.defaults[slot] and autoTrinkets then
                     self.db.baseline[slot], self.db.managed[slot] = current, current
-                elseif not rule and self.db.managed[slot] and not self.db.defaults[slot] then
+                elseif not rule and self.db.managed[slot] then
                     self.db.baseline[slot], self.db.managed[slot] = nil, nil
                 end
             elseif item and (current or self.db.defaults[slot] or rule) then
@@ -2154,6 +2759,19 @@ function Trink:Status()
     end
 end
 
+-- Pausing from the minimap or slash command is immediate, even if a tab
+-- has unsaved edits. Neither tab's own preference changes on pause/resume.
+function Trink:SetMasterEnabled(enabled)
+    if not self.db or type(TrinkDB) ~= "table" then return end
+    self.db.enabled, TrinkDB.enabled = enabled, enabled
+    if self:AutoTrinketsEnabled() then
+        for slot in pairs(self.db.suspend) do self.db.suspend[slot] = nil end
+    end
+    self:Schedule(0)
+    if self.RefreshPanel then self:RefreshPanel() end
+    Print(enabled and "Auto-equip resumed." or "Auto-equip paused.")
+end
+
 SLASH_TRINK1 = "/trink"
 SlashCmdList.TRINK = function(input)
     if not Trink.db then return end
@@ -2177,13 +2795,7 @@ SlashCmdList.TRINK = function(input)
             .. elapsed(timing.timer) .. ", requested " .. elapsed(timing.requested)
             .. ", confirmed " .. elapsed(timing.confirmed) .. ", icon " .. elapsed(timing.icon) .. ".")
     elseif command == "on" or command == "off" then
-        Trink.db.enabled = command == "on"
-        if command == "on" then
-            for slot in pairs(Trink.db.suspend) do Trink.db.suspend[slot] = nil end
-        end
-        Trink:Schedule(0)
-        if Trink.RefreshPanel then Trink:RefreshPanel() end
-        Print("Automatic swaps " .. (Trink.db.enabled and "enabled" or "disabled") .. ".")
+        Trink:SetMasterEnabled(command == "on")
     elseif command == "forget" then
         if Trink.pending then
             Print("Wait for the current swap to finish, then use /trink forget.")
@@ -2203,6 +2815,11 @@ end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(_, event, ...)
+    if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYERBANKSLOTS_CHANGED"
+        or event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" or event == "BANK_TABS_CHANGED"
+        or event == "GET_ITEM_INFO_RECEIVED" or event == "PLAYER_ENTERING_WORLD" then
+        Trink:InvalidateTravelBank()
+    end
     if event == "ADDON_LOADED" then
         if ... ~= addonName then return end
         -- Persist this across logins until the player actually opens Trink.
@@ -2210,6 +2827,12 @@ frame:SetScript("OnEvent", function(_, event, ...)
             TrinkDB = { firstOpenPending = true, restoreDefaultsAfterUse = true }
         end
         if TrinkDB.enabled == nil then TrinkDB.enabled = true end
+        if TrinkDB.autoTrinkets == nil then TrinkDB.autoTrinkets = true end
+        TrinkDB.travelItems = type(TrinkDB.travelItems) == "table" and TrinkDB.travelItems or {}
+        TrinkDB.travelBanked = type(TrinkDB.travelBanked) == "table" and TrinkDB.travelBanked or {}
+        for key in pairs(TrinkDB.travelBanked) do
+            if not TrinkDB.travelItems[key] or TrinkDB.travelItems[key].ignored then TrinkDB.travelBanked[key] = nil end
+        end
         TrinkDB.autoStoreDisabled = nil
         -- The old default was saved even if the player never resized the window.
         -- Clear only that width once, so a later resize back to 820 is respected.
@@ -2231,6 +2854,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
         TrinkDB.showSpeedOnBar = nil
         TrinkDB.defaults = type(TrinkDB.defaults) == "table" and TrinkDB.defaults or {}
+        TrinkDB.ignoredTrinkets = type(TrinkDB.ignoredTrinkets) == "table" and TrinkDB.ignoredTrinkets or {}
+        TrinkDB.bindingTrinkets = type(TrinkDB.bindingTrinkets) == "table" and TrinkDB.bindingTrinkets or {}
+        TrinkDB.trinketCopies = type(TrinkDB.trinketCopies) == "table" and TrinkDB.trinketCopies or {}
+        Trink.discoveryWaiting, Trink.discoveryPending = nil, nil
         TrinkDB.defaultCooldowns = type(TrinkDB.defaultCooldowns) == "table" and TrinkDB.defaultCooldowns or {}
         TrinkDB.cooldownReplacements = type(TrinkDB.cooldownReplacements) == "table" and TrinkDB.cooldownReplacements or {}
         TrinkDB.items = Trink:NormalizeItems(TrinkDB.items,
@@ -2364,6 +2991,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_ENTERING_WORLD" then
         Trink:ResumeMovement(...)
         Trink.looting, Trink.waitingForLootFrame = nil, nil
+        Trink:DiscoverTrinkets()
         Trink:Schedule(1)
     elseif event == "PLAYER_STARTED_MOVING" or event == "PLAYER_STOPPED_MOVING" then
         Trink:PollMovement(event == "PLAYER_STOPPED_MOVING", event == "PLAYER_STARTED_MOVING")
@@ -2385,25 +3013,19 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
         Trink.bankOpen = event == "BANKFRAME_OPENED"
         Trink.bankSession = (Trink.bankSession or 0) + 1
+        Trink.bankScanQueued, Trink.bankDiscoveryWaiting, Trink.bankDiscoveryPending = nil, nil, nil
         if event == "BANKFRAME_OPENED" then
             Trink.bankQueueChecked = false
-            local session = Trink.bankSession
-            C_Timer.After(.2, function()
-                if Trink.bankOpen and Trink.bankSession == session then Trink:StartBankQueue() end
-            end)
+            QueueBankScan(.2)
         else
             Trink.autoBankQueue = nil
+            Trink.deferredGearStore = nil
             Trink.bankQueueChecked = false
         end
         if Trink.RefreshPanel then Trink:RefreshPanel() end
     elseif event == "BANK_TABS_CHANGED" then
-        local session = Trink.bankSession
-        C_Timer.After(.1, function()
-            if Trink.bankOpen and Trink.bankSession == session then
-                Trink:StartBankQueue()
-                if Trink.RefreshPanel then Trink:RefreshPanel() end
-            end
-        end)
+        QueueBankScan()
+        if Trink.RefreshPanel then Trink:RefreshPanel() end
     elseif event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         Trink:Schedule(0)
     elseif event == "PLAYER_REGEN_DISABLED" then
@@ -2439,6 +3061,14 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if event == "BAG_UPDATE_DELAYED" then ConfirmMovementSwap() end
         if event == "BAG_UPDATE_DELAYED" or event == "PLAYERBANKSLOTS_CHANGED" then
             Trink:CheckBankTransfer()
+            QueueBankScan()
+        elseif event == "GET_ITEM_INFO_RECEIVED" and Trink.bankDiscoveryWaiting
+            and Trink.bankDiscoveryWaiting[Public(...)] then
+            QueueBankScan()
+        end
+        if event == "BAG_UPDATE_DELAYED" or (event == "GET_ITEM_INFO_RECEIVED"
+            and Trink.discoveryWaiting and Trink.discoveryWaiting[Public(...)]) then
+            Trink:DiscoverTrinkets()
         end
         if Trink.RefreshPanel then Trink:RefreshPanel() end
         Trink:Schedule()

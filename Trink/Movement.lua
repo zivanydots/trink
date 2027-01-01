@@ -96,6 +96,7 @@ function Trink:ResumeMovement(login, reload)
     local now = GetTime()
     local elapsed = left and now - left or 0
     if state.since then state.since = state.since + elapsed end
+    if state.gearSince then state.gearSince = state.gearSince + elapsed end
     if state.runSince then state.runSince = state.runSince + elapsed end
     if state.stop then state.stop = state.stop + elapsed end
     state.resumeRunAt = state.running and now or nil
@@ -165,12 +166,20 @@ function Trink:SampleMovement(stopped, started)
     end
     -- A selected unit can die or revive without a target-change event.
     -- Treat a living non-friend as a hard stop, even during the stop grace.
+    local wasBlocked = state.targetBlocked
     state.targetBlocked = not InCombatLockdown() and TargetBlocksTravel()
+    if state.keepTravelGear and wasBlocked ~= state.targetBlocked then state.changed = true end
     if state.watchMounted and state.mountedBlocked ~= state.targetBlocked then
         state.changed = true
     end
     state.mountedBlocked = state.watchMounted and state.targetBlocked
-    if state.targetBlocked then activity = nil end
+    if state.targetBlocked then
+        if not state.keepTravelGear then activity = nil end
+        state.since, state.runSince = nil, nil
+        for id, equipped in pairs(state.active) do
+            if equipped then state.active[id], state.changed = false, true end
+        end
+    end
     -- PLAYER_STARTED_MOVING can arrive one frame before the first nonzero
     -- speed. Credit that event only if a run or swim is confirmed promptly.
     if started then state.startedAt, state.motionEvent = now, now
@@ -182,27 +191,28 @@ function Trink:SampleMovement(stopped, started)
     -- One speed sample can read zero during a continuous run. Wait for the
     -- next sample before throwing away progress, but never equip on a zero.
     if activity == "stopped" and not stopped and not active[CLASP] and not active[WATCH] and not active[INVERTED] and not state.gearActivity
-        and (state.since or state.runSince) then
+        and (state.since or state.runSince or state.gearSince) then
         state.gapAt = state.gapAt or now
         if now - state.gapAt < .35 then return speed end
     end
     if state.gapAt then
-        if started or now - state.gapAt >= .35 then state.since, state.runSince = nil, nil end
+        if started or now - state.gapAt >= .35 then state.since, state.runSince, state.gearSince = nil, nil, nil end
         state.gapAt = nil
     end
     local clasp, watch, inverted = false, false, false
     local due, gear
     if activity == "run" or activity == "swim" then
         if state.stop and now - state.stop >= STOP_GRACE then
-            state.since, state.runSince = nil, nil
+            state.since, state.runSince, state.gearSince = nil, nil, nil
         end
         state.stop = nil
         local start = state.startedAt or now
         state.startedAt = nil
-        state.since = (state.claspDelay or state.gearDelay) and (state.since or start) or nil
-        state.runSince = state.watchDelay and activity == "run" and (state.runSince or start) or nil
-        local claspAt = state.claspDelay and state.since + state.claspDelay
-        local gearAt = state.gearDelay and state.since + state.gearDelay
+        state.since = not state.targetBlocked and (state.claspDelay or state.gearDelay) and (state.since or start) or nil
+        state.runSince = not state.targetBlocked and state.watchDelay and activity == "run" and (state.runSince or start) or nil
+        state.gearSince = state.gearDelay and (state.gearSince or state.since or start) or nil
+        local claspAt = state.claspDelay and state.since and state.since + state.claspDelay
+        local gearAt = state.gearSince and state.gearSince + state.gearDelay
         clasp = claspAt ~= nil and now >= claspAt
         if claspAt and now < claspAt then due = claspAt end
         if state.runSince then
@@ -227,7 +237,7 @@ function Trink:SampleMovement(stopped, started)
                 or (state.gearActivity == "swim") ~= (InWater() == true)) then
                 state.gearActivity, state.changed = nil, true
             end
-            if not active[CLASP] and not state.gearActivity then state.since = nil end
+            if not active[CLASP] and not state.gearActivity then state.since, state.gearSince = nil, nil end
             if not active[WATCH] and not active[INVERTED] then state.runSince = nil end
             CheckAt(state, state.stop + STOP_GRACE, now)
             return speed
@@ -235,7 +245,7 @@ function Trink:SampleMovement(stopped, started)
     end
     CheckAt(state, due, now)
     if not activity or activity == "stopped" then
-        state.stop, state.since, state.runSince = nil, nil, nil
+        state.stop, state.since, state.runSince, state.gearSince = nil, nil, nil, nil
     end
     if active[CLASP] ~= clasp or active[WATCH] ~= watch or active[INVERTED] ~= inverted or state.gearActivity ~= gear then
         active[CLASP], active[WATCH], active[INVERTED], state.gearActivity = clasp, watch, inverted, gear
@@ -260,16 +270,18 @@ function Trink:ReadMovement(mounted)
     local watchMounted, ridingRule = false, false
     if self.db and self.db.enabled and not InCombatLockdown() then
         if self.db.travelRun or self.db.travelSwim then gearDelay = self:MovementDelay(self.db.travelDelay) end
-        for _, row in ipairs(self.db.items) do
-            if row.enabled and row.environment == "movement" then
-                if row.id == CLASP and not claspDelay then claspDelay = self:MovementDelay(row.movementDelay) end
-                if self.STOPWATCH_DURATIONS[row.id] then
-                    watchDelay = watchDelay or {}
-                    watchDelay[row.id] = self:MovementDelay(row.movementDelay)
+        if self:AutoTrinketsEnabled() then
+            for _, row in ipairs(self.db.items) do
+                if row.enabled and row.environment == "movement" then
+                    if row.id == CLASP and not claspDelay then claspDelay = self:MovementDelay(row.movementDelay) end
+                    if self.STOPWATCH_DURATIONS[row.id] then
+                        watchDelay = watchDelay or {}
+                        watchDelay[row.id] = self:MovementDelay(row.movementDelay)
+                    end
+                elseif mounted and row.enabled and self:IsRidingRule(row) then
+                    ridingRule = true
+                    if row.unequipOnTarget then watchMounted = true end
                 end
-            elseif mounted and row.enabled and self:IsRidingRule(row) then
-                ridingRule = true
-                if row.unequipOnTarget then watchMounted = true end
             end
         end
         if mounted and self.db.travelMount then
@@ -283,7 +295,20 @@ function Trink:ReadMovement(mounted)
     local state = self.movementState or { active = { [CLASP] = false, [WATCH] = false, [INVERTED] = false }, mountedBlocked = false }
     self.movementState = state
     state.claspDelay, state.watchDelay = claspDelay, watchDelay
+    -- A disabled trinket must not suppress gear during the one-second stop grace.
+    if not claspDelay then state.active[CLASP] = false end
+    if not watchDelay then state.active[WATCH], state.active[INVERTED] = false, false end
     state.gearDelay = gearDelay
+    -- A gear exception must never let a movement trinket bypass its target check.
+    state.keepTravelGear = false
+    if gearDelay then
+        for _, item in pairs(self.db.travelItems or {}) do
+            if item.enabled and not item.ignored and item.unequipOnTarget == false then
+                state.keepTravelGear = true
+                break
+            end
+        end
+    end
     state.watchMounted = watchMounted
     state.standaloneMounted = mounted and self.db.travelMount and not ridingRule
     self:SampleMovement()

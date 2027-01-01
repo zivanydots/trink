@@ -43,7 +43,7 @@ swaps = {}
 NUM_BAG_SLOTS = 4
 
 local function item(id, enchant, name)
-  return { id = id, link = "item:" .. id .. ":" .. enchant, name = name }
+  return { id = id, link = "item:" .. id .. ":" .. enchant, name = name, bound = true }
 end
 plainCopy = item(5001, 0, "Plain copy of riding boots")
 spurredBoots = item(5001, 464, "Spurred boots")
@@ -683,5 +683,9 @@ checkLoadout(true)
 `, 'Mounted rule target and riding gear transitions');
 
 run(fs.readFileSync(path.join(__dirname, 'travel-gear.test.lua'), 'utf8'), 'travel-gear.test.lua');
+run(fs.readFileSync(path.join(__dirname, 'gear-bank.test.lua'), 'utf8'), 'gear-bank.test.lua');
+const binding = fs.readFileSync(path.join(addon, 'Binding.lua'), 'utf8');
+run(`assert(load(${JSON.stringify(binding)}, '@Binding.lua'))('Trink', Trink)`, 'Binding.lua');
+run(fs.readFileSync(path.join(__dirname, 'binding.test.lua'), 'utf8'), '@binding.test.lua');
 lua.lua_close(state);
-console.log("Travel gear: running, swimming, riding, speed priority, restoration, safe swaps, reload and manual override passed.");
+console.log("Travel gear: running, swimming, riding, speed priority, restoration, safe swaps, bank transfers, reload and manual override passed.");

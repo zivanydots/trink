@@ -48,16 +48,6 @@ function Trink:SetMinimapIconVisible(visible)
     end
 end
 
-function Trink:DisableConditionalTrinkets()
-    if type(TrinkDB) ~= "table" or not self.db then return end
-    if TrinkDB.enabled == false and self.db.enabled == false then return end
-    TrinkDB.enabled = false
-    self.db.enabled = false
-    if self.Schedule then self:Schedule(0) end
-    if self.RefreshPanel then self:RefreshPanel() end
-    Print("Auto-equip rules off. Use the switch in Trink to turn them back on.")
-end
-
 function Trink:CreateMinimapLauncher()
     if self.minimapButton then return end
     local icons = IconLibrary()
@@ -76,25 +66,28 @@ function Trink:CreateMinimapLauncher()
                 OpenOptions()
             elseif button == "MiddleButton" then
                 Trink:SetMinimapIconVisible(false)
-            elseif button == "RightButton" then
-                Trink:DisableConditionalTrinkets()
+            elseif button == "RightButton" and Trink.db then
+                Trink:SetMasterEnabled(not Trink.db.enabled)
             end
         end,
         OnTooltipShow = function(tooltip)
-            local enabled = Trink.db and Trink.db.enabled
+            local db = Trink.db
+            local enabled = db and db.enabled
             tooltip:SetText("Trink", 1, .82, 0)
-            tooltip:AddLine("Auto-equip rules: " .. (enabled and "On" or "Off"), 1, 1, 1)
+            if enabled then
+                local gear = db.travelRun or db.travelSwim or db.travelMount
+                tooltip:AddLine("Trinkets " .. (db.autoTrinkets ~= false and "on" or "off")
+                    .. ", travel gear " .. (gear and "on" or "off"), 1, 1, 1)
+            else
+                tooltip:AddLine("Auto-equip paused.", 1, 1, 1)
+            end
             if InCombatLockdown() then
                 tooltip:AddLine("Open Trink after combat.", 1, 1, 1)
             else
-                tooltip:AddLine("Left-click to open Trink.", 1, 1, 1)
+                tooltip:AddLine("Left click to open Trink.", 1, 1, 1)
             end
-            tooltip:AddLine("Middle-click to hide this icon.", 1, 1, 1)
-            if enabled then
-                tooltip:AddLine("Right-click to turn off auto-equip.", 1, 1, 1)
-            else
-                tooltip:AddLine("Turn auto-equip back on in Trink.", 1, 1, 1)
-            end
+            tooltip:AddLine(enabled and "Right click to pause swaps." or "Right click to resume swaps.", 1, 1, 1)
+            tooltip:AddLine("Middle click to hide this icon.", 1, 1, 1)
         end,
     })
     icons:Register("Trink", broker, TrinkMinimapDB)

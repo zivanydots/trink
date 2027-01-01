@@ -1,4 +1,4 @@
-# Trink v0.2.62
+# Trink v0.2.63
 
 Trink is a standalone WoW Forever addon that swaps trinkets based on target, location, activity and removable debuffs. It works independently of Buff Rag.
 
@@ -6,19 +6,25 @@ Trink is a standalone WoW Forever addon that swaps trinkets based on target, loc
 
 Copy the `Trink` folder into `Interface/AddOns` in your WoW Forever installation, then restart the game or reload the UI. Type `/trink` to open its list.
 
+You can scroll inside Trink's windows without triggering spells bound to the mouse wheel. Your usual wheel bindings work again as soon as you move the pointer outside.
+
 The first time you open Trink on a new character, it saves the trinkets you are wearing as the defaults for their respective slots. Empty slots stay empty. Trink leaves existing profiles alone and remembers slots you clear later.
 
-On your first visit, the empty **Active** list offers two choices. Click **Load all trinkets from bags** or drag and drop a single trinket into the list. Both methods use the same suggested rules. Bulk loading skips duplicates and defaults and reports any items that did not fit within the 30-trinket limit. Review the rules and click **Save**. Once you add a trinket or close setup, the bulk loader disappears. The drag-and-drop reminder stays at the bottom of the **Active** list as you scroll.
+Trink automatically adds soulbound trinkets from your bags to **Active Trinkets**. It keeps your defaults, custom rules, disabled items and priority order. New trinkets start with a suggested rule or **Manual**. Drag an item back onto its tab if you previously removed it.
 
-If **Load equipped trinket** finds that the equipped trinket is already in **My trinkets**, it leaves the row in place. To move it to a default slot, drag its row there.
+Open your character bank to find more soulbound trinkets and supported travel gear. New finds appear under **Disabled** as **In bank**. They stay in the bank until you enable them. Trink skips unbound BoEs, spare copies and items you removed.
+
+To use a bind-on-equip item, drag it from your bags to a default slot, **Active Trinkets** or **Active Travel Gear**. Click **Equip once to bind** and confirm in WoW. Trink equips it briefly, then restores your original equipment. Cancelling the prompt leaves the item unbound. Binding is permanent, even if you later discard your rule changes.
+
+If **Load equipped trinket** finds that the equipped trinket is already in your list, it leaves the row in place. Drag the row from **Active Trinkets** to move it to a default slot.
 
 On a flight path or while player status values are restricted, left-clicking a filled default toggles only your bags. You can still use your character key to open or close the character sheet yourself.
 
-1. Drop a trinket from your bags or **My trinkets** onto a default slot. The previous default moves to the bottom of **Active** with its saved rule, suggested rule or **Manual**. Drag a default onto the list to empty its slot, or onto the other default to swap them. Click **Load equipped trinket** to fill an empty slot. Left-click a filled slot to toggle your character sheet and bags. Right-click for trinket options, including **Clear slot** to clear the default without adding it to the list.
-2. Drag a trinket from your bags into **My trinkets**. Use the **Auto-equip** switch to turn automatic swaps on or off. The **Active** and **Disabled** tabs on the right change which rows you see. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana, Cleansed Vilebranch Icon and Cleansed Vilebranch Medallion start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp starts with **Movement**. Nifty Stopwatch and other trinkets without a suggested rule start as **Manual**. They stay in the list with a TR badge and have no automatic slot or priority. For an on-use trinket in your bags, right-click either Trink bar button and select it to equip it until used.
+1. Drop a trinket from your bags or **Active Trinkets** onto a default slot. The previous default moves to the bottom of **Active Trinkets** with its saved rule, suggested rule or **Manual**. Drag a default onto the list to empty its slot, or onto the other default to swap them. Click **Load equipped trinket** to fill an empty slot. Left-click a filled slot to toggle your character sheet and bags. Right-click for trinket options, including **Clear slot** to clear the default without adding it to the list.
+2. Use **Auto-equip trinkets** to control automatic trinket swaps. Use **Active Trinkets** to manage trinket rules and **Active Travel Gear** for movement gear. **Disabled** groups trinkets above travel gear and hides empty groups. If a trinket was saved as both a default and a rule, v0.2.48 keeps the rule and clears the duplicate default. Dropping a default trinket into the list moves it out of the default slot. Golden Banana, Cleansed Vilebranch Icon and Cleansed Vilebranch Medallion start with **Forest & Grassland**. The Desert Rose starts with **Mounted in a desert** and Carrot on a Stick with **Mounted**. Luffa and Heart of Noxxion start with **Cleanse**. Argent Dawn Commission, Seal of the Dawn, and Rune of the Dawn start with the Argent Dawn condition. Hyjal Postal Clasp starts with **Movement**. Nifty Stopwatch and other trinkets without a suggested rule start as **Manual**. They stay in the list with a TR badge and have no automatic slot or priority. For an on-use trinket in your bags, right-click either Trink bar button and select it to equip it until used.
 3. Click the text under **Equip when** to edit a rule. Choose **Manual** to keep the trinket in the list without an auto-equip rule. Choose **In a dungeon** or **In a raid** for a specific instance. Choose **Combat → PvP** for battlegrounds, open-world enemy players or both. **Reset to recommended** restores the suggested condition. For trinkets that start in Manual, **Reset to Manual** clears the custom rule and its locations. Both resets keep your slot, cooldown and bank preferences until you change them. Click **Done** and **Save** to apply your changes.
-4. Use **Where** to choose locations. For Lichbane, **Anywhere** works on eligible Undead targets. Choose **Only in selected locations** and add Scholomance to limit it to that dungeon. **Everywhere except selected locations** blocks the places you add. For rules such as Argent Dawn, **Also in selected locations** expands the rule. For example, Rune of the Dawn can also equip in Dire Maul.
-5. Select **Zone**, **Dungeon**, **Raid** or **Battleground**. Type a name, use the dropdown or click **Here**, then click **Add**. After adding a place, **Include and exclude locations** lets you tick **Exclude** for individual entries. Exclusions win. Click the **X** to remove a place. Choosing **Anywhere** or **No extra locations** clears the draft list.
+4. Use **Where** to choose locations. **No extra locations** follows the equip rule as shown. **Also in selected locations** can add a place such as Dire Maul to an Argent Dawn rule. **Only in selected locations** narrows a rule that still needs its condition to match. For example, The Desert Rose still needs a mount and a desert. **Except in selected locations** blocks the places you add.
+5. Select **Zone**, **Dungeon**, **Raid** or **Battleground**. Type a name, use the dropdown or click **Here**, then click **Add**. After adding a place, **Include and exclude locations** lets you tick **Exclude** for individual entries. Exclusions win. Click the **X** to remove a place. Choosing **No extra locations** clears the draft list.
    Trink hides tabs with no locations in a required biome. Older raid selections remain editable in the list.
 6. Check **Additional options** for settings like movement delay or cooldown swaps. Read the live summary at the bottom and hover over it for details. Click **Done**, then **Save** in the main window.
 
@@ -28,7 +34,9 @@ New auto-equip rules use **Auto** for slot assignment. Trink keeps a matching tr
 
 For a single swap, Auto prefers to replace a passive trinket so your on-use trinket stays ready. This works with defaults and with two equally eligible Auto rules. For example, when you run in a forest, **Hyjal Postal Clasp** replaces **Cleansed Vilebranch Icon** and **Golden Banana** stays equipped. The Icon returns when you stop.
 
-If both trinkets have a Use ability or neither does, a single Auto swap replaces **Slot 2** and keeps **Slot 1** equipped. Two new Auto trinkets fill Slot 1 then Slot 2. Use **Slot** to pin a rule to Slot 1 or 2. Existing pins are preserved. Two pinned rows for the same condition are balanced across the slots.
+If both trinkets have a Use ability or neither does, a single Auto swap replaces **Slot 2** and keeps **Slot 1** equipped. Two new Auto trinkets fill Slot 1 then Slot 2. When only one rule remains, Trink can move a passive trinket to restore the preferred default. For example, with two on-use defaults, **Argent Dawn Commission** moves to Slot 2 when the forest rule ends in Stratholme. Trink keeps an on-use trinket in its current slot to avoid a fresh cooldown.
+
+Use **Slot** to pin a rule to Slot 1 or 2. Existing pins are preserved. Two pinned rows for the same condition are balanced across the slots.
 
 **Settings → Button Bar → General → Restore defaults after use** returns an auto-equipped trinket to its slot's default during long cooldowns. New characters start with it on. Existing characters keep their previous behaviour until you enable it. Individual trinket choices take priority.
 
@@ -36,7 +44,7 @@ Trink waits until combat and the active effect have ended. If little cooldown re
 
 Hover over **Equip when** to see the rule in plain language. For example, “Equip Chained Essence of Eranikus when targeting a Troll in Zul'Farrak or Zul'Gurub.” Longer lists are summarised. Click the rule to see every location.
 
-If a cooldown swap is planned, the tooltip also shows the replacement. You can see the same preview by hovering over a default slot or a trinket icon in **My trinkets**.
+If a cooldown swap is planned, the tooltip also shows the replacement. You can see the same preview by hovering over a default slot or a trinket icon in **Active Trinkets**.
 
 - **Keep equipped** skips cooldown swaps for this trinket.
 - **Re-equip** uses the current default for the slot the rule actually occupied. Hover to see the default names and icons. If that default is unavailable, the trinket stays equipped.
@@ -49,23 +57,23 @@ To change your pick on the fly, right-click the Trink bar icon and choose **When
 
 Trink allows 30 seconds for each on-use equip delay and looks for at least five useful seconds with the backup. If the original rule still applies, it can return up to 30 seconds before the cooldown ends. Trink waits for the effect duration shown on the **Use** line of either trinket and for any longer matching buff it can read. You still activate the trinkets yourself.
 
-Drag from any unused part of a row to reorder it or move it into a default slot. A gold line shows the insertion point when reordering. A gold outline marks the destination when dragging between the default slots and the list.
+Drag a trinket by its name or the empty space in its row to reorder it. You can also drag an active trinket into a default slot. A gold line shows the insertion point when reordering. A gold outline marks the destination when dragging between the default slots and the list.
 
 For a Zone rule, type the main outdoor zone name, choose an autocomplete suggestion, or click **Here** while standing in it. **Western Plaguelands** matches only that zone; **WPL** also works as a short name. An existing Commission row using the old suggested Western Plaguelands Zone rule changes to Argent Dawn on its first load of v0.2.35 or later. Existing saved rows retain their rules and added locations when upgraded.
 
-Trink opens at the top of **Active** under **My trinkets**. Drop a new trinket from your bags into the list and Trink shows its row on **Active**, scrolling if needed. Re-enabling a trinket keeps **Disabled** open so you can enable several in a row. If combat temporarily hides the window, Trink keeps your tab and scroll position.
+Trink opens on **Active Trinkets**. The tabs above the list stay in place, and only **Active Trinkets** shows the two default slots. Drop a new trinket from your bags into the list and Trink shows its row on **Active Trinkets**, scrolling if needed. Re-enabling a trinket keeps **Disabled** open so you can enable several in a row. If combat temporarily hides the window, Trink keeps your tab and scroll position.
 
 On **Disabled**, you can still click **Equip when** to edit a rule. Under **Location**, green means **Equipped** or **In bags**, blue means **In bank**, and red means **Missing**. Only missing items appear dimmed on this tab. **In bank** shows the item's location. Tick **Enable** beside the row number to retrieve it.
 
 Click **X** beside an active trinket and choose **Disable** to keep its settings, favourite and **TR** badge, or **Remove** to forget it. Click **Save** to apply the change. Removing a trinket leaves the item in your bags or bank. Any trinket that used it as a cooldown backup returns to **Let Trink choose**.
 
 - **Auto-bank** is on by default for each disabled trinket. Clear it and click **Save** to keep a trinket in your bags. Trink deposits eligible items when you open your character bank or save with it open. For a one-time deposit, click **Store** beside a trinket in your bags while your character bank is open.
-- **Enable** a banked trinket and click **Save** to collect it on your next visit. Its **Active** row reads **In bank - pickup queued**. With your character bank open, enabling retrieves it immediately. The row moves to **Active** once the transfer succeeds.
+- **Enable** a banked trinket and click **Save** to collect it on your next visit. Its **Active Trinkets** row reads **In bank - pickup queued**. With your character bank open, enabling retrieves it immediately. The row moves to **Active Trinkets** once the transfer succeeds.
 - Transfers run one at a time. Trink checks for a free destination slot and skips deposits of items assigned to an enabled rule or default slot. If the bank or your bags are full, the item stays put. Queued pickups wait for another visit.
 
-On the **Active** tab and in the default slots, trinkets you aren't carrying appear dimmed. Trink skips them until you equip them or return them to your bags. You can still disable their rules. When a preferred item is unavailable, its carried backup appears at full brightness.
+On the **Active Trinkets** tab and in the default slots, trinkets you aren't carrying appear dimmed. Trink skips them until you equip them or return them to your bags. You can still disable their rules. When a preferred item is unavailable, its carried backup appears at full brightness.
 
-A gold **TR** badge appears at the top left of each configured trinket in Blizzard's bags, bank and character sheet. This includes defaults, Manual and disabled rows, cooldown replacements and favourites. With a mount-speed trinket configured or equipped, Trink also marks boots with Mithril Spurs, gloves with Riding Skill and usable, bound Outrider's Gloves.
+Trink marks the copy it uses with a gold **TR** badge in your bags, bank and character sheet. This includes defaults, Manual and disabled rows, cooldown replacements, favourites and travel gear. Spare copies stay unmarked. Removing an item from Trink clears its badge.
 
 **EllesmereUI Bags** shows the badge in the bottom-right corner of bag and bank icons, leaving the item level visible at the top left. This works in grid and list views when EllesmereUI supports item overlays. Badges follow items as you move them or change bank pages. Clear **Show TR item badges** under **Button Bar → General** to hide them everywhere. Badges leave item clicks alone and cannot prevent selling or disenchanting an item.
 
@@ -75,14 +83,14 @@ Trink uses Buff Rag's dark header, gold title, author credit, section dividers, 
 
 Trink checks on-use trinkets for self-cleansing and control-breaking effects. It includes verified data for Luffa, Heart of Noxxion and the Greater Insignias, and can recognize other trinkets when their in-game Use text clearly names a self-targeted effect. A **BR** badge marks a supported conditional row or default. It is gold when the saved trinket is linked to Buff Rag v0.2.58.3 or later, and grey when the link needs Buff Rag, an enabled rule, or a Save. Hover for the reason. Once linked and equipped, Buff Rag prepares a secure self-frame icon even when Combat Mode is off. A typed cleanse appears out of combat for a matching debuff; a control breaker stays available as a manual icon. Luffa cleanses Bleed anywhere, plus Poison and Disease while swimming. Trink asks Buff Rag to refresh after a confirmed supported trinket swap. Neither addon activates the trinket automatically, and a trinket equipped after combat may have an equip cooldown. Ambiguous or unavailable Use text is left unlinked until its effects can be verified.
 
-Hover **RG** on Carrot on a Stick or The Desert Rose to see which gloves and boots Trink can equip. Grey means neither slot has riding gear, amber means one and gold means both.
+Hover over the small boot in the **+** column on **Active Trinkets** to see the gear Trink will equip with that trinket. On **Active Travel Gear**, hover over the trinket icon to see the matching trinkets. Both tooltips show each active item's speed bonus in green. Grey means no pairing is ready or swaps are off. **Alternative** means the speed preview uses one bonus in place of the other.
 
-- **Gloves** count as one slot. Trink compares the 5% bonus from [Outrider's Gloves](https://www.wowhead.com/forever/item=287010/outriders-gloves) with your combined bonus from riding trinkets, Spurs and the 2% [Riding Skill](https://www.wowhead.com/forever/spell=13927/minor-mount-speed) enchant. The 5% bonus doesn't stack. With Carrot alone, both pairs give 5% and Trink keeps whichever you're wearing. With Carrot and Spurs, Riding Skill brings the total to 9%. Trink checks again when your gear changes or The Desert Rose becomes active or inactive. RG only shows Outrider's Gloves to characters who can wear leather at level 39 or above. Equip them manually once to bind them. The speed total comes from WoW.
+- **Gloves** count as one slot. Trink compares the 5% bonus from [Outrider's Gloves](https://www.wowhead.com/forever/item=287010/outriders-gloves) with your combined bonus from riding trinkets, Spurs and the 2% [Riding Skill](https://www.wowhead.com/forever/spell=13927/minor-mount-speed) enchant. The 5% bonus doesn't stack. With Carrot alone, both pairs give 5% and Trink keeps whichever you're wearing. With Carrot and Spurs, Riding Skill brings the total to 9%. Trink checks again when your gear changes or The Desert Rose becomes active or inactive. The travel gear tooltip only shows Outrider's Gloves to characters who can wear leather at level 39 or above. Equip them manually once to bind them. The speed total comes from WoW.
 - **Boots** need [Mithril Spurs](https://www.wowhead.com/forever/item=7969/mithril-spurs) already attached. A loose set of spurs in your bags doesn't count.
 
-Choose **Settings → Travel Gear → Riding** to use riding gear with or without a riding trinket. When you upgrade, this starts enabled if Carrot on a Stick or The Desert Rose is active, equipped or set as a default.
+You can use riding gear with or without a riding trinket. Turn on **Auto-equip travel gear** under **Active Travel Gear**.
 
-Use the bottom-right grip to resize the Trink window. The new default and minimum width is 766px, with 240px for **Equip when**. Widening the window gives about two thirds of the extra space to trinket names and the rest to rule summaries. The controls on the right stay aligned. Characters using the previous 820px default switch to the new width once. Other saved widths, heights and positions are preserved. Water rules read **While swimming** in that column. The **Active** checkbox sits beside the row number. The **+** column appears only on **Active** when a trinket has an **RG** (riding gear) or **BR** (Buff Rag) badge. Hover over a badge for details. Window size and position are saved for the character. The title bar displays the installed addon version. Hover the **Default trinkets** and **My trinkets** headings for their help text. The **Auto-equip** switch turns automatic swaps on or off. With swaps off, you can still edit defaults and manage items on the **Disabled** tab. **Where am I?** is at the bottom left. The cog at the lower right of the title banner opens Trink Settings.
+Use the bottom-right grip to resize the Trink window. The new default and minimum width is 766px, with 240px for **Equip when**. Widening the window gives about two thirds of the extra space to trinket names and the rest to rule summaries. The controls on the right stay aligned. Characters using the previous 820px default switch to the new width once. Other saved widths, heights and positions are preserved. Water rules read **While swimming** in that column. The **Active** checkbox sits beside the row number. The **+** column shows linked gear, trinkets and **BR** (Buff Rag). It hides when there are no badges. Hover over an icon for details. Window size and position are saved for the character. The title bar displays the installed addon version. Hover the **Default trinkets** and **Auto-equip trinkets** headings for help. Each active tab has its own switch. Pausing swaps from the minimap preserves both tab settings. With swaps off, you can still edit defaults and manage items on the **Disabled** tab. **Where am I?** is at the bottom left. The cog at the lower right of the title banner opens Trink Settings.
 
 The separate Trink bar shows the two trinkets currently equipped in slots 1 and 2. Click an icon to use that slot's trinket, or assign **Use Trink slot 1** and **Use Trink slot 2** in WoW's **Key Bindings → Trink** category or Trink's button settings. The first assigned key appears at the top right of its icon. Each icon shows its own cooldown, including during combat. Hovering an icon opens Trink's concise item tooltip without WoW's equipped-item comparison. When a mount-speed trinket is equipped, the tooltip shows a breakdown of base movement speed, mount and active riding bonuses, other effects, and the full-speed total. The on-button percentage reads the client's current movement speed four times a second. Both mount and Movement trinkets display the measured percentage. Walking shows its measured lower speed. Large changes count up or down over 0.4 seconds. After stopping, 0% remains for five seconds, fades, and reappears on movement. Trink hides speed on flight paths, in vehicles and during unusually fast transport. Inside the Deeprun Tram, mount bonuses stay hidden. Movement trinkets can show your speed on foot. The equipped item pictures update outside combat; the buttons remain usable and visible when the settings window hides for combat. A temporary hover preview draws above the actual icons without changing the button action. The bar works without Buff Rag.
 
@@ -94,7 +102,7 @@ Right-click a default trinket or click **Equip when** on a rule to toggle **Show
 
 Outside combat, hold **Ctrl** and drag an icon to move the bar. In Separate mode each icon moves independently. Choose **Ctrl**, **Shift** or **Alt** under **Drag modifier**. The narrow space above each icon is also draggable.
 
-The gold **TR** minimap icon matches Buff Rag's monogram style. Left-click it to open Trink's main options, middle-click to hide the minimap icon, or right-click to turn conditional trinket swapping off. The **Show minimap icon** checkbox in Trink's Button Bar settings can restore an icon hidden by middle-click.
+The gold **TR** minimap icon matches Buff Rag's monogram style. Left-click it to open Trink's main options, middle-click to hide the minimap icon, or right-click to pause or resume both trinket and travel gear swaps. The **Show minimap icon** checkbox in Trink's Button Bar settings can restore an icon hidden by middle-click.
 
 **Keybindings** assigns keys to slots. **Currently equipped** shows which trinket each key will use. Click the key or **Unbound** beside a slot, then press a key combination. Press **Esc** to cancel or click **X** to clear that slot’s bindings. If another action uses the key, press it again to confirm reassignment. Click **Save** to apply the change.
 
@@ -118,11 +126,11 @@ Named maps take priority. For example, set a pair for **All battlegrounds** and 
 
 With at least one available, enabled battleground rule, Trink reserves both slots for that loadout. An unfilled slot uses its default or displaced trinket, or keeps its current item if neither is set. Mounting, swimming and biome changes cannot replace this loadout. A manual trinket change stays paused until you leave that battleground. Without a matching battleground rule, the usual conditions apply.
 
-**Open-world PvP** lets you choose one or more **Enemy classes**. For example, tick **Paladin**, **Rogue** and **Warrior** for Mark of Resolution. Click outside the menu to close it. Hover over **Equip when** in **My trinkets** to see the full rule.
+**Open-world PvP** lets you choose one or more **Enemy classes**. For example, tick **Paladin**, **Rogue** and **Warrior** for Mark of Resolution. Click outside the menu to close it. Hover over **Equip when** in **Active Trinkets** to see the full rule.
 
 Select **Any class** to clear individual picks. Clearing the last tick or ticking all nine classes also selects **Any class**. Class-specific rules take priority over **Any class**. If WoW hides the class, only **Any class** can match.
 
-**Where** defaults to **All zones**. To narrow it down, choose **Only in selected zones** or **All except selected zones**, then pick each zone and click **Add**. These zones and classes apply only to open-world targeting. Click **Done** and **Save**.
+**Where** defaults to **No extra locations**, so all open-world zones qualify. To narrow it down, choose **Only in selected zones** or **Except in selected zones**, then pick each zone and click **Add**. These zones and classes apply only to open-world targeting. Click **Done** and **Save**.
 
 ## Equip until used
 
@@ -142,7 +150,7 @@ With Guardian Talisman or another on-use trinket in your bags, right-click eithe
 
 Clicking a star moves that trinket straight to the top of **Favourites** in the open menu. Click again to move it back. When you reopen either slot's menu, favourites appear first and each group is alphabetical. A banked favourite returns to the menu when you collect it.
 
-Favourites get the **TR** badge in your bags, bank and character sheet. Starring an item leaves your auto-equip rules and bank settings alone. Click the star again to remove it from Favourites. The badge stays if the item is also a default or has an entry in **My trinkets**.
+Favourites get the **TR** badge in your bags, bank and character sheet. Starring an item leaves your auto-equip rules and bank settings alone. Click the star again to remove it from Favourites. The badge stays if the item is also a default or has an active or disabled entry.
 
 ## Mounted
 
@@ -156,7 +164,7 @@ Clear the target, select a friendly unit or let the target die to re-equip the t
 
 ## Target
 
-Select a living enemy you can attack before combat. When you switch targets, clear your target or the enemy dies, Trink returns to the applicable rules or defaults as soon as swapping is safe. Allow for the equip cooldown and activate on-use trinkets yourself. Hover over **Equip when** in My trinkets to see the same summary as the rule editor. Use `/trink status` to check your target.
+Select a living enemy you can attack before combat. When you switch targets, clear your target or the enemy dies, Trink returns to the applicable rules or defaults as soon as swapping is safe. Allow for the equip cooldown and activate on-use trinkets yourself. Hover over **Equip when** in **Active Trinkets** to see the same summary as the rule editor. Use `/trink status` to check your target.
 
 **Targeting a creature type** applies only to NPCs.
 
@@ -184,19 +192,23 @@ WoW often identifies Murlocs, Trolls, Naga and Furbolgs as Humanoids and Satyrs 
 
 The Brooch also works as a targeting rule for [Blackmaw Behemoth](https://warcraft.wiki.gg/wiki/Blackmaw_Behemoth) and [Elder Shaman Bloodmane](https://warcraft.wiki.gg/wiki/Elder_Shaman_Bloodmane), two Furbolgs classified as Beasts. The Brooch's passive damage can help against a Furbolg already fighting. To charm an eligible Furbolg, activate the Brooch yourself before the target enters combat.
 
-## Travel Gear
+## Active Travel Gear
 
-Open **Settings → Travel Gear** and choose **Running**, **Swimming** or **Riding**. Trink automatically finds supported gear in your bags and on your character. Hover over **Gear guide** to browse upgrades, or click to keep it open. Hover over an item to see where to get it, where it works and how it compares with your gear. A tick marks gear you own. See the [speed gear checklist](../docs/travel-speed-gear.md) for all 30 options.
+Open **Active Travel Gear**. Trink automatically finds supported gear in your bags and on your character. Hover over **Gear guide** to browse upgrades, or click to keep it open. Hover over an item to see where to get it, where it works and how it compares with your gear. A tick marks gear you own. See the [speed gear checklist](../docs/travel-speed-gear.md) for all 30 options.
 
-Turn on **Auto-equip gear** for the activities you want, then click **Save**. Settings stays open on the same tab. **Cancel** discards changes since your last save. Each activity works independently, even with empty trinket slots. Keep **Auto-equip** on in the main window.
+Turn on **Auto-equip travel gear** to use running, swimming and riding gear. If you previously enabled only some activities, Trink keeps that choice and shows it beside the switch. Click **Use all** to include the rest. Click a piece's **Equip when** text to choose which of its bonuses Trink can use and where. Each piece has one row, even if an enchant gives it another use. Click **Save** to apply your changes.
 
-**Speed bonuses** previews Running, Swimming, Mounted and Mounted (deserts). Green bonuses count toward the total. Hover over a grey bonus to see why it was skipped. Change a switch to preview the effect before saving. The preview includes worn trinkets, defaults and enabled rules for trinkets you carry. Location, priority and other conditions still determine what equips.
+Clear **Active** on an item to move it to **Disabled**. **Auto-bank** starts on for each disabled piece. Clear it before saving to keep that item in your bags. Turning off the travel gear switch keeps each piece in the list and out of the bank. Trink skips equipped items, gear needed to restore your usual outfit and copies it can't tell apart. Enable a banked item to retrieve it, or enable it away from the bank and save to queue pickup.
+
+Choose **Remove** to forget the rule and hide the item. To add it again, drag it onto **Active Travel Gear** or select it under **Add gear...**.
+
+**Speed bonuses** stays below the list and previews Running, Swimming, Mounted and Mounted (deserts). Click a configured trinket icon there to edit its rule. Green bonuses count toward the total. Hover over a grey bonus to see why it was skipped. Change a switch to preview the effect before saving. The preview includes worn trinkets, defaults and enabled rules for trinkets you carry. Location, priority and other conditions still determine what equips.
 
 Hover over a **Gear guide** item to compare the bonuses you can get now with the bonuses you could get with that item. Each row shows only the items that contribute. Enchants and Spurs stay on the original gear. When applying the same upgrade to a new pair would help, the guide shows that result separately.
 
 Carrot on a Stick (3%), Mithril Spurs (4%) and Riding Skill (2%) give 9% together. The Desert Rose adds 7% in a desert for 16% total. An active [Gift of Galloping](https://www.wowhead.com/forever/spell=1289654/gift-of-galloping) adds another 10%. The riding tooltip lists it separately and uses WoW’s measured total.
 
-Trink can use enchanted boots that never bind. If you see **Equip once to bind**, put the item on yourself before Trink can use it. Closing the main window also closes Settings and cancels unsaved previews.
+Trink can also use enchanted boots that never bind. Closing the main window closes Settings and cancels unsaved previews.
 
 - **Running** compares speed enchants, Spry Boots, Arathi Basin boots, Runeblade and The Postmaster. Trink adds eligible local gear such as Grovewalker Treads or Rusthowl's Worn Collar and checks whether two pieces of Blessing of Kalimdor would be faster.
 - **Swimming** automatically chooses the fastest available option among [Cloak of Hermitic Bliss](https://www.wowhead.com/forever/item=273084/cloak-of-hermitic-bliss) (+33%), [Azure Silk Belt](https://www.wowhead.com/forever/item=7052/azure-silk-belt) (+15%) and Spry Boots (+8%). The cloak slows running by 25%, so Trink restores your usual cloak first when you leave the water. Combat can delay the swap.
@@ -204,7 +216,7 @@ Trink can use enchanted boots that never bind. If you see **Equip once to bind**
 
 Trink changes back when a bonus stops applying. It borrows occupied slots with identifiable originals, respects manual changes and leaves fishing poles alone. Weapon swaps require proficiency and enough bag space to stow the off hand. Trink remembers both hands across reloads.
 
-**Running rings** stack with boots or the Clasp. Trink chooses up to two eligible rings for your current area and restores each original to its own finger. It leaves empty fingers alone and respects manual changes. In Duskwood, for example, Nightskulker Ring and Predaceous Band can give you an extra 4%.
+**Running rings** stack with boots or the Clasp. Trink chooses up to two eligible rings for your current area and restores each original to its own finger. It leaves empty fingers alone and respects manual changes. In Duskwood, for example, Nightskulker Ring and Predaceous Band can give you an extra 4%. Trink picks one copy of each ring automatically. To use a second Predaceous Band or Swamp Roamer’s Band, drag that copy onto **Active Travel Gear**.
 
 | Ring | Bonus | Where it works |
 | --- | ---: | --- |
@@ -214,9 +226,9 @@ Trink changes back when a bonus stops applying. It borrows occupied slots with i
 | Swamp Roamer's Band | +3% each | Dustwallow Marsh, Swamp of Sorrows |
 | Predaceous Band | +2% each | Forest & Grassland |
 
-Running and Swimming start off. **Running gear equip delay** and **Swimming gear equip delay** appear below the gear list when you have usable gear for that activity. They share one delay of 1–10 seconds, initially 2 seconds. Set Hyjal Postal Clasp's delay separately in **My trinkets → Movement**. The Clasp beats Minor Speed, while Arathi Basin boots let you keep both combat trinkets equipped.
+A shared delay of 1–10 seconds appears below the list when you have usable running or swimming gear. It starts at 2 seconds. Set Hyjal Postal Clasp's delay separately in **Active Trinkets → Movement**. The Clasp beats Minor Speed, while Arathi Basin boots let you keep both combat trinkets equipped.
 
-Target a living hostile or neutral unit to bring your usual gear back before combat. Existing riding trinket target preferences still apply. Running and swimming gear also comes off after 1 second at rest. Trink respects manual changes and waits for combat, casting, looting and flight paths to finish before swapping. Keep your usual gear in your bags so Trink can restore it.
+Trink uses running rules when you run across the surface with Water Walking. Swimming rules apply when WoW reports swimming or submersion. By default, targeting a living hostile or neutral unit restores your usual gear before combat. You can change this for individual running and swimming items. Riding follows your riding trinket target preferences. Running and swimming gear also comes off after 1 second at rest. Trink respects manual changes and waits for combat, casting, looting and flight paths to finish before swapping. Keep your usual gear in your bags so Trink can restore it.
 
 ## Movement
 
@@ -264,7 +276,7 @@ Confirmed trinket and travel gear swaps appear together in one chat line with cl
 - `/trink`: open or close the list, asking about unsaved changes when closing.
 - **Where am I?** and `/trink where` show your current area and matching biomes and activities.
 - `/trink status` adds the map ID, instance details, target type, auto-equip status and both trinket slots. Each slot shows clickable item names with IDs and a separate link if its default differs.
-- `/trink on` or `/trink off`: enable or disable environment rules. Off restores defaults or displaced trinkets.
+- `/trink off` pauses automatic trinket and gear swaps. `/trink on` resumes them using your choices on both tabs.
 - `/trink forget`: leave the current gear equipped and stop managing it until the environment changes.
 
 ## First-version limits

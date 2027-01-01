@@ -345,6 +345,104 @@ local function expectPair(first, second, message)
   check(cursorKind, nil, message .. ' clear cursor')
   check(Trink.pending, nil, message .. ' swap confirmed')
 end
+
+-- Previewing an Argent Dawn rule outside the dungeon and actually entering
+-- Stratholme should break a tie between two on-use defaults the same way.
+do
+  local pouch, shard, commission = 276744, 20534, 12846
+  local banana, icon = 270226, 270276
+  local previousSpell = C_Item.GetItemSpell
+  C_Item.GetItemSpell = function(id)
+    if id == pouch then return 'Summon whelp', 314 end
+    if id == shard then return 'Summon Voidwalker', 315 end
+    if id == banana then return 'Increase attributes', 310 end
+  end
+  local function defaults(...)
+    reset()
+    Trink.db.defaults = { [13] = pouch, [14] = shard }
+    inventory, bag = { [13] = pouch, [14] = shard }, { ... }
+    for _, id in ipairs(bag) do assert(Trink:AddItem(id)) end
+  end
+  local function enterStratholme()
+    zone, instanceName, instanceType, instanceID = 'Stratholme', 'Stratholme', 'party', 329
+    Trink:Evaluate()
+    advance(2)
+  end
+  defaults(commission)
+  local rule = Trink.db.items[1]
+  check(rule.slotMode, 'auto', 'Commission starts on Auto')
+  check(rule.environment, 'argentdawn', 'Commission starts with its recommended rule')
+  local _, pair = Trink:PreviewRulePair(rule)
+  check(pair[13], pouch, 'Commission preview keeps the Pouch in Slot 1')
+  check(pair[14], commission, 'Commission preview replaces the Shard in Slot 2')
+  expectPair(pouch, shard, 'preview leaves both defaults equipped')
+
+  enterStratholme()
+  expectPair(pouch, commission, 'one Auto rule in Stratholme with two on-use defaults')
+  check(Trink.db.managed[14], commission, 'Commission is managed in Slot 2')
+  zone, instanceName, instanceType, instanceID = 'Stormwind City', '', 'none', nil
+  Trink:Evaluate()
+  advance(2)
+  expectPair(pouch, shard, 'leaving all Argent Dawn areas restores the Shard')
+
+  -- Eastern Plaguelands is forest, Stratholme isn't. Keep an on-use
+  -- survivor in its slot, but a passive survivor can move without a cooldown.
+  defaults(banana, icon)
+  Trink.db.items[1].extraPlaces = { { category = 'dungeon', name = 'Stratholme' } }
+  zone = 'Eastern Plaguelands'
+  advance(2)
+  expectPair(banana, icon, 'both forest rules match in Eastern Plaguelands')
+  enterStratholme()
+  expectPair(banana, shard, 'keep the on-use Banana in Slot 1 to avoid a fresh cooldown')
+
+  defaults(icon, commission)
+  Trink.db.items[2].slot = 13 -- Auto with a previously saved Slot 1
+  Trink.db.defaultCooldowns = { [pouch] = true, [shard] = true }
+  Trink.db.cooldownReplacements = { [pouch] = 7734 }
+  zone = 'Eastern Plaguelands'
+  advance(2)
+  expectPair(commission, icon, 'Commission and Icon both match in Eastern Plaguelands')
+  local _, nextPair = Trink:PreviewRulePair(Trink.db.items[2])
+  check(nextPair[13], pouch, 'preview the returning default')
+  check(nextPair[14], commission, 'preview the remaining Auto rule')
+  enterStratholme()
+  expectPair(pouch, commission, 'lone passive Commission returns to Slot 2 in Stratholme')
+  Trink:Evaluate()
+  check(Trink.pending, nil, 'the new pair stays put')
+
+  -- Repeat the transition with different defaults and an outgoing on-use
+  -- item. Slot selection must stay stable between the two confirmations.
+  local function transition(first, second, firstRule, secondRule)
+    defaults(firstRule, secondRule)
+    Trink.db.defaults = { [13] = first, [14] = second }
+    inventory = { [13] = first, [14] = second }
+    zone = 'Eastern Plaguelands'
+    advance(2)
+    expectPair(firstRule, secondRule, 'two matching Auto overrides')
+    enterStratholme()
+  end
+  transition(7121, 7122, commission, banana)
+  expectPair(7121, commission, 'passive defaults tie in favour of Slot 2')
+  transition(7121, shard, commission, icon)
+  expectPair(commission, shard, 'protect the only on-use default in Slot 2')
+  transition(pouch, shard, banana, icon)
+  expectPair(pouch, shard, 'restore both defaults when no rules remain')
+
+  defaults(banana, icon, commission)
+  advance(2)
+  expectPair(banana, icon, 'two forest rules outside the Plaguelands')
+  enterStratholme()
+  expectPair(pouch, commission, 'a new lone rule goes straight to the correct slot')
+
+  defaults(commission, icon)
+  Trink.db.items[1].slotMode, Trink.db.items[1].slot = 'fixed', 13
+  zone = 'Eastern Plaguelands'
+  advance(2)
+  enterStratholme()
+  expectPair(commission, shard, 'a pinned Commission stays in Slot 1')
+  C_Item.GetItemSpell = previousSpell
+end
+
 startOptions()
 Trink:MoveRule(2, 1)
 advance(3)
@@ -420,6 +518,32 @@ Trink.db.items[1].zoneName = 'Elwynn Forest'
 assert(Trink:FinishOptions(true))
 advance(3)
 expectPair(111, 112, 'no forced exchange across different rule priorities')
+
+-- Turning off automatic trinkets leaves manual picks available, including
+-- returning to the item the player actually had equipped before the pick.
+reset()
+Trink.db.autoTrinkets = false
+Trink.db.travelRun = true
+Trink.db.defaults = { [13] = 111, [14] = 112 }
+Trink.db.items = { row(113, 'forest'), row(114, 'undead') }
+bag = { 111, 112, 113, 114 }
+Trink:Evaluate()
+advance(2)
+expectPair(900, 901, 'gear-only mode leaves both manually equipped trinkets alone')
+check(next(Trink:CurrentRulePlan()), nil, 'no active rules while trinket automation is off')
+assert(Trink:TryEquip(13, 114, 'onUse', { id = 114 }))
+advance(2)
+expectPair(114, 901, 'one-use selection works with the trinket tab off')
+assert(Trink:OnUsePick(13) and Trink.db.baseline[13] == 900)
+Trink.db.onUseSlots[13] = nil
+Trink:Evaluate()
+advance(2)
+expectPair(900, 901, 'restore the previous manual trinket, even with a different default')
+assert(not next(Trink.db.managed) and not next(Trink.db.suspend))
+Trink.db.autoTrinkets = true
+Trink:Evaluate()
+advance(4)
+assert(inventory[13] == 113 or inventory[14] == 113, 'resume matching rules on the trinket tab')
 `, 'Auto slot planner checks');
 
 run(fs.readFileSync(path.join(__dirname, 'cooldown.test.lua'), 'utf8'), '@cooldown.test.lua');
